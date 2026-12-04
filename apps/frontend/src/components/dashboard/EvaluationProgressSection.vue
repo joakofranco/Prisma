@@ -118,24 +118,27 @@
           </ProgressStatCard>
         </div>
 
-        <EvaluationProgressChart :progress="progress" @select="selectWeek" />
-        <ul class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
-          <li class="inline-flex items-center gap-1.5">
-            <span class="inline-block h-0.5 w-5 bg-blue-600" aria-hidden="true"></span>% respondido
-            (trabajo)
-          </li>
-          <li class="inline-flex items-center gap-1.5">
-            <span class="inline-block h-0.5 w-5 bg-green-600" aria-hidden="true"></span>% que cumple
-            (resultado)
-          </li>
-          <li class="inline-flex items-center gap-1.5">
-            <span
-              class="inline-block h-3 w-3 bg-slate-300 dark:bg-slate-600"
-              aria-hidden="true"
-            ></span
-            >Actividad del período (respuestas guardadas y evidencias)
-          </li>
-        </ul>
+        <EvaluationProgressChart :progress="progress" @select="selectWeek">
+          <template #legend>
+            <ul class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <li class="inline-flex items-center gap-1.5">
+                <span class="inline-block h-0.5 w-5 bg-blue-600" aria-hidden="true"></span>%
+                respondido (trabajo)
+              </li>
+              <li class="inline-flex items-center gap-1.5">
+                <span class="inline-block h-0.5 w-5 bg-green-600" aria-hidden="true"></span>% que
+                cumple (resultado)
+              </li>
+              <li class="inline-flex items-center gap-1.5">
+                <span
+                  class="inline-block h-3 w-3 bg-slate-300 dark:bg-slate-600"
+                  aria-hidden="true"
+                ></span
+                >Actividad del período (respuestas guardadas y evidencias)
+              </li>
+            </ul>
+          </template>
+        </EvaluationProgressChart>
 
         <BaseAlert v-if="!finalized" variant="info">
           Es el avance <strong>declarado por la organización</strong>: mientras la evaluación no
