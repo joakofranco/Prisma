@@ -101,7 +101,8 @@ class PrismaApplicationIT {
   void servicesExposeAllDataTransferRecords() {
     OrganizationDto org =
         organizationService.create(
-            new CreateOrganizationDto("Acme S.A.", "NIT-ACME-SERV", false, "TECH", "MEDIUM", null));
+            new CreateOrganizationDto(
+                "Acme S.A.", "NIT-ACME-SERV", false, "Tecnología", "Mediana", null));
     assertNotNull(org.id());
     assertEquals("Acme S.A.", org.name());
 

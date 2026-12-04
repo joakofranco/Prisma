@@ -5,8 +5,8 @@ db=/usr/share/geoip/country.mmdb
 
 case "$jail" in
   prisma-nginx-login)     motivo="Demasiados intentos de login fallidos" ;;
-  prisma-nginx-ratelimit) motivo="Exceso de peticiones (limite de tasa, 429)" ;;
-  prisma-nginx-scan)      motivo="Exceso de respuestas 401/403/404 (escaneo o sesion vencida)" ;;
+  prisma-nginx-ratelimit) motivo="Exceso de peticiones (límite de tasa, 429)" ;;
+  prisma-nginx-scan)      motivo="Exceso de respuestas 401/403/404 (escaneo o sesión vencida)" ;;
   *)                      motivo="Regla $jail" ;;
 esac
 

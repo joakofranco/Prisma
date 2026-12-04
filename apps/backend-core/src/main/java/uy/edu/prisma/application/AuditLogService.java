@@ -191,7 +191,10 @@ public class AuditLogService {
     return csv.toString();
   }
 
-  private static final String CSV_HEADER = "Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP\r\n";
+  // Empieza con BOM (como el CSV de la guía de controles) para que Excel lo lea como UTF-8 y no
+  // rompa las tildes.
+  private static final String CSV_HEADER =
+      "\uFEFFFecha,Usuario,Email,Organización,Acción,Recurso,IP\r\n";
 
   // RFC 4180: un campo que contenga coma, comilla o salto de linea va entre comillas, con las
   // comillas internas duplicadas. El resto de los campos de esta bitacora no necesitan quoting,

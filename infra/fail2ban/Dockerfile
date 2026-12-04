@@ -5,7 +5,7 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 RUN apk add --no-cache fail2ban curl tzdata libmaxminddb \
  && mkdir -p /usr/share/geoip \
  && { curl -fsSL "https://download.db-ip.com/free/dbip-country-lite-${DBIP_MES}.mmdb.gz" | gunzip > /usr/share/geoip/country.mmdb \
-      || { echo "AVISO: no se pudo descargar la base de paises; los baneos se registran sin pais" >&2; rm -f /usr/share/geoip/country.mmdb; }; } \
+      || { echo "AVISO: no se pudo descargar la base de países; los baneos se registran sin país" >&2; rm -f /usr/share/geoip/country.mmdb; }; } \
  && rm -f /etc/fail2ban/jail.d/alpine-ssh.conf \
  && mkdir -p /var/run/fail2ban /data /banlist /logs
 

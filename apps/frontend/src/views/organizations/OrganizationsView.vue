@@ -194,7 +194,7 @@
 </template>
 
 <script setup lang="ts">
-  import { ref, reactive, onMounted } from 'vue';
+  import { ref, reactive, computed, onMounted } from 'vue';
   import { storeToRefs } from 'pinia';
   import { useRouter } from 'vue-router';
   import { useOrganizationsStore } from '@/stores/organizations';
@@ -263,12 +263,12 @@
     size: '',
   });
 
-  // value === label (en español): sector/size son texto libre del lado del backend (sin enum),
-  // así que lo que se elige acá es exactamente lo que se guarda y después se muestra tal cual en
-  // la tabla y en el detalle de organización -- antes el value quedaba en inglés (ej. "technology")
-  // aunque el desplegable mostrara "Tecnología", y esa era la cadena que terminaba viéndose en
-  // el resto de la app.
-  const sectorOptions = [
+  // value === label (en español): sector/size se guardan como texto, así que lo que se elige acá es
+  // exactamente lo que se guarda y después se muestra tal cual en la tabla y en el detalle de
+  // organización -- antes el value quedaba en inglés (ej. "technology") aunque el desplegable
+  // mostrara "Tecnología", y esa era la cadena que terminaba viéndose en el resto de la app. El
+  // backend valida contra estas mismas listas (OrganizationAttributes.java): cambiarlas juntas.
+  const baseSectorOptions = [
     { value: 'Público', label: 'Público' },
     { value: 'Privado', label: 'Privado' },
     { value: 'Mixto', label: 'Mixto' },
@@ -279,12 +279,24 @@
     { value: 'Otro', label: 'Otro' },
   ];
 
-  const sizeOptions = [
+  const baseSizeOptions = [
     { value: 'Micro', label: 'Micro (menos de 10 empleados)' },
     { value: 'Pequeña', label: 'Pequeña (10-49 empleados)' },
     { value: 'Mediana', label: 'Mediana (50-249 empleados)' },
     { value: 'Grande', label: 'Grande (250 o más empleados)' },
   ];
+
+  // Un valor guardado que no está en la lista (dato heredado) se agrega como opción mientras se
+  // edita esa organización: así se ve cuál es y el resto de la ficha se puede guardar sin cambiarlo.
+  function withStoredValue(options: { value: string; label: string }[], stored?: string) {
+    if (!stored || options.some((o) => o.value === stored)) return options;
+    return [...options, { value: stored, label: `${stored} (fuera de la lista)` }];
+  }
+
+  const sectorOptions = computed(() =>
+    withStoredValue(baseSectorOptions, editingOrg.value?.sector),
+  );
+  const sizeOptions = computed(() => withStoredValue(baseSizeOptions, editingOrg.value?.size));
 
   let searchTimeout: ReturnType<typeof setTimeout>;
   function debouncedSearch() {
@@ -363,11 +375,12 @@
         showResponsiblePrompt.value = true;
       }
     } catch (err) {
-      // Un identificador duplicado o inválido se marca en el propio campo (el modal sigue abierto
-      // para corregirlo) en lugar de solo un aviso suelto.
-      const identifierFieldError = getFieldError(err, 'identifier');
-      if (identifierFieldError) {
-        errors.identifier = identifierFieldError;
+      // Un identificador duplicado o inválido (o un sector o tamaño que el servidor no admite) se
+      // marca en el propio campo (el modal sigue abierto para corregirlo) en lugar de solo un
+      // aviso suelto.
+      const field = (['identifier', 'sector', 'size'] as const).find((f) => getFieldError(err, f));
+      if (field) {
+        errors[field] = getFieldError(err, field) ?? '';
       } else {
         notification.error(getErrorMessage(err, 'Error al guardar la organización'));
       }
