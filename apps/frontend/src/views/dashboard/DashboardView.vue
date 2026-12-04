@@ -34,7 +34,7 @@
         :icon="ChartBarIcon"
         icon-bg-class="bg-amber-50 dark:bg-amber-950"
         icon-color-class="text-amber-700 dark:text-amber-400"
-        subtitle="Escala 1-5"
+        subtitle="Escala 0 a 4"
       />
       <StatsCard
         title="Mejoras Pendientes"

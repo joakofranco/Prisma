@@ -1965,14 +1965,14 @@ public class ReportService {
       long functionsWithGap,
       List<MaturityResult> topGaps) {}
 
-  private static Color maturityColor(int level) {
+  /** Color de la escala de madurez 0 a 4; el 0 y cualquier valor fuera de escala van en gris. */
+  static Color maturityColor(int level) {
     return switch (level) {
       case 1 -> new Color(239, 68, 68); // red-500
       case 2 -> new Color(249, 115, 22); // orange-500
       case 3 -> new Color(234, 179, 8); // amber-500
       case 4 -> new Color(34, 197, 94); // green-500
-      case 5 -> new Color(59, 130, 246); // blue-500
-      default -> new Color(148, 163, 184); // slate-400 (sin evaluar)
+      default -> new Color(148, 163, 184); // slate-400
     };
   }
 

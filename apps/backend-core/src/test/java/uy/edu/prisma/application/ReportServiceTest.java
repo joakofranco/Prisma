@@ -88,6 +88,16 @@ class ReportServiceTest {
   }
 
   @Test
+  void theMaturityColorScaleGoesFromZeroToFour() {
+    java.awt.Color gray = ReportService.maturityColor(0);
+    for (int level = 1; level <= 4; level++) {
+      assertNotEquals(gray, ReportService.maturityColor(level));
+    }
+    // No existe el nivel 5 en la escala: se trata como cualquier valor fuera de rango.
+    assertEquals(gray, ReportService.maturityColor(5));
+  }
+
+  @Test
   void generatePdfProducesValidDocument() {
     when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(matRepo.findByEvaluationId(eval.getId())).thenReturn(results());
