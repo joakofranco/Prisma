@@ -57,7 +57,8 @@ Revisión tabla por tabla de las que tienen más atributos:
 | `evaluations` | `name`, `organization_id`, `catalog_version`, `status`, `global_maturity`, `community_profile_id`, `created_by` | Sí — `global_maturity` es un valor *calculado* por `EvaluationService.calculateMaturity`, pero se **almacena** (no se recalcula al vuelo en cada lectura) por rendimiento: es una decisión de materializar un cálculo costoso, no una dependencia transitiva de otra columna de `evaluations` — depende de datos de OTRA tabla (`maturity_results`), lo cual es un patrón válido de caché de agregado, siempre que (como acá) se recalcule explícitamente en cada cambio relevante en vez de quedar desactualizado. |
 | `catalog_controls` | `code`, `description`, `target_level`, `sort_order` | Sí. |
 | `evaluation_responses` | `control_id`, `compliant`, `observations`, `responded_by`, `responded_at` | Sí. |
-| `evidence` | `evaluation_id`, `control_id`, `file_name`, `file_size`, `file_type`, `storage_key`, `uploaded_by`, `uploaded_at`, `description`, `ai_indexed` | Sí — `file_size`/`file_type` son metadata propia del archivo subido, no derivables de `file_name` ni de otra columna. |
+| `evidence_controls` | `linked_at` (clave `evidence_id`, `control_id`) | Sí — depende del par completo. |
+| `evidence` | `evaluation_id`, `file_name`, `file_size`, `file_type`, `storage_key`, `uploaded_by`, `uploaded_at`, `description`, `ai_indexed` | Sí — `file_size`/`file_type` son metadata propia del archivo subido, no derivables de `file_name` ni de otra columna. |
 
 No se encontraron dependencias transitivas problemáticas (p.ej. guardar `organization.name` en
 `evaluations` sería una violación de 3FN — y no se hace: `evaluations` solo guarda

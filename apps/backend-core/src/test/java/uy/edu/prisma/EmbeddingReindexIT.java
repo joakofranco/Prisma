@@ -118,7 +118,10 @@ class EmbeddingReindexIT {
     return evidenceRepo.save(
         Evidence.builder()
             .evaluation(inAudit)
-            .control(control)
+            .controls(
+                control == null
+                    ? new java.util.HashSet<>()
+                    : new java.util.HashSet<>(List.of(control)))
             .fileName(name)
             .fileType(type)
             .storageKey("evidence/" + UUID.randomUUID())

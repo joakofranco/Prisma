@@ -101,6 +101,8 @@ public class AuditLogService {
           Map.entry("REACTIVATE", "Reactivación"),
           Map.entry("SAVE_RESPONSE", "Respuesta Guardada"),
           Map.entry("SAVE_PROGRESS", "Progreso Guardado"),
+          Map.entry("EVIDENCE_LINKED", "Evidencia vinculada a control"),
+          Map.entry("EVIDENCE_UNLINKED", "Vínculo de evidencia quitado"),
           Map.entry("LOGIN", "Inicio de Sesión"),
           Map.entry("LOGOUT", "Cierre de Sesión"),
           Map.entry("SESSION_TIMEOUT", "Sesión Cerrada por Inactividad"),

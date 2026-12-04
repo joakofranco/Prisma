@@ -306,6 +306,17 @@ export const evidenceService = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  /** Vincula un control a una evidencia ya cargada (el archivo no se duplica). Idempotente. */
+  linkControl(id: string, controlId: string) {
+    return apiClient.put<Evidence>(`/evidence/${id}/controls/${controlId}`);
+  },
+
+  /** Quita el vínculo con un control; no borra el archivo. */
+  unlinkControl(id: string, controlId: string) {
+    return apiClient.delete<Evidence>(`/evidence/${id}/controls/${controlId}`);
+  },
+
+  /** Elimina el archivo y todos sus vínculos. */
   delete(id: string) {
     return apiClient.delete(`/evidence/${id}`);
   },

@@ -76,12 +76,12 @@ def test_citations_never_cross_organizations(tmp_path: Path) -> None:
 
     result_a = asyncio.run(
         store.citations(
-            organization_id="org-a", evaluation_id="eval-1", control_id=None, query="política"
+            organization_id="org-a", evaluation_id="eval-1", evidence_ids=["ev-1"], query="política"
         )
     )
     result_b = asyncio.run(
         store.citations(
-            organization_id="org-b", evaluation_id="eval-1", control_id=None, query="política"
+            organization_id="org-b", evaluation_id="eval-1", evidence_ids=["ev-1"], query="política"
         )
     )
 
@@ -94,7 +94,7 @@ def test_citations_never_cross_organizations(tmp_path: Path) -> None:
     assert result_a[0]["file_name"] != result_b[0]["file_name"]
 
 
-def test_citations_filters_by_evaluation_and_control(tmp_path: Path) -> None:
+def test_citations_filter_by_evaluation_and_the_given_evidences(tmp_path: Path) -> None:
     store = EvidenceStore(settings=_settings(tmp_path))
     fake = FakeCitationStore([])
     store._stores["org-a"] = fake
@@ -103,27 +103,53 @@ def test_citations_filters_by_evaluation_and_control(tmp_path: Path) -> None:
         store.citations(
             organization_id="org-a",
             evaluation_id="eval-1",
-            control_id="control-9",
+            evidence_ids=["ev-1", "ev-2"],
             query="cifrado",
         )
     )
 
-    # D7: la evidencia del control Y la global (control_id vacio) de la misma evaluacion.
     assert fake.last_filter == {
-        "$and": [{"evaluation_id": "eval-1"}, {"control_id": {"$in": ["control-9", ""]}}]
+        "$and": [{"evaluation_id": "eval-1"}, {"evidence_id": {"$in": ["ev-1", "ev-2"]}}]
     }
 
 
-def test_citations_without_control_filters_only_by_evaluation(tmp_path: Path) -> None:
+def test_citations_without_evidences_do_not_search(tmp_path: Path) -> None:
     store = EvidenceStore(settings=_settings(tmp_path))
-    fake = FakeCitationStore([])
+    fake = FakeCitationStore([(Document(page_content="ajeno", metadata={}), 0.9)])
     store._stores["org-a"] = fake
 
-    asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="eval-1", control_id=None, query="q")
+    result = asyncio.run(
+        store.citations(organization_id="org-a", evaluation_id="eval-1", evidence_ids=[], query="q")
     )
 
-    assert fake.last_filter == {"evaluation_id": "eval-1"}
+    assert result == []
+    assert fake.last_filter is None
+
+
+def test_one_indexed_file_is_found_for_every_control_that_lists_it(tmp_path: Path) -> None:
+    """Contra un Chroma real: el archivo se indexa una sola vez y aparece en la busqueda de
+    cualquier control que lo incluya; el filtro no deja pasar otras evidencias ni otra
+    evaluacion."""
+    store = _store_with_fake_files(tmp_path, pages=2)
+    _ingest(store, "ev-compartida", "a.txt")
+    _ingest(store, "ev-otra", "b.txt")
+    _ingest(store, "ev-ajena", "c.txt", evaluation="eval-2")
+
+    def search(*evidence_ids: str) -> set[str]:
+        found = asyncio.run(
+            store.citations(
+                organization_id="org-a",
+                evaluation_id="eval-1",
+                evidence_ids=list(evidence_ids),
+                query="texto",
+                top_k=20,
+            )
+        )
+        return {c["evidence_id"] for c in found}
+
+    assert search("ev-compartida") == {"ev-compartida"}
+    assert search("ev-compartida", "ev-otra") == {"ev-compartida", "ev-otra"}
+    assert search("ev-compartida", "ev-ajena") == {"ev-compartida"}
 
 
 def test_citations_raise_a_recoverable_error_when_the_search_fails(tmp_path: Path) -> None:
@@ -135,7 +161,9 @@ def test_citations_raise_a_recoverable_error_when_the_search_fails(tmp_path: Pat
     store._stores["org-a"] = BoomStore()
     with pytest.raises(IndexSearchError) as err:
         asyncio.run(
-            store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+            store.citations(
+                organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+            )
         )
     # Antes se tragaba el error y la API contestaba 200 con lista vacía («sin citas»).
     assert err.value.code == "INDEX_UNAVAILABLE" and not err.value.inconsistent
@@ -176,7 +204,9 @@ def test_error_finding_id_reopens_the_client_and_retries_once(tmp_path: Path) ->
     reopened = _reopen_with(store, flaky)
 
     result = asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+        store.citations(
+            organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+        )
     )
 
     assert reopened == [True]
@@ -192,7 +222,9 @@ def test_error_finding_id_that_persists_is_a_503_inconsistent_index(tmp_path: Pa
 
     with pytest.raises(IndexSearchError) as err:
         asyncio.run(
-            store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+            store.citations(
+                organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+            )
         )
 
     assert err.value.code == "INDEX_INCONSISTENT" and err.value.inconsistent
@@ -210,7 +242,7 @@ def test_citations_endpoint_answers_503_retryable_instead_of_an_empty_200(
     app.state.evidence_store = Boom()
     response = client.post(
         "/api/v1/evidence/citations",
-        json={"organization_id": "o", "evaluation_id": "e", "query": "q"},
+        json={"organization_id": "o", "evaluation_id": "e", "evidence_ids": ["ev"], "query": "q"},
     )
     assert response.status_code == 503
     assert response.json() == {
@@ -251,14 +283,16 @@ def test_delete_reindex_and_search_cycles_with_a_real_chroma(tmp_path: Path) -> 
                     organization_id="org",
                     evaluation_id="e1",
                     evidence_id=evidence_id,
-                    control_id="c1",
                     file_name=f"{evidence_id}.txt",
                     file_url="u",
                 )
             if cycle % 3 == 2:
                 store.delete_evidence("org", "ev-b")
             found = await store.citations(
-                organization_id="org", evaluation_id="e1", control_id="c1", query="texto"
+                organization_id="org",
+                evaluation_id="e1",
+                evidence_ids=["ev-a", "ev-b"],
+                query="texto",
             )
             assert found, f"ciclo {cycle}: la búsqueda no puede quedar vacía"
 
@@ -273,12 +307,15 @@ def test_all_fragments_of_a_reindexed_evidence_keep_their_ids(tmp_path: Path) ->
             organization_id="org",
             evaluation_id="e",
             evidence_id="ev-1",
-            control_id=None,
             file_name="a.txt",
             file_url="u",
         )
         found = await store.citations(
-            organization_id="org", evaluation_id="e", control_id=None, query="texto", top_k=20
+            organization_id="org",
+            evaluation_id="e",
+            evidence_ids=["ev-1"],
+            query="texto",
+            top_k=20,
         )
         return {c["fragment_id"] for c in found}
 
@@ -310,7 +347,6 @@ def test_ingest_unsupported_extension_returns_zero(tmp_path: Path) -> None:
             organization_id="org-a",
             evaluation_id="eval-1",
             evidence_id="ev-1",
-            control_id=None,
             file_name="captura.png",
             file_url="http://unused/whatever",
         )
@@ -332,7 +368,6 @@ def test_ingest_downloads_extracts_chunks_and_indexes(tmp_path: Path, monkeypatc
             organization_id="org-a",
             evaluation_id="eval-1",
             evidence_id="ev-1",
-            control_id="control-1",
             file_name="politica.txt",
             file_url="http://minio/presigned",
         )
@@ -341,7 +376,7 @@ def test_ingest_downloads_extracts_chunks_and_indexes(tmp_path: Path, monkeypatc
     assert chunks > 0
     results = asyncio.run(
         store.citations(
-            organization_id="org-a", evaluation_id="eval-1", control_id=None, query="política"
+            organization_id="org-a", evaluation_id="eval-1", evidence_ids=["ev-1"], query="política"
         )
     )
     assert len(results) > 0
@@ -363,7 +398,6 @@ def test_ingest_returns_zero_when_download_fails(tmp_path: Path, monkeypatch) ->
             organization_id="org-a",
             evaluation_id="eval-1",
             evidence_id="ev-1",
-            control_id=None,
             file_name="doc.txt",
             file_url="http://minio/presigned",
         )
@@ -386,7 +420,6 @@ def test_reingest_replaces_previous_chunks(tmp_path: Path, monkeypatch) -> None:
             organization_id="org-a",
             evaluation_id="eval-1",
             evidence_id="ev-1",
-            control_id=None,
             file_name="doc.txt",
             file_url="u",
         )
@@ -398,7 +431,6 @@ def test_reingest_replaces_previous_chunks(tmp_path: Path, monkeypatch) -> None:
             organization_id="org-a",
             evaluation_id="eval-1",
             evidence_id="ev-1",
-            control_id=None,
             file_name="doc.txt",
             file_url="u",
         )
@@ -408,7 +440,7 @@ def test_reingest_replaces_previous_chunks(tmp_path: Path, monkeypatch) -> None:
         store.citations(
             organization_id="org-a",
             evaluation_id="eval-1",
-            control_id=None,
+            evidence_ids=["ev-1"],
             query="contenido",
             top_k=20,
         )
@@ -468,7 +500,6 @@ def test_ingest_endpoint(client: TestClient) -> None:
             "organization_id": "org-a",
             "evaluation_id": "eval-1",
             "evidence_id": "ev-1",
-            "control_id": "control-1",
             "file_name": "politica.pdf",
             "file_url": "http://minio/presigned",
         },
@@ -485,7 +516,7 @@ def test_citations_endpoint(client: TestClient) -> None:
         json={
             "organization_id": "org-a",
             "evaluation_id": "eval-1",
-            "control_id": "control-1",
+            "evidence_ids": ["ev-1"],
             "query": "¿Existe una política de acceso?",
         },
     )
@@ -494,6 +525,16 @@ def test_citations_endpoint(client: TestClient) -> None:
     assert len(citations) == 1
     assert citations[0]["file_name"] == "politica.pdf"
     assert citations[0]["location"] == "Página 2"
+
+
+def test_citations_endpoint_requires_the_list_of_evidences(client: TestClient) -> None:
+    # Omitirla no puede significar «toda la evaluacion».
+    response = client.post(
+        "/api/v1/evidence/citations",
+        json={"organization_id": "o", "evaluation_id": "e", "query": "q"},
+    )
+
+    assert response.status_code == 422
 
 
 def test_delete_evidence_endpoint(client: TestClient) -> None:
@@ -509,7 +550,6 @@ def test_ingest_rejects_blank_evidence_id(client: TestClient) -> None:
             "organization_id": "org-a",
             "evaluation_id": "eval-1",
             "evidence_id": "",
-            "control_id": None,
             "file_name": "a.pdf",
             "file_url": "http://x",
         },
@@ -531,7 +571,7 @@ def test_endpoints_reject_wrong_internal_key(monkeypatch, client: TestClient) ->
         json={
             "organization_id": "org-a",
             "evaluation_id": "eval-1",
-            "control_id": None,
+            "evidence_ids": [],
             "query": "q",
         },
         headers={"X-Internal-Api-Key": "clave-incorrecta"},
@@ -548,7 +588,7 @@ def test_endpoints_accept_correct_internal_key(monkeypatch, client: TestClient) 
         json={
             "organization_id": "org-a",
             "evaluation_id": "eval-1",
-            "control_id": None,
+            "evidence_ids": [],
             "query": "q",
         },
         headers={"X-Internal-Api-Key": "shh-secreto"},
@@ -572,7 +612,9 @@ def _scored(*scores: float) -> FakeCitationStore:
 
 def _search(store: EvidenceStore) -> list[dict]:
     return asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+        store.citations(
+            organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+        )
     )
 
 
@@ -638,7 +680,6 @@ def _ingest_twice(tmp_path: Path, monkeypatch) -> list[list[str] | None]:  # noq
                 organization_id="org-a",
                 evaluation_id="eval-1",
                 evidence_id="ev-9",
-                control_id="ctl-1",
                 file_name="doc.txt",
                 file_url="http://x/doc.txt",
             )
@@ -662,7 +703,9 @@ def test_citations_return_the_fragment_id(tmp_path: Path) -> None:
     )
 
     result = asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+        store.citations(
+            organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+        )
     )
 
     assert result[0]["fragment_id"] == "ev-9::3"
@@ -673,7 +716,9 @@ def test_a_citation_without_id_has_no_fragment_id(tmp_path: Path) -> None:
     store._stores["org-a"] = _scored(0.9)
 
     result = asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="e", control_id=None, query="q")
+        store.citations(
+            organization_id="org-a", evaluation_id="e", evidence_ids=["ev-1"], query="q"
+        )
     )
 
     assert result[0]["fragment_id"] is None
@@ -696,25 +741,8 @@ def test_the_citations_endpoint_exposes_fragment_id(client: TestClient) -> None:
 
 
 # ----------------------------------------------------------------------------------
-# D7 — evidencia global en las citas y preclasificación
+# D7 — preclasificación de evidencia global
 # ----------------------------------------------------------------------------------
-
-
-def test_citations_mark_fragments_of_global_evidence_as_unassigned(tmp_path: Path) -> None:
-    store = EvidenceStore(settings=_settings(tmp_path))
-    store._stores["org-a"] = FakeCitationStore(
-        [
-            (Document(id="a::0", page_content="del control", metadata={"control_id": "c1"}), 0.9),
-            (Document(id="g::1", page_content="global", metadata={"control_id": ""}), 0.7),
-            (Document(id="h::2", page_content="sin clave", metadata={}), 0.6),
-        ]
-    )
-
-    result = asyncio.run(
-        store.citations(organization_id="org-a", evaluation_id="e", control_id="c1", query="q")
-    )
-
-    assert [r["unassigned"] for r in result] == [False, True, True]
 
 
 VOCAB = ["acceso", "contraseña", "respaldo", "copia", "incidente", "red"]
@@ -763,7 +791,6 @@ def _ingest(store: EvidenceStore, evidence_id: str, name: str, evaluation: str =
             organization_id="org-a",
             evaluation_id=evaluation,
             evidence_id=evidence_id,
-            control_id=None,
             file_name=name,
             file_url="u",
         )

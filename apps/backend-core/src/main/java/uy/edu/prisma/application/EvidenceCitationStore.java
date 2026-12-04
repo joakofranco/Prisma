@@ -149,6 +149,15 @@ public class EvidenceCitationStore {
     repo.markDecidedStale(evaluationId, controlId, Status.PENDING);
   }
 
+  /**
+   * Una evidencia global dejó de serlo (o al revés): cambia lo que puede citar cualquier control.
+   * Mismo criterio que {@link #invalidateControl}, en toda la evaluación.
+   */
+  public void invalidateAllControls(UUID evaluationId) {
+    repo.deleteByEvaluationAndStatus(evaluationId, Status.PENDING);
+    repo.markEvaluationDecidedStale(evaluationId, Status.PENDING);
+  }
+
   /** La evaluación salió de auditoría: se descartan todas las citas guardadas. */
   public int invalidateEvaluation(UUID evaluationId) {
     return repo.deleteByEvaluation(evaluationId);

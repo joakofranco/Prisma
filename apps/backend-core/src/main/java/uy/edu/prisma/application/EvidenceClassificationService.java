@@ -36,10 +36,10 @@ import uy.edu.prisma.infrastructure.AiEvidenceClient.ControlSuggestion;
 import uy.edu.prisma.web.dto.Dto.EvidenceSuggestionDto;
 
 /**
- * Preclasificación de evidencia global con IA (C1 / D7). Una evidencia subida SIN control se indexa
- * con {@code control_id = ""}; cuando termina, un trabajo {@code EVIDENCE_CLASSIFY} busca entre los
- * controles de la evaluación (acotados a su perfil comunitario, si lo tiene) los 3 más probables y
- * los guarda como <b>sugerencias</b>. Reglas:
+ * Preclasificación de evidencia global con IA (C1 / D7). Cuando termina de indexarse una evidencia
+ * sin ningún control vinculado (o una indexada pierde su último vínculo), un trabajo {@code
+ * EVIDENCE_CLASSIFY} busca entre los controles de la evaluación (acotados a su perfil comunitario,
+ * si lo tiene) los 3 más probables y los guarda como <b>sugerencias</b>. Reglas:
  *
  * <ul>
  *   <li>Es solo una sugerencia: <b>aceptarla no asigna la evidencia a ese control</b> (una política
@@ -108,7 +108,7 @@ public class EvidenceClassificationService {
   /** Encola la preclasificación de una evidencia global ya indexada (lote, trabajo del sistema). */
   @Transactional
   public void enqueue(Evidence evidence) {
-    if (evidence.getControl() != null) {
+    if (!evidence.isUnassigned()) {
       return; // la evidencia ya tiene control: no hay nada que sugerir
     }
     String dedupKey = dedupKey(evidence.getId());
@@ -146,7 +146,7 @@ public class EvidenceClassificationService {
               + eval.getStatus()
               + ")");
     }
-    if (evidence.getControl() != null) {
+    if (!evidence.isUnassigned()) {
       throw new ConflictException(
           "La evidencia ya tiene un control asignado: no hay nada que sugerir");
     }
@@ -186,7 +186,7 @@ public class EvidenceClassificationService {
   private ClassifyInput doPrepare(UUID evidenceId) {
     Evidence evidence = evidenceRepo.findById(evidenceId).orElse(null);
     if (evidence == null
-        || evidence.getControl() != null
+        || !evidence.isUnassigned()
         || evidence.getIndexStatus() != Evidence.IndexStatus.INDEXED) {
       return null;
     }
@@ -231,7 +231,8 @@ public class EvidenceClassificationService {
 
   private int doSave(UUID evidenceId, List<ControlSuggestion> suggestions) {
     Evidence evidence = evidenceRepo.findById(evidenceId).orElse(null);
-    if (evidence == null) {
+    // Vinculada a un control mientras se calculaba: ya no hay nada que sugerir.
+    if (evidence == null || !evidence.isUnassigned()) {
       return 0;
     }
     suggestionRepo.deletePendingOfEvidence(evidenceId);
@@ -270,6 +271,7 @@ public class EvidenceClassificationService {
   public List<EvidenceSuggestionDto> list(UUID evaluationId) {
     assertAuditAccess(evaluationId);
     return suggestionRepo.findByEvaluationIdOrderByEvidenceIdAscRankAsc(evaluationId).stream()
+        .filter(s -> s.getEvidence().isUnassigned())
         .map(this::toDto)
         .toList();
   }

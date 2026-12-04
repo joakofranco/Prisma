@@ -460,7 +460,7 @@ class EntityTest {
         new Evidence(
             id,
             null,
-            null,
+            new java.util.HashSet<>(),
             "doc.pdf",
             1024L,
             "application/pdf",
@@ -477,7 +477,7 @@ class EntityTest {
     assertEquals(id, all.getId());
     assertEquals(Evidence.ScanStatus.CLEAN, all.getScanStatus());
     assertNull(all.getEvaluation());
-    assertNull(all.getControl());
+    assertTrue(all.isUnassigned());
     assertEquals("doc.pdf", all.getFileName());
     assertEquals(1024L, all.getFileSize());
     assertEquals("application/pdf", all.getFileType());

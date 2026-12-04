@@ -169,6 +169,10 @@ graph LR
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
 - **Endpoint:** `POST /api/evidence` (sube a RustFS) → dispara indexado asíncrono en `backend-ai`
   (`POST /api/v1/evidence/ingest`) para poder consultarla luego por RAG.
+- **Varios controles:** un mismo archivo se vincula a más controles con
+  `PUT /api/evidence/{id}/controls/{controlId}` y el vínculo se quita con `DELETE` sobre la misma ruta, sin
+  borrar el archivo (mismos actores, solo con la evaluación editable). Vincular exige un archivo limpio
+  para el antivirus.
 
 ### UC9 — Consultar evidencia por RAG
 - **Actores:** `PRISMA_ADMIN`, `AUDITOR` (solo con la evaluación en `IN_AUDIT`).

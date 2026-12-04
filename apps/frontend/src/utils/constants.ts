@@ -168,6 +168,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // lo trae LoginFailureAuditSyncService desde los eventos LOGIN_ERROR que Keycloak ya audita
   // solo (backend-core nunca ve el POST del login en sí). Ver el comentario ahí.
   LOGIN_FAILED: 'Inicio de Sesión Fallido',
+  EVIDENCE_LINKED: 'Evidencia vinculada a control',
+  EVIDENCE_UNLINKED: 'Vínculo de evidencia quitado',
   EVIDENCE_SCAN_CLEAN: 'Evidencia sin amenazas',
   EVIDENCE_SCAN_INFECTED: 'Evidencia rechazada por malware',
   EVIDENCE_QUARANTINED: 'Evidencia en cuarentena',

@@ -78,7 +78,6 @@ public class AiJobRunner {
                   input.organizationId(),
                   input.evaluationId(),
                   input.evidenceId(),
-                  input.controlId(),
                   input.fileName(),
                   input.fileUrl());
       if (indexed) {

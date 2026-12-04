@@ -97,13 +97,15 @@ public class CitationPrecomputeService {
       if (control == null) {
         continue;
       }
+      CitationScope scope = CitationScope.of(evidenceRepo, evaluationId, controlId);
       List<EvidenceCitationDto> fresh =
           aiClient.citations(
               eval.getOrganization().getId(),
               evaluationId,
               controlId,
-              control.getCode() + ": " + control.getDescription());
-      store.merge(eval, control, fresh);
+              control.getCode() + ": " + control.getDescription(),
+              scope.evidenceIds());
+      store.merge(eval, control, scope.mark(fresh));
       processed++;
     }
     return processed;
