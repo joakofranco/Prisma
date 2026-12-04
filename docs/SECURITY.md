@@ -34,6 +34,11 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    archivada. Corregido: `Evaluation.isSelfAssessmentEditable()` es ahora la única fuente de verdad
    de "en qué estados se puede seguir tocando la autoevaluación", usada tanto por
    `EvaluationSaveService` como por todo `EvidenceService`.
+   El Responsable de Organización, además, no escribe respuestas ni comentarios del evaluador
+   (`EvaluationSaveController` admite solo `PRISMA_ADMIN` e `INTERNAL_EVALUATOR`), solo modifica sus
+   propios comentarios y no puede eliminar una evaluación con comentarios ajenos. Esta separación es
+   por rol de la cuenta: no impide que quien administra los usuarios de la organización asigne el rol
+   de evaluador.
 4. **Sin protección contra auto-eliminación ni contra borrar al administrador global** —
    `UserService.delete` no impedía que un `PRISMA_ADMIN` se borrara a sí mismo, ni que borrara al
    usuario semilla (`admin@prisma.local`). Este bug se manifestó de verdad durante las propias

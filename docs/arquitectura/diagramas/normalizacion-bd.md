@@ -125,6 +125,9 @@ mismo criterio: las dos primeras son tablas de unión N:M con clave compuesta, y
 simple con todos sus atributos dependiendo únicamente de ella. Su estructura está en
 [`modelo-entidad-relacion.md`](modelo-entidad-relacion.md).
 
+`evaluation_org_comments` (V51) guarda además `author_name`, una copia deliberada del nombre del
+autor para que el comentario siga firmado si el usuario se elimina.
+
 ## Referencias
 
 - Modelo entidad-relación completo: [`modelo-entidad-relacion.md`](modelo-entidad-relacion.md)

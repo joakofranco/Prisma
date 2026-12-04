@@ -108,6 +108,9 @@ class EvidenceControlsIT {
             UUID.class);
     first = controls.get(0);
     second = controls.get(1);
+    // Solo se adjunta a un control con «Cumple» guardado.
+    answer(first, true);
+    answer(second, true);
     evidenceId =
         evidenceRepo
             .save(
@@ -121,6 +124,16 @@ class EvidenceControlsIT {
                     .aiIndexed(true)
                     .build())
             .getId();
+  }
+
+  private void answer(UUID controlId, boolean compliant) {
+    jdbc.update(
+        "INSERT INTO prisma.evaluation_responses (evaluation_id, control_id, compliant) VALUES"
+            + " (?, ?, ?) ON CONFLICT (evaluation_id, control_id) DO UPDATE SET compliant ="
+            + " EXCLUDED.compliant",
+        evaluationId,
+        controlId,
+        compliant);
   }
 
   private int links() {
@@ -243,6 +256,24 @@ class EvidenceControlsIT {
     jdbc.update("UPDATE prisma.evidence SET scan_status = 'CLEAN' WHERE id = ?", evidenceId);
     evidenceService.linkControl(evidenceId, second);
     assertEquals(2, links());
+  }
+
+  @Test
+  void aControlThatStopsBeingCompliantKeepsItsLinksAndAcceptsNoNewOnes() {
+    evidenceService.linkControl(evidenceId, first);
+    answer(first, false);
+    answer(second, false);
+
+    assertThrows(
+        InvalidRequestException.class, () -> evidenceService.linkControl(evidenceId, second));
+
+    assertEquals(1, links());
+    audit();
+    assertEquals(List.of(evidenceId), searchedFor(first));
+    jdbc.update("UPDATE prisma.evaluations SET status = 'RETURNED' WHERE id = ?", evaluationId);
+    evidenceService.unlinkControl(evidenceId, first);
+    assertEquals(0, links());
+    assertTrue(evidenceRepo.existsById(evidenceId));
   }
 
   @Test

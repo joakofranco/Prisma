@@ -13,7 +13,7 @@ necesita qué, y para qué", con criterios de aceptación verificables.
 | Rol | Alcance |
 |---|---|
 | `PRISMA_ADMIN` | Administrador de la **plataforma**: global, no pertenece a ninguna organización, sin restricciones. |
-| `ORG_RESPONSIBLE` | Administrador/dueño de **su propia** organización: crea evaluaciones, gestiona los usuarios de su organización, arma el plan de mejora. |
+| `ORG_RESPONSIBLE` | Administrador/dueño de **su propia** organización: crea evaluaciones, gestiona los usuarios de su organización, aporta evidencia y comentarios propios (no responde controles) y arma el plan de mejora. |
 | `INTERNAL_EVALUATOR` | Responde la autoevaluación de su organización y calcula madurez, sin las capacidades administrativas de `ORG_RESPONSIBLE`. |
 | `AUDITOR` | Acotado explícitamente a las organizaciones que se le asignaron (`auditedOrganizationIds`) -- no es un rol global. Revisa evaluaciones en auditoría y registra observaciones. |
 | `VIEWER` | Sólo lectura dentro de su organización. |
@@ -289,7 +289,7 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 - **Implementado en:** `POST /api/evaluations`.
 
 ### HU-EVAL-02 — Responder la autoevaluación control por control
-> Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero marcar cada control como cumple/no cumple y
+> Como `INTERNAL_EVALUATOR`, quiero marcar cada control como cumple/no cumple y
 > agregar observaciones, para ir completando la autoevaluación a mi ritmo.
 
 - Sólo se puede seguir respondiendo mientras la evaluación esté en `DRAFT`/`IN_PROGRESS`/
@@ -308,6 +308,22 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 > volver a ella más tarde, sin perder el resto del avance.
 
 - **Implementado en:** `EvaluationRespondView.vue` (`toggleFlag`).
+
+### HU-EVAL-11 — Acompañar la autoevaluación como Responsable
+> Como `ORG_RESPONSIBLE`, quiero ver el cuestionario con las respuestas del evaluador, aportar
+> evidencia y dejar mis propios comentarios, sin modificar lo que respondió.
+
+- Las respuestas, observaciones y comentarios del evaluador se muestran en solo lectura; el backend
+  rechaza cualquier intento de escribirlos (`403`). Tampoco puede eliminar una evaluación con
+  comentarios que no escribió.
+- Puede adjuntar evidencia a controles en «Cumple», marcar controles «para revisar» y agregar
+  comentarios por control y por subcategoría, que se muestran con su nombre y fecha junto a los del
+  evaluador. Solo el autor los edita o elimina, y solo con la evaluación editable.
+- Los comentarios no cuentan como respuestas ni aparecen en la gráfica de avance. Lo escrito sin
+  publicar se conserva en el navegador (30 días).
+- Quien además tiene el rol `INTERNAL_EVALUATOR` o `PRISMA_ADMIN` responde normalmente.
+- **Implementado en:** `/api/evaluations/{id}/org-comments`, `EvaluationRespondView.vue`,
+  `OrgCommentList.vue`.
 
 ### HU-EVAL-04 — Calcular la madurez
 > Como `INTERNAL_EVALUATOR`/`ORG_RESPONSIBLE`, quiero recalcular la madurez global y por función/
@@ -372,6 +388,17 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 ## 7. Evidencias
 
+### HU-EVI-10 — Gestionar la evidencia desde el cuestionario
+> Como `INTERNAL_EVALUATOR`/`ORG_RESPONSIBLE`, quiero adjuntar evidencia en el mismo control que
+> estoy mirando, sin ir a la pantalla de Evidencias.
+
+- En un control con «Cumple» guardado se puede subir un archivo o reutilizar uno ya cargado y limpio
+  para el antivirus; se listan los vinculados con su estado de antivirus e indexado y se puede quitar
+  el vínculo. Desde el cuestionario no se borra, descarga ni previsualiza (PRI-286).
+- Un control que no está en «Cumple» no admite evidencia nueva (tampoco desde «Evidencias»). Si deja
+  de estarlo, los vínculos se conservan, se señalan y se pueden quitar.
+- **Implementado en:** `ControlEvidencePanel.vue`, `EvidenceService` (`assertControlCompliant`).
+
 ### HU-EVI-01 — Subir evidencia
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero subir un archivo de evidencia documental
 > para respaldar un control, para que quede disponible durante la auditoría.
@@ -421,7 +448,8 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 - El archivo se guarda una sola vez; aparece en cada control vinculado y en las citas de todos.
 - Quitar el vínculo no borra el archivo; borrarlo solo se hace desde «Evidencias».
-- Solo con la evaluación editable y con controles de su catálogo y perfil comunitario.
+- Solo con la evaluación editable y con controles de su catálogo y perfil comunitario que tengan
+  «Cumple» guardado.
 - Un archivo en cuarentena no se puede vincular hasta que el antivirus lo libere; el control elegido al
   subirlo queda pendiente y toma efecto con la liberación.
 - **Implementado en:** `PUT` y `DELETE /api/evidence/{id}/controls/{controlId}`, `EvidenceView.vue`

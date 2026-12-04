@@ -678,6 +678,21 @@ class EvaluationServiceTest {
     verify(evalRepo, never()).deleteById(any());
   }
 
+  @Test
+  void deletingCannotTakeAwayCommentsTheUserCannotModify() {
+    UUID id = UUID.randomUUID();
+    when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
+    when(currentUser.isPrismaAdmin()).thenReturn(false);
+    when(evalRepo.findIdsWithCommentsOfOthers(eq(List.of(id)), any())).thenReturn(List.of(id));
+
+    var ex =
+        assertThrows(
+            uy.edu.prisma.domain.exception.ConflictException.class, () -> service.delete(id));
+
+    assertTrue(ex.getMessage().contains("comentarios"), ex.getMessage());
+    verify(evalRepo, never()).deleteById(any());
+  }
+
   // ---- Archivar desde cualquier estado + listado sin archivadas + eliminables (C22) ----
 
   @Test

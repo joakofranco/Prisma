@@ -57,6 +57,17 @@ public interface EvaluationRepository extends JpaRepository<Evaluation, UUID> {
           + "EXISTS (SELECT 1 FROM MaturityResult m WHERE m.evaluation.id = e.id))")
   List<UUID> findIdsWithData(@Param("ids") Collection<UUID> ids);
 
+  // De estos ids, los que tienen comentarios que no escribió el usuario: del evaluador (por
+  // subcategoría) o de otra persona como comentario del responsable. Quien no puede modificarlos
+  // tampoco puede llevárselos borrando la evaluación.
+  @Query(
+      "SELECT e.id FROM Evaluation e WHERE e.id IN :ids AND ("
+          + "EXISTS (SELECT 1 FROM EvaluationSubcategoryComment s WHERE s.evaluation.id = e.id) OR "
+          + "EXISTS (SELECT 1 FROM EvaluationOrgComment g WHERE g.evaluation.id = e.id"
+          + " AND (g.author IS NULL OR g.author.id <> :userId)))")
+  List<UUID> findIdsWithCommentsOfOthers(
+      @Param("ids") Collection<UUID> ids, @Param("userId") UUID userId);
+
   // RF-VIZ-07 (PRI-321): evaluaciones de UNA organizacion en ciertos estados (la tendencia usa
   // las aprobadas y archivadas; MaturityTrendService descarta las archivadas sin aprobar).
   List<Evaluation> findByOrganizationIdAndStatusIn(

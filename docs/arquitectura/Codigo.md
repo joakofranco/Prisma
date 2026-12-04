@@ -164,8 +164,9 @@ app/
 - **`rag/evidence_store.py`** — RAG sobre evidencia subida por los usuarios: **una colección Chroma
   por organización** (`evidence-{organization_id}`), aislamiento estructural (no un filtro de
   metadata que se pueda olvidar en una query) — nunca puede devolver fragmentos de otra
-  organización. Cada chunk además lleva `evaluation_id`/`control_id` en la metadata para acotar
-  las citas a la evaluación/control puntual.
+  organización. Cada chunk además lleva `evaluation_id`/`evidence_id` en la metadata: las
+  citas se acotan a la evaluación y a las evidencias que indica `backend-core` (`evidence_ids`), que
+  es quien sabe qué controles respalda cada una.
 - **`rag/ollama_runtime.py`** — opciones de Ollama por pedido (`num_ctx`, `keep_alive`, `num_predict`,
   `temperature`, `seed`, `num_thread`; `reasoning` solo si el modelo declara `thinking`), estimación de
   tokens y `PromptTooLargeError` (el prompt que no entra no llega a Ollama; el límite usa el contexto

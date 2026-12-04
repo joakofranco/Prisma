@@ -29,6 +29,7 @@ import uy.edu.prisma.web.dto.Dto.SaveMode;
 import uy.edu.prisma.web.dto.Dto.SaveProgressDto;
 import uy.edu.prisma.web.dto.Dto.SaveProgressResultDto;
 import uy.edu.prisma.web.dto.Dto.SaveResponseDto;
+import uy.edu.prisma.web.dto.Dto.SaveSubcategoryCommentDto;
 import uy.edu.prisma.web.dto.Dto.SubcategoryCommentDto;
 
 class EvaluationSaveControllerTest {
@@ -65,7 +66,7 @@ class EvaluationSaveControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"PRISMA_ADMIN", "INTERNAL_EVALUATOR", "ORG_RESPONSIBLE"})
+  @ValueSource(strings = {"PRISMA_ADMIN", "INTERNAL_EVALUATOR"})
   void theseRolesSave(String role) {
     loginAs(role);
     SaveProgressDto dto = new SaveProgressDto(SaveMode.AUTO, List.of(), List.of());
@@ -74,7 +75,7 @@ class EvaluationSaveControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"AUDITOR", "VIEWER"})
+  @ValueSource(strings = {"ORG_RESPONSIBLE", "AUDITOR", "VIEWER"})
   void theOtherRolesCannotSave(String role) {
     loginAs(role);
     SaveProgressDto dto = new SaveProgressDto(SaveMode.AUTO, List.of(), List.of());
@@ -83,6 +84,11 @@ class EvaluationSaveControllerTest {
     assertThrows(
         AccessDeniedException.class,
         () -> secured.saveResponse(UUID.randomUUID(), new SaveResponseDto(null, true, null)));
+    assertThrows(
+        AccessDeniedException.class,
+        () ->
+            secured.saveSubcategoryComment(
+                UUID.randomUUID(), UUID.randomUUID(), new SaveSubcategoryCommentDto("nota")));
     verifyNoInteractions(service);
   }
 

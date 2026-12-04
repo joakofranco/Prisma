@@ -65,6 +65,7 @@
 | `EvaluationControlFlag` | `evaluation_control_flags` | `prisma` |
 | `EvaluationSubcategoryComment` | `evaluation_subcategory_comments` | `prisma` |
 | `EvaluationChange` | `evaluation_change_history` | `prisma` |
+| `EvaluationOrgComment` | `evaluation_org_comments` | `prisma` |
 | `PlanDefaultDeadline` | `plan_default_deadlines` | `prisma` |
 | `SessionSettings` | `session_settings` | `prisma` |
 | `PlatformService` | `platform_services` | `prisma` |
@@ -456,6 +457,7 @@ Entidades simples, sin colecciones, agregadas después de las anteriores:
 | `EvaluationControlFlag` | Control marcado para revisar dentro de una evaluación. Único por evaluación y control. | `@ManyToOne` a `Evaluation`, `CatalogControl` y `User` |
 | `EvaluationSubcategoryComment` | Comentario por subcategoría de una evaluación. Único por evaluación y subcategoría. | `@ManyToOne` a `Evaluation`, `CatalogSubcategory` y `User` |
 | `EvaluationChange` | Cambio de una respuesta o de un comentario de subcategoría (valor anterior y nuevo, autor, fecha y cuándo figuró en la bitácora). | `@ManyToOne` a `Evaluation` y a `CatalogControl` o `CatalogSubcategory`; los autores son ids sin FK |
+| `EvaluationOrgComment` | Comentario propio del Responsable de Organización sobre un control o una subcategoría (V51). Varios por destino. | `@ManyToOne` a `Evaluation`, `CatalogControl` o `CatalogSubcategory` (exactamente uno) y `User` (autor, nullable) |
 | `PlanDefaultDeadline` | Plazo por defecto, en meses, de las acciones del plan de mejora para cada prioridad. La clave es la prioridad. | — |
 | `SessionSettings` | Tiempo de inactividad y aviso previo al cierre de sesión. Fila única. | — |
 | `PlatformService` | Servicio de la infraestructura del lanzador de Servicios, con su URL editable. | — |

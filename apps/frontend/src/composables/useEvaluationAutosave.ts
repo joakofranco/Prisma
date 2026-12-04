@@ -583,8 +583,13 @@ export function useEvaluationAutosave(options: AutosaveOptions) {
     window.removeEventListener('offline', onOffline);
   });
 
+  /** El servidor confirmó que el control está en «Cumple» (la respuesta propia). */
+  const isSavedCompliant = (id: string) =>
+    !!savedResponses[id]?.answered && savedResponses[id].compliant;
+
   return {
     start,
+    isSavedCompliant,
     flush,
     confirmLeave,
     resolveConflict,

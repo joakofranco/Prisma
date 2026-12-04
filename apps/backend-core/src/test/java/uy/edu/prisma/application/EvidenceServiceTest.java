@@ -47,16 +47,19 @@ import uy.edu.prisma.domain.entity.CatalogRequirement;
 import uy.edu.prisma.domain.entity.CatalogVersion;
 import uy.edu.prisma.domain.entity.CommunityProfile;
 import uy.edu.prisma.domain.entity.Evaluation;
+import uy.edu.prisma.domain.entity.EvaluationResponse;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.entity.UserRole;
 import uy.edu.prisma.domain.exception.ConflictException;
+import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.MalwareDetectedException;
 import uy.edu.prisma.domain.exception.PayloadTooLargeException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
+import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
 import uy.edu.prisma.infrastructure.AiEvidenceClient;
 import uy.edu.prisma.infrastructure.ClamAvClient;
@@ -79,6 +82,7 @@ class EvidenceServiceTest {
   @Mock private AuditLogService auditLog;
   @Mock private EvidenceIndexService indexService;
   @Mock private EvidenceCitationStore citationStore;
+  @Mock private EvaluationResponseRepository responseRepo;
 
   private final StorageProperties properties =
       new StorageProperties(
@@ -110,7 +114,11 @@ class EvidenceServiceTest {
             clamAv,
             auditLog,
             indexService,
-            citationStore);
+            citationStore,
+            responseRepo);
+    // Por defecto el control consultado está en «Cumple», que es lo que exige adjuntar.
+    when(responseRepo.findByEvaluationIdAndControlId(any(), any()))
+        .thenReturn(Optional.of(answer(true)));
     eval =
         Evaluation.builder()
             .id(UUID.randomUUID())
@@ -128,6 +136,12 @@ class EvidenceServiceTest {
             .description("d")
             .uploadedAt(OffsetDateTime.now())
             .build();
+  }
+
+  private static EvaluationResponse answer(boolean compliant) {
+    EvaluationResponse response = new EvaluationResponse();
+    response.setCompliant(compliant);
+    return response;
   }
 
   /** Respuesta de firma con la URL indicada (el presigner real firma offline, sin red). */
@@ -676,7 +690,8 @@ class EvidenceServiceTest {
         clamAv,
         auditLog,
         indexService,
-        citationStore);
+        citationStore,
+        responseRepo);
   }
 
   @Test
@@ -1472,5 +1487,49 @@ class EvidenceServiceTest {
     verify(citationStore).merge(eq(eval), eq(control), merged.capture());
     assertFalse(merged.getValue().get(0).unassigned());
     assertTrue(merged.getValue().get(1).unassigned());
+  }
+
+  // ---- Solo se adjunta a un control en «Cumple» ----
+
+  @Test
+  void uploadToAControlThatIsNotCompliantNeverReachesStorage() {
+    UUID controlId = UUID.randomUUID();
+    CatalogControl control = scopedControl(controlId, "PR.AA-01", "5.0");
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(controlRepo.findById(controlId)).thenReturn(Optional.of(control));
+
+    for (Optional<EvaluationResponse> saved :
+        List.of(Optional.<EvaluationResponse>empty(), Optional.of(answer(false)))) {
+      when(responseRepo.findByEvaluationIdAndControlId(eval.getId(), controlId)).thenReturn(saved);
+      InvalidRequestException ex =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> service.upload(eval.getId(), controlId, null, pdfFile()));
+      assertTrue(ex.getMessage().contains("PR.AA-01"), ex.getMessage());
+    }
+
+    verifyNoInteractions(s3Client, clamAv);
+    verify(evidenceRepo, never()).save(any());
+  }
+
+  @Test
+  void onlyANewLinkRequiresTheControlToBeCompliant() {
+    CatalogControl linked = scopedControl(UUID.randomUUID(), "PR.AA-01", "5.0");
+    CatalogControl other = scopedControl(UUID.randomUUID(), "PR.AA-02", "5.0");
+    evidence.getControls().add(linked);
+    when(evidenceRepo.findById(evidence.getId())).thenReturn(Optional.of(evidence));
+    when(controlRepo.findById(linked.getId())).thenReturn(Optional.of(linked));
+    when(controlRepo.findById(other.getId())).thenReturn(Optional.of(other));
+    when(responseRepo.findByEvaluationIdAndControlId(any(), any()))
+        .thenReturn(Optional.of(answer(false)));
+
+    assertThrows(
+        InvalidRequestException.class, () -> service.linkControl(evidence.getId(), other.getId()));
+    assertFalse(evidence.isLinkedTo(other.getId()));
+    // El vínculo que ya existía se conserva, repetirlo no falla y se puede quitar.
+    service.linkControl(evidence.getId(), linked.getId());
+    assertTrue(evidence.isLinkedTo(linked.getId()));
+    service.unlinkControl(evidence.getId(), linked.getId());
+    assertFalse(evidence.isLinkedTo(linked.getId()));
   }
 }

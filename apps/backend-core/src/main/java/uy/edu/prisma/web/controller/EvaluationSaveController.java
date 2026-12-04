@@ -13,7 +13,12 @@ import uy.edu.prisma.web.dto.Dto.SaveResponseDto;
 import uy.edu.prisma.web.dto.Dto.SaveSubcategoryCommentDto;
 import uy.edu.prisma.web.dto.Dto.SubcategoryCommentDto;
 
-/** Escritura de la autoevaluación. La lectura está en {@link EvaluationController}. */
+/**
+ * Escritura de la autoevaluación. La lectura está en {@link EvaluationController}.
+ *
+ * <p>El Responsable de Organización no responde ni toca los comentarios del evaluador: sus
+ * comentarios propios van por {@link EvaluationOrgCommentController}.
+ */
 @RestController
 @RequestMapping("/api/evaluations")
 public class EvaluationSaveController {
@@ -25,21 +30,21 @@ public class EvaluationSaveController {
   }
 
   @PostMapping("/{id}/save")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR')")
   public ResponseEntity<SaveProgressResultDto> save(
       @PathVariable UUID id, @Valid @RequestBody SaveProgressDto dto) {
     return ResponseEntity.ok(service.save(id, dto));
   }
 
   @PostMapping("/{id}/responses")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR')")
   public ResponseEntity<EvaluationResponseDto> saveResponse(
       @PathVariable UUID id, @Valid @RequestBody SaveResponseDto dto) {
     return ResponseEntity.ok(service.saveResponse(id, dto));
   }
 
   @PutMapping("/{id}/subcategory-comments/{subcategoryId}")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR')")
   public ResponseEntity<SubcategoryCommentDto> saveSubcategoryComment(
       @PathVariable UUID id,
       @PathVariable UUID subcategoryId,

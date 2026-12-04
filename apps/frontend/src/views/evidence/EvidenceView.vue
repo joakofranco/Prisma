@@ -113,7 +113,7 @@
             :title="c.description"
             data-testid="evidence-control"
           >
-            {{ c.code }}{{ linkStateSuffix(ev) }}
+            {{ c.code }}{{ linkStateSuffix(ev) }}{{ answerSuffix(c.id) }}
           </span>
           <span v-if="!ev.controls?.length" class="text-xs text-slate-500 dark:text-slate-400">
             Sin control asignado
@@ -419,13 +419,12 @@
   import { useNotification } from '@/composables/useUtils';
   import { useAuthStore } from '@/stores/auth';
   import { saveBlob } from '@/utils/files';
+  import { acceptAttribute, isAiAnalyzable } from '@/utils/evidenceFormats';
   import {
-    acceptAttribute,
-    isAiAnalyzable,
-    isAllowedExtension,
-    tooLargeMessage,
-    unsupportedFormatMessage,
-  } from '@/utils/evidenceFormats';
+    evidenceFileProblem,
+    malwareRejection,
+    uploadErrorMessage,
+  } from '@/utils/evidenceUpload';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
@@ -474,6 +473,15 @@
   const malware = ref<{ message: string; signature: string } | null>(null);
 
   const controlOptions = ref<{ value: string; label: string }[]>([]);
+  // null = respuestas todavía no cargadas: no se señala nada.
+  const compliantControlIds = ref<Set<string> | null>(null);
+
+  // El vínculo se conserva aunque el control deje de estar en «Cumple», pero se señala.
+  function answerSuffix(controlId: string) {
+    return compliantControlIds.value && !compliantControlIds.value.has(controlId)
+      ? ' (sin «Cumple»)'
+      : '';
+  }
 
   // Formatos permitidos, tal como los define el backend. Si no se pudieron cargar queda vacía: no se
   // restringe el selector ni se verifica antes de enviar, y decide el servidor.
@@ -506,20 +514,8 @@
 
   // Verifica la extensión apenas se elige el archivo y otra vez al enviar: el filtro `accept` se
   // puede saltear con «todos los archivos», y así un archivo no permitido no viaja al servidor.
-  // La extensión se mira antes que el tamaño: un .exe de cualquier peso tiene que decir que el tipo
-  // no está permitido (PRI-355), no que es demasiado grande.
   function formatError(file: File | undefined): string {
-    if (!file) return '';
-    if (
-      allowedExtensions.value.length > 0 &&
-      !isAllowedExtension(file.name, allowedExtensions.value)
-    ) {
-      return unsupportedFormatMessage(allowedExtensions.value);
-    }
-    if (maxSizeBytes.value > 0 && file.size > maxSizeBytes.value) {
-      return tooLargeMessage(maxSizeBytes.value);
-    }
-    return '';
+    return evidenceFileProblem(file, allowedExtensions.value, maxSizeBytes.value);
   }
 
   // Estado de indexación (C7). Sin el campo (servidor viejo) se deduce de aiIndexed.
@@ -587,9 +583,8 @@
       evaluationStatus.value = evaluation.status ?? null;
       // Las evidencias solo se cargan para controles cuya respuesta fue "Cumple" -- no tiene
       // sentido pedir respaldo documental de algo que no se cumple, o que todavia no se respondió.
-      const compliantControlIds = new Set(
-        responses.filter((r) => r.compliant).map((r) => r.controlId),
-      );
+      const compliant = new Set(responses.filter((r) => r.compliant).map((r) => r.controlId));
+      compliantControlIds.value = compliant;
       const { data } = await catalogService.getByVersion(
         evaluation.catalogVersion,
         evaluation.communityProfileId,
@@ -604,7 +599,7 @@
               for (const control of requirement.controls ?? []) {
                 // Un Requisito puede pertenecer a varias Subcategorias -- el mismo control puede
                 // aparecer mas de una vez en el árbol, no listarlo repetido en el buscador.
-                if (seenControlIds.has(control.id) || !compliantControlIds.has(control.id)) {
+                if (seenControlIds.has(control.id) || !compliant.has(control.id)) {
                   continue;
                 }
                 seenControlIds.add(control.id);
@@ -642,28 +637,6 @@
     } finally {
       reindexingId.value = null;
     }
-  }
-
-  // Un 413 que corta Nginx (por encima de su límite) llega sin el JSON del backend: sin esto el
-  // usuario vería «Error al subir la evidencia» sin saber que el problema es el tamaño.
-  function uploadErrorMessage(err: unknown): string {
-    const response = (err as { response?: { status?: number; data?: { message?: string } } })
-      ?.response;
-    if (response?.status === 413 && !response.data?.message && maxSizeBytes.value > 0) {
-      return tooLargeMessage(maxSizeBytes.value);
-    }
-    return getErrorMessage(err, 'Error al subir la evidencia');
-  }
-
-  interface UploadErrorBody {
-    code?: string;
-    message?: string;
-    details?: Record<string, string[]>;
-  }
-
-  function uploadErrorBody(err: unknown): { status?: number; body?: UploadErrorBody } {
-    const response = (err as { response?: { status?: number; data?: UploadErrorBody } })?.response;
-    return { status: response?.status, body: response?.data };
   }
 
   async function handleUpload() {
@@ -704,15 +677,8 @@
       uploadForm.description = '';
       await fetchEvidences();
     } catch (err) {
-      const { status, body } = uploadErrorBody(err);
-      if (status === 422 && body?.code === 'MALWARE_DETECTED') {
-        malware.value = {
-          message: body.message ?? 'El archivo fue rechazado: se detectó contenido malicioso.',
-          signature: body.details?.signature?.[0] ?? '',
-        };
-      } else {
-        notification.error(uploadErrorMessage(err));
-      }
+      malware.value = malwareRejection(err);
+      if (!malware.value) notification.error(uploadErrorMessage(err, maxSizeBytes.value));
     } finally {
       uploading.value = false;
     }

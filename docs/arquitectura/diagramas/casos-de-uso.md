@@ -8,7 +8,7 @@
 | Actor | Rol (`UserRole`) | Descripción |
 |---|---|---|
 | **Administrador PRISMA** | `PRISMA_ADMIN` | Rol global (no atado a una organización). Administra el catálogo, organizaciones, usuarios y perfiles comunitarios; puede todo lo que puede cualquier otro rol. |
-| **Responsable de Organización** | `ORG_RESPONSIBLE` | Dueño de la evaluación dentro de su organización (tenant): la crea, carga evidencia, arma el plan de mejora. |
+| **Responsable de Organización** | `ORG_RESPONSIBLE` | Dueño de la evaluación dentro de su organización (tenant): la crea, carga evidencia, consulta el cuestionario sin responder y deja comentarios propios, arma el plan de mejora. |
 | **Evaluador Interno** | `INTERNAL_EVALUATOR` | Responde el checklist de controles y calcula la madurez; puede cargar y reindexar evidencia. |
 | **Auditor** | `AUDITOR` | **No es un rol global** (`CurrentUserService.isGlobalRole()` sólo devuelve `true` para `PRISMA_ADMIN`) — está acotado explícitamente a las organizaciones que un `PRISMA_ADMIN` le asignó (`organizationIds`), no ve ni audita el resto. Revisa evaluaciones en estado `IN_AUDIT`, registra observaciones/no conformidades, dictamina cada control y consulta las citas de evidencia de la IA. |
 | **Visualizador** | `VIEWER` | Acceso de solo lectura a los recursos de su organización (todos los `GET` sin `@PreAuthorize` explícito solo requieren estar autenticado). |
@@ -75,7 +75,6 @@ graph LR
   Admin --> UC16
 
   Resp --> UC5
-  Resp --> UC6
   Resp --> UC8
   Resp --> UC10
   Resp --> UC13
@@ -151,7 +150,9 @@ graph LR
   acota los controles a evaluar. Arranca en estado `DRAFT`.
 
 ### UC6 — Responder checklist de controles
-- **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
+- **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`. El `ORG_RESPONSIBLE` abre el mismo cuestionario
+  con las respuestas en solo lectura: adjunta evidencia, marca controles para revisar y deja
+  comentarios propios (`/api/evaluations/{id}/org-comments`).
 - **Endpoint:** `POST /api/evaluations/{id}/save` (por lote; autoguardado y guardado manual).
 - **Descripción:** por cada `CatalogControl` se registra cumple/no cumple (`EvaluationResponse`),
   no una autoevaluación de madurez 1-5 libre. El guardado manual deja una entrada en la bitácora;
@@ -172,7 +173,7 @@ graph LR
 - **Varios controles:** un mismo archivo se vincula a más controles con
   `PUT /api/evidence/{id}/controls/{controlId}` y el vínculo se quita con `DELETE` sobre la misma ruta, sin
   borrar el archivo (mismos actores, solo con la evaluación editable). Vincular exige un archivo limpio
-  para el antivirus.
+  para el antivirus y un control con «Cumple» guardado; también se hace desde el cuestionario.
 
 ### UC9 — Consultar evidencia por RAG
 - **Actores:** `PRISMA_ADMIN`, `AUDITOR` (solo con la evaluación en `IN_AUDIT`).

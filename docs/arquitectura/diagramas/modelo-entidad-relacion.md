@@ -356,6 +356,8 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `catalog_controls` ↔ `catalog_subcategories` | N:M (`catalog_control_subcategories`, desde V18) | `CASCADE` en ambos lados |
 | `evaluations` → `evaluation_subcategory_comments` / `audit_control_verdicts` / `evaluation_control_flags` | 1:N | `CASCADE` |
 | `evaluations` → `evaluation_change_history` (V49) | 1:N | `CASCADE` |
+| `evaluations` → `evaluation_org_comments` (V51: comentarios propios del Responsable, por control o subcategoría) | 1:N | `CASCADE` |
+| `users` → `evaluation_org_comments` (autor; el nombre queda en `author_name`) | 1:N | `SET NULL` |
 | `evidence` → `audit_observations` | 1:N (opcional) | `SET NULL` |
 | `users` → `organizations` (responsible) | 1:N | (sin acción) |
 | `users` → `user_roles` | 1:N | `CASCADE` |

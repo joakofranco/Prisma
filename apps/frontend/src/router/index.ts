@@ -85,7 +85,8 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       title: 'Responder Evaluación',
-      roles: ['PRISMA_ADMIN', 'INTERNAL_EVALUATOR'],
+      // El Responsable de Organización entra con las respuestas en solo lectura.
+      roles: ['PRISMA_ADMIN', 'INTERNAL_EVALUATOR', 'ORG_RESPONSIBLE'],
     },
   },
   {

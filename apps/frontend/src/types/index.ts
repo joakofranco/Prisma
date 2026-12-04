@@ -417,6 +417,21 @@ export interface EvidenceControl {
   description: string;
 }
 
+/** Comentario propio del Responsable de Organización sobre un control o una subcategoría. */
+export interface OrgComment {
+  id: string;
+  controlId: string | null;
+  subcategoryId: string | null;
+  comment: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt: string | null;
+  /** Lo escribió quien consulta: es el único que puede editarlo o eliminarlo. */
+  mine: boolean;
+}
+
+export type OrgCommentTarget = { controlId: string } | { subcategoryId: string };
+
 export interface Evidence {
   id: string;
   evaluationId: string;

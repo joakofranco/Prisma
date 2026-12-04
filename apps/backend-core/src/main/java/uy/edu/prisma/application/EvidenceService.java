@@ -39,6 +39,7 @@ import uy.edu.prisma.domain.exception.MalwareDetectedException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
+import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
 import uy.edu.prisma.infrastructure.AiEvidenceClient;
 import uy.edu.prisma.infrastructure.ClamAvClient;
@@ -67,6 +68,7 @@ public class EvidenceService {
   private final AuditLogService auditLog;
   private final EvidenceIndexService indexService;
   private final EvidenceCitationStore citationStore;
+  private final EvaluationResponseRepository responseRepo;
 
   public EvidenceService(
       EvidenceRepository evidenceRepo,
@@ -81,7 +83,8 @@ public class EvidenceService {
       ClamAvClient clamAv,
       AuditLogService auditLog,
       EvidenceIndexService indexService,
-      EvidenceCitationStore citationStore) {
+      EvidenceCitationStore citationStore,
+      EvaluationResponseRepository responseRepo) {
     this.evidenceRepo = evidenceRepo;
     this.evaluationRepo = evaluationRepo;
     this.controlRepo = controlRepo;
@@ -95,6 +98,7 @@ public class EvidenceService {
     this.auditLog = auditLog;
     this.indexService = indexService;
     this.citationStore = citationStore;
+    this.responseRepo = responseRepo;
   }
 
   @Transactional(readOnly = true)
@@ -142,6 +146,7 @@ public class EvidenceService {
     CatalogControl control = controlId != null ? findControl(controlId) : null;
     if (control != null) {
       assertControlInScope(eval, control);
+      assertControlCompliant(eval, control);
     }
     // RF-EVI-04: el tamaño se mira primero, antes de leer el contenido (un ZIP grande tarda en
     // recorrerse) y antes de tocar el almacenamiento.
@@ -392,6 +397,7 @@ public class EvidenceService {
     if (evidence.isLinkedTo(controlId)) {
       return toDto(evidence);
     }
+    assertControlCompliant(evidence.getEvaluation(), control);
     boolean wasUnassigned = evidence.isUnassigned();
     evidence.getControls().add(control);
     indexService.linksChanged(evidence, controlId, wasUnassigned);
@@ -435,7 +441,7 @@ public class EvidenceService {
 
   // Un control de otro catálogo o fuera del perfil no se evalúa en esta evaluación: la evidencia no
   // puede respaldarlo.
-  private static void assertControlInScope(Evaluation eval, CatalogControl control) {
+  static void assertControlInScope(Evaluation eval, CatalogControl control) {
     if (!eval.getCatalogVersion().equals(control.getRequirement().getVersion().getVersion())) {
       throw new InvalidRequestException(
           "El control " + control.getCode() + " no pertenece al catálogo de esta evaluación");
@@ -447,6 +453,22 @@ public class EvidenceService {
           "El control "
               + control.getCode()
               + " no pertenece al perfil comunitario de esta evaluación");
+    }
+  }
+
+  // Solo un control con «Cumple» guardado admite evidencia nueva (una marca automática es «No
+  // cumple»). Los vínculos que ya existían se conservan si la respuesta cambia después.
+  private void assertControlCompliant(Evaluation eval, CatalogControl control) {
+    boolean compliant =
+        responseRepo
+            .findByEvaluationIdAndControlId(eval.getId(), control.getId())
+            .map(r -> Boolean.TRUE.equals(r.getCompliant()))
+            .orElse(false);
+    if (!compliant) {
+      throw new InvalidRequestException(
+          "Solo se puede adjuntar evidencia a un control con la respuesta «Cumple» guardada ("
+              + control.getCode()
+              + ")");
     }
   }
 
@@ -465,7 +487,7 @@ public class EvidenceService {
             + "}");
   }
 
-  // Igual que EvaluationService.saveResponse: una vez enviada a auditoría (READY_FOR_AUDIT en
+  // Igual que EvaluationSaveService: una vez enviada a auditoría (READY_FOR_AUDIT en
   // adelante), la organización no puede seguir tocando la evidencia -- ni subir, ni borrar, ni
   // reindexar -- mientras un auditor la está revisando (o después de que ya se aprobó/archivó).
   // Antes ninguna de las tres operaciones chequeaba esto.

@@ -430,6 +430,7 @@ public class EvaluationService {
       return List.of();
     }
     Set<UUID> withData = new HashSet<>(evalRepo.findIdsWithData(accessible));
+    withData.addAll(withCommentsOfOthers(accessible));
     return accessible.stream().filter(id -> !withData.contains(id)).toList();
   }
 
@@ -454,11 +455,26 @@ public class EvaluationService {
               + String.join(", ", dependents)
               + "). Archívela en su lugar para conservar el historial.");
     }
+    if (!withCommentsOfOthers(List.of(id)).isEmpty()) {
+      throw new ConflictException(
+          "No se puede eliminar la evaluación porque tiene comentarios de otras personas. Archívela"
+              + " en su lugar para conservar el historial.");
+    }
     if (events != null) {
       events.publishEvent(new EvaluationDeletingEvent(id));
     }
     evalRepo.deleteById(id);
     auditLog.record("DELETE", "evaluation:" + id, null);
+  }
+
+  // El Responsable de Organización no puede modificar comentarios ajenos, tampoco borrando la
+  // evaluación entera. El administrador y quien además es evaluador conservan la regla general.
+  private List<UUID> withCommentsOfOthers(List<UUID> ids) {
+    if (currentUser.isPrismaAdmin() || currentUser.hasRole(UserRole.INTERNAL_EVALUATOR)) {
+      return List.of();
+    }
+    UUID me = currentUser.currentUserId();
+    return evalRepo.findIdsWithCommentsOfOthers(ids, me == null ? new UUID(0, 0) : me);
   }
 
   private static void addIfAny(List<String> out, long count, String label) {

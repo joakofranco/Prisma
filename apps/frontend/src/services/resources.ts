@@ -56,6 +56,8 @@ import type {
   ProgressGranularity,
   ComparisonCandidate,
   EvaluationComparison,
+  OrgComment,
+  OrgCommentTarget,
 } from '@/types';
 
 export const usersService = {
@@ -181,6 +183,24 @@ export const evaluationsService = {
   },
   getSubcategoryComments(evaluationId: string) {
     return apiClient.get<SubcategoryComment[]>(`/evaluations/${evaluationId}/subcategory-comments`);
+  },
+  /** Comentarios propios del Responsable de Organización (no son los del evaluador). */
+  getOrgComments(evaluationId: string) {
+    return apiClient.get<OrgComment[]>(`/evaluations/${evaluationId}/org-comments`);
+  },
+  createOrgComment(evaluationId: string, target: OrgCommentTarget, comment: string) {
+    return apiClient.post<OrgComment>(`/evaluations/${evaluationId}/org-comments`, {
+      ...target,
+      comment,
+    });
+  },
+  updateOrgComment(evaluationId: string, commentId: string, comment: string) {
+    return apiClient.put<OrgComment>(`/evaluations/${evaluationId}/org-comments/${commentId}`, {
+      comment,
+    });
+  },
+  deleteOrgComment(evaluationId: string, commentId: string) {
+    return apiClient.delete<void>(`/evaluations/${evaluationId}/org-comments/${commentId}`);
   },
   getOverview(evaluationId: string) {
     return apiClient.get<EvaluationOverview>(`/evaluations/${evaluationId}/overview`);

@@ -836,6 +836,23 @@ public class Dto {
 
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
 
+  // Comentarios propios del Responsable de Organización. `mine`: lo escribió quien consulta (solo
+  // entonces puede editarlo o eliminarlo).
+  public record OrgCommentDto(
+      UUID id,
+      UUID controlId,
+      UUID subcategoryId,
+      String comment,
+      String authorName,
+      OffsetDateTime createdAt,
+      OffsetDateTime updatedAt,
+      boolean mine) {}
+
+  public record CreateOrgCommentDto(
+      UUID controlId, UUID subcategoryId, @NotBlank @Size(max = 5000) String comment) {}
+
+  public record UpdateOrgCommentDto(@NotBlank @Size(max = 5000) String comment) {}
+
   // ---- Guardado por lote (autoguardado y «Guardar progreso») ----
   /** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
   public enum SaveMode {

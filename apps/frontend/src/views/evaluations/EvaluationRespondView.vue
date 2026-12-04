@@ -36,6 +36,7 @@
           }}</span>
         </span>
         <BaseButton
+          v-if="!answersReadOnly"
           variant="secondary"
           :loading="saving"
           :disabled="!canEdit"
@@ -137,7 +138,20 @@
     <!-- Si se llega acá (enlace guardado, historial) con la evaluación ya enviada a auditoría,
     aprobada o archivada, las respuestas son de solo lectura: el backend las rechazaría. -->
     <div
-      v-if="!canEdit"
+      v-if="answersReadOnly"
+      class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
+      role="status"
+      data-testid="respond-read-only"
+    >
+      Las respuestas y los comentarios del evaluador están en <strong>solo lectura</strong>.
+      <template v-if="stateEditable">
+        Podés adjuntar evidencia a los controles en «Cumple», marcar controles para revisar y
+        agregar tus propios comentarios.
+      </template>
+      <template v-else>{{ lockedReason }}</template>
+    </div>
+    <div
+      v-else-if="!canEdit"
       class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
       role="status"
       data-testid="respond-locked"
@@ -425,8 +439,14 @@
           </div>
 
           <div class="mt-4">
+            <p
+              v-if="answersReadOnly && !currentObservations"
+              class="text-xs text-slate-500 dark:text-slate-400"
+            >
+              El evaluador no dejó observaciones en este control.
+            </p>
             <button
-              v-if="!showObservations && !currentObservations"
+              v-else-if="!showObservations && !currentObservations"
               :disabled="!canAnswer"
               class="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400 disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
               @click="showObservations = true"
@@ -436,13 +456,28 @@
             <BaseTextarea
               v-else
               v-model="currentObservations"
-              label="Observaciones (opcional)"
+              :label="answersReadOnly ? 'Observaciones del evaluador' : 'Observaciones (opcional)'"
               placeholder="Notas, evidencia disponible o contexto adicional"
               :rows="2"
               :disabled="!canAnswer"
             />
           </div>
+          <OrgCommentList
+            :model="orgComments"
+            :target="{ controlId: currentQuestion.control.id }"
+            :can-write="canWriteOrgComments"
+            title="Comentarios del responsable sobre el control"
+          />
         </div>
+
+        <ControlEvidencePanel
+          v-if="canManageEvidence"
+          :evaluation-id="evaluationId"
+          :control-id="currentQuestion.control.id"
+          :control-code="currentQuestion.control.code"
+          :compliant="canAttachEvidence"
+          :editable="stateEditable"
+        />
 
         <div
           class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
@@ -454,6 +489,12 @@
             placeholder="Comentario general sobre esta subcategoría (opcional)"
             :rows="3"
             :disabled="!canComment"
+          />
+          <OrgCommentList
+            :model="orgComments"
+            :target="{ subcategoryId: currentQuestion.subcategory.id }"
+            :can-write="canWriteOrgComments"
+            title="Comentarios del responsable sobre la subcategoría"
           />
         </div>
 
@@ -490,6 +531,7 @@
   import { getErrorMessage, formatDateTime } from '@/utils/helpers';
   import {
     canFlagControls,
+    hasReadOnlyAnswers,
     isSelfAssessmentEditable,
     selfAssessmentLockedReason,
   } from '@/utils/evaluationRules';
@@ -498,6 +540,9 @@
   import BaseTextarea from '@/components/common/BaseTextarea.vue';
   import ControlGuideModal from '@/components/evaluations/ControlGuideModal.vue';
   import IdleCountdown from '@/components/session/IdleCountdown.vue';
+  import ControlEvidencePanel from '@/components/evaluations/ControlEvidencePanel.vue';
+  import OrgCommentList from '@/components/evaluations/OrgCommentList.vue';
+  import { useOrgComments } from '@/composables/useOrgComments';
   import {
     ArrowLeftIcon,
     ChevronDownIcon,
@@ -779,15 +824,19 @@
   // Responder, comentar y guardar solo se admiten mientras se está respondiendo (Borrador, En curso,
   // Devuelta); marcar controles también durante la auditoría. Mismas reglas que el backend. Mientras
   // la evaluación no cargó no se bloquea nada.
-  const canEdit = computed(() => isSelfAssessmentEditable(evaluation.value?.status));
+  const authStore = useAuthStore();
+  const answersReadOnly = computed(() => hasReadOnlyAnswers(authStore.roles));
+  const stateEditable = computed(() => isSelfAssessmentEditable(evaluation.value?.status));
+  // Respuestas y comentarios del evaluador: además del estado, depende del rol.
+  const canEdit = computed(() => !answersReadOnly.value && stateEditable.value);
   const canFlag = computed(() => canFlagControls(evaluation.value?.status));
   const lockedReason = computed(() => selfAssessmentLockedReason(evaluation.value?.status));
 
   // Guardado: automático y manual, respaldo local y conflictos (ver useEvaluationAutosave).
-  const authStore = useAuthStore();
   const autosave = useEvaluationAutosave({
     evaluationId,
-    userId: () => authStore.user?.id || undefined,
+    // Con las respuestas en solo lectura no hay respaldo local ni nada que enviar.
+    userId: () => (answersReadOnly.value ? undefined : authStore.user?.id || undefined),
     responses: responseMap,
     comments: subcategoryComments,
     autoFailedIds: () => flatQuestions.value.filter(isAutoFailed).map((q) => q.control.id),
@@ -802,6 +851,23 @@
   );
   const canComment = computed(
     () => canEdit.value && !autosave.hasConflict('comment', currentQuestion.value?.subcategory.id),
+  );
+
+  // Comentarios propios del Responsable de Organización: los ve cualquiera de la evaluación.
+  const orgComments = useOrgComments(evaluationId, () => authStore.user?.id || undefined);
+  const canWriteOrgComments = computed(
+    () => authStore.hasRole('ORG_RESPONSIBLE') && stateEditable.value,
+  );
+
+  // Mismos roles que la carga de evidencias en EvidenceController.
+  const canManageEvidence = computed(() =>
+    authStore.hasAnyRole('PRISMA_ADMIN', 'INTERNAL_EVALUATOR', 'ORG_RESPONSIBLE'),
+  );
+  const canAttachEvidence = computed(
+    () =>
+      currentAnswer.value === true &&
+      !isAutoFailed(currentQuestion.value) &&
+      autosave.isSavedCompliant(currentQuestion.value.control.id),
   );
 
   function controlCode(controlId: string): string {
@@ -946,6 +1012,7 @@
         store.fetchFlags(evaluationId),
       ]);
       evaluation.value = ev;
+      void orgComments.load(canWriteOrgComments.value);
 
       flaggedControls.value = new Set(flagsData.map((fl) => fl.controlId));
       flagsData.forEach((fl) => {

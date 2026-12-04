@@ -7,6 +7,7 @@ const evaluationsService = vi.hoisted(() => ({
   getResponses: vi.fn(),
   saveProgress: vi.fn(),
   getSubcategoryComments: vi.fn(),
+  getOrgComments: vi.fn().mockResolvedValue({ data: [] }),
   getFlags: vi.fn(),
   setFlag: vi.fn(),
   calculateMaturity: vi.fn(),
