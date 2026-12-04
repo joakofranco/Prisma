@@ -4,8 +4,8 @@ import { AxiosError } from 'axios';
 
 const authStore = {
   isAuthenticated: true,
-  accessToken: 'token',
-  refreshToken: vi.fn<() => Promise<boolean>>(),
+  getAccessToken: () => 'token',
+  refreshToken: vi.fn<(minValidity?: number) => Promise<boolean>>(),
   logout: vi.fn<() => Promise<void>>(),
 };
 
@@ -27,6 +27,7 @@ describe('apiClient: respuesta 401', () => {
   beforeEach(() => {
     authStore.isAuthenticated = true;
     authStore.refreshToken.mockReset();
+    authStore.refreshToken.mockResolvedValue(false);
     authStore.logout.mockReset();
     authStore.logout.mockResolvedValue();
     adapter = vi.fn<AxiosAdapter>();
@@ -38,7 +39,7 @@ describe('apiClient: respuesta 401', () => {
 
     await expect(apiClient.post('/account/session-event', { event: 'LOGOUT' })).rejects.toThrow();
 
-    expect(authStore.refreshToken).not.toHaveBeenCalled();
+    expect(authStore.refreshToken).not.toHaveBeenCalledWith(-1);
     expect(authStore.logout).not.toHaveBeenCalled();
     expect(adapter).toHaveBeenCalledTimes(1);
   });
@@ -49,7 +50,7 @@ describe('apiClient: respuesta 401', () => {
 
     await expect(apiClient.get('/users')).rejects.toThrow();
 
-    expect(authStore.refreshToken).toHaveBeenCalledTimes(1);
+    expect(authStore.refreshToken.mock.calls).toEqual([[30], [-1]]);
     expect(authStore.logout).toHaveBeenCalledTimes(1);
     expect(adapter).toHaveBeenCalledTimes(1);
   });

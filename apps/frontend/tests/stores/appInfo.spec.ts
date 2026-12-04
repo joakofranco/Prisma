@@ -2,7 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 
 const http = vi.hoisted(() => ({ get: vi.fn() }));
-const authState = vi.hoisted(() => ({ accessToken: null as string | null }));
+const authState = vi.hoisted(() => ({
+  token: null as string | null,
+  getAccessToken(): string | null {
+    return this.token;
+  },
+}));
 
 vi.mock('axios', () => ({
   default: {
@@ -34,7 +39,7 @@ describe('appInfo store: versión y entorno de la API', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
-    authState.accessToken = null;
+    authState.token = null;
   });
 
   it('pide /version a la API sin credenciales cuando no hay sesión', async () => {
@@ -51,7 +56,7 @@ describe('appInfo store: versión y entorno de la API', () => {
   });
 
   it('con sesión manda el token, para recibir también el commit', async () => {
-    authState.accessToken = 'abc';
+    authState.token = 'abc';
     http.get.mockResolvedValue(info({ commit: 'abc1234' }));
     const store = useAppInfoStore();
 
@@ -62,7 +67,7 @@ describe('appInfo store: versión y entorno de la API', () => {
   });
 
   it('un token vencido (401) se reintenta sin sesión en vez de fallar', async () => {
-    authState.accessToken = 'vencido';
+    authState.token = 'vencido';
     http.get
       .mockRejectedValueOnce({ isAxiosError: true, response: { status: 401 } })
       .mockResolvedValueOnce(info());

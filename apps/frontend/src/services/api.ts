@@ -9,10 +9,16 @@ const apiClient: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-apiClient.interceptors.request.use((config) => {
+apiClient.interceptors.request.use(async (config) => {
   const authStore = useAuthStore();
-  if (authStore.accessToken) {
-    config.headers.Authorization = `Bearer ${authStore.accessToken}`;
+  if (authStore.isAuthenticated) {
+    // Cubre un equipo suspendido o una pestaña en segundo plano, donde los timers no corrieron.
+    // Si la renovación falla no se hace nada acá: la API responde 401 y se resuelve abajo.
+    await authStore.refreshToken(30);
+  }
+  const token = authStore.getAccessToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
@@ -31,14 +37,17 @@ apiClient.interceptors.response.use(
       !originalRequest._retried &&
       !isSessionEvent
     ) {
-      // refreshToken() nunca lanza: devuelve false si el refresh token también venció.
-      const refreshed = await authStore.refreshToken();
-      if (!refreshed) {
+      originalRequest._retried = true;
+      // Renovación forzada: la API rechazó el token aunque keycloak-js lo dé por válido.
+      // refreshToken() nunca lanza, y con -1 devuelve false solo si no se pudo renovar.
+      const renewed = await authStore.refreshToken(-1);
+      if (!renewed) {
+        // Varias peticiones pueden llegar acá a la vez: logout() actúa una sola vez.
         await authStore.logout();
         return Promise.reject(error);
       }
-      originalRequest._retried = true;
-      originalRequest.headers.Authorization = `Bearer ${authStore.accessToken}`;
+      // El interceptor de petición adjunta el token nuevo. Si vuelve a dar 401, `_retried` hace
+      // que se devuelva como error, sin cerrar la sesión.
       return apiClient(originalRequest);
     }
     return Promise.reject(error);

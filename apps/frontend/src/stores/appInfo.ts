@@ -38,7 +38,7 @@ export const useAppInfoStore = defineStore('appInfo', () => {
   }
 
   async function fetch() {
-    const token = useAuthStore().accessToken;
+    const token = useAuthStore().getAccessToken();
     try {
       let response;
       try {
