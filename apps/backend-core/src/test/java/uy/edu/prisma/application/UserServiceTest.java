@@ -830,6 +830,136 @@ class UserServiceTest {
     assertThrows(InvalidRequestException.class, () -> service.update(systemAdminId, dto));
   }
 
+  // --- Cuenta semilla del sistema -------------------------------------------------------------
+
+  private static final UUID SEED_ID = UUID.fromString("b0000000-0000-0000-0000-000000000001");
+
+  private User seedAccount(UUID actorId) {
+    User seed =
+        User.builder()
+            .id(SEED_ID)
+            .keycloakId(UUID.randomUUID())
+            .email("admin@prisma.local")
+            .firstName("Admin")
+            .lastName("PRISMA")
+            .enabled(true)
+            .roles(Set.of(UserRole.PRISMA_ADMIN))
+            .build();
+    when(userRepo.findById(SEED_ID)).thenReturn(Optional.of(seed));
+    when(currentUser.currentUserId()).thenReturn(actorId);
+    return seed;
+  }
+
+  private static CreateUserDto seedUpdate(
+      String email, String firstName, Set<String> roles, String password) {
+    return new CreateUserDto(email, firstName, "PRISMA", null, roles, password, null);
+  }
+
+  private void assertSeedUpdateRejected(CreateUserDto dto, String expectedInMessage) {
+    InvalidRequestException error =
+        assertThrows(InvalidRequestException.class, () -> service.update(SEED_ID, dto));
+
+    assertTrue(error.getMessage().contains(expectedInMessage), error.getMessage());
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @Test
+  void updateRejectsAnotherAdminEditingTheSeedAccount() {
+    User seed = seedAccount(UUID.randomUUID());
+
+    assertSeedUpdateRejected(
+        seedUpdate("admin@prisma.local", "Otro", Set.of("PRISMA_ADMIN"), null),
+        "solo los puede editar su propia cuenta");
+    assertEquals("Admin", seed.getFirstName());
+  }
+
+  @Test
+  void updateRejectsAnotherAdminResettingTheSeedPassword() {
+    seedAccount(UUID.randomUUID());
+
+    assertSeedUpdateRejected(
+        seedUpdate("admin@prisma.local", "Admin", Set.of("PRISMA_ADMIN"), "OtraClave1234!"),
+        "solo los puede editar su propia cuenta");
+  }
+
+  @Test
+  void updateRejectsEditingTheSeedAccountWhenTheActorCannotBeIdentified() {
+    seedAccount(null);
+
+    assertSeedUpdateRejected(
+        seedUpdate("admin@prisma.local", "Admin", Set.of("PRISMA_ADMIN"), null),
+        "solo los puede editar su propia cuenta");
+  }
+
+  @Test
+  void updateRejectsTheSeedAccountChangingItsEmail() {
+    User seed = seedAccount(SEED_ID);
+
+    assertSeedUpdateRejected(
+        seedUpdate("otro@prisma.local", "Admin", Set.of("PRISMA_ADMIN"), null), "correo");
+    assertEquals("admin@prisma.local", seed.getEmail());
+  }
+
+  @Test
+  void updateRejectsTheSeedAccountRemovingItsAdminRole() {
+    User seed = seedAccount(SEED_ID);
+
+    assertSeedUpdateRejected(
+        seedUpdate("admin@prisma.local", "Admin", Set.of("VIEWER"), null), "rol de administrador");
+    assertSeedUpdateRejected(
+        seedUpdate("admin@prisma.local", "Admin", Set.of(), null), "rol de administrador");
+    assertEquals(Set.of(UserRole.PRISMA_ADMIN), seed.getRoles());
+  }
+
+  @Test
+  void updateRejectsTheSeedAccountDisablingItself() {
+    seedAccount(SEED_ID);
+
+    CreateUserDto dto =
+        new CreateUserDto(
+            "admin@prisma.local", "Admin", "PRISMA", null, Set.of("PRISMA_ADMIN"), null, false);
+
+    assertThrows(InvalidRequestException.class, () -> service.update(SEED_ID, dto));
+  }
+
+  @Test
+  void deleteRejectsTheSeedAccountDeletingItself() {
+    seedAccount(SEED_ID);
+
+    assertThrows(InvalidRequestException.class, () -> service.delete(SEED_ID));
+    verify(userRepo, never()).delete(any());
+  }
+
+  @Test
+  void theSeedAccountCanEditItsOwnNameAndPassword() {
+    User seed = seedAccount(SEED_ID);
+
+    UserDto result =
+        service.update(
+            SEED_ID,
+            seedUpdate("ADMIN@prisma.local", "Ana", Set.of("PRISMA_ADMIN"), "OtraClave1234!"));
+
+    assertEquals("Ana", result.firstName());
+    assertEquals("admin@prisma.local", seed.getEmail());
+    assertTrue(result.systemAccount());
+    assertTrue(result.ownAccount());
+    verify(keycloakAdmin).setPermanentPassword(seed.getKeycloakId(), "OtraClave1234!");
+  }
+
+  @Test
+  void listMarksTheSeedAccountAndTheCallersOwnAccount() {
+    User seed = seedAccount(user.getId());
+    PageRequest pr = PageRequest.of(0, 10, Sort.by("createdAt").descending());
+    when(userRepo.search(any(), any())).thenReturn(new PageImpl<>(List.of(seed, user), pr, 2));
+
+    List<UserDto> result = service.list(null, 0, 10).data();
+
+    assertTrue(result.get(0).systemAccount());
+    assertFalse(result.get(0).ownAccount());
+    assertFalse(result.get(1).systemAccount());
+    assertTrue(result.get(1).ownAccount());
+  }
+
   @Test
   void createWithEnabledFalseSyncsDisabledToKeycloak() {
     when(userRepo.existsByEmail("new@test.com")).thenReturn(false);

@@ -28,6 +28,10 @@ export interface User {
   locked?: boolean | null;
   /** Hasta cuándo dura el bloqueo (solo si `locked`). */
   lockedUntil?: string | null;
+  /** Cuenta semilla del sistema: no se deshabilita ni se elimina, y solo ella edita sus datos. */
+  systemAccount?: boolean;
+  /** La cuenta de quien consulta (lo resuelve el backend: `id` no es el `sub` de Keycloak). */
+  ownAccount?: boolean;
 }
 
 /** Alta por invitación: el rol es siempre Evaluador interno y lo fija el backend. */

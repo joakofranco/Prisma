@@ -205,7 +205,13 @@ public class Dto {
       // Keycloak, o Keycloak no respondió) -- la pantalla no muestra nada en ese caso.
       // lockedUntil = hasta cuándo dura el bloqueo; solo viene si locked es true.
       Boolean locked,
-      OffsetDateTime lockedUntil) {
+      OffsetDateTime lockedUntil,
+      // true = es la cuenta semilla del sistema: no se puede deshabilitar ni eliminar, y sus datos
+      // solo los edita ella misma.
+      boolean systemAccount,
+      // true = es la cuenta de quien hace la consulta. La web no puede deducirlo: el `sub` del
+      // token de Keycloak no coincide con el id de esta ficha.
+      boolean ownAccount) {
     public UserDto {
       organizationIds = organizationIds == null ? Set.of() : Set.copyOf(organizationIds);
       organizationNames = organizationNames == null ? List.of() : List.copyOf(organizationNames);
@@ -240,7 +246,9 @@ public class Dto {
           invitedAt,
           invitationAcceptedAt,
           null,
-          null);
+          null,
+          false,
+          false);
     }
 
     // Compat: firma previa a la invitación por correo (usuario no invitado).

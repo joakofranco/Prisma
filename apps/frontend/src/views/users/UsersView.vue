@@ -151,15 +151,10 @@
       </template>
       <template #actions="{ row }">
         <button
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:text-slate-200"
-          :title="
-            (row as User).id === authStore.user?.id
-              ? 'No podés deshabilitar tu propia cuenta'
-              : (row as User).enabled
-                ? 'Deshabilitar usuario'
-                : 'Habilitar usuario'
-          "
-          :disabled="(row as User).enabled && (row as User).id === authStore.user?.id"
+          v-if="canDisableOrDelete(row as User)"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+          :title="(row as User).enabled ? 'Deshabilitar usuario' : 'Habilitar usuario'"
+          data-testid="toggle-user"
           @click="toggleEnabled(row as User)"
         >
           <NoSymbolIcon v-if="(row as User).enabled" class="w-4 h-4" />
@@ -183,16 +178,20 @@
           <LockOpenIcon class="w-4 h-4" />
         </button>
         <button
+          v-if="canEdit(row as User)"
           class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
           title="Editar usuario"
-          @click="editUser(row)"
+          data-testid="edit-user"
+          @click="editUser(row as User)"
         >
           <PencilIcon class="w-4 h-4" />
         </button>
         <button
+          v-if="canDisableOrDelete(row as User)"
           class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300"
           title="Eliminar usuario"
-          @click="confirmDelete(row)"
+          data-testid="delete-user"
+          @click="confirmDelete(row as User)"
         >
           <TrashIcon class="w-4 h-4" />
         </button>
@@ -230,14 +229,24 @@
           />
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <BaseInput
-            v-model="form.email"
-            label="Email"
-            type="email"
-            placeholder="usuario@prisma.local"
-            :error="errors.email"
-            required
-          />
+          <div>
+            <BaseInput
+              v-model="form.email"
+              label="Email"
+              type="email"
+              placeholder="usuario@prisma.local"
+              :error="errors.email"
+              :disabled="isEditingSystemAccount"
+              required
+            />
+            <p
+              v-if="isEditingSystemAccount"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="system-email-hint"
+            >
+              Es la cuenta semilla del sistema: su correo no se puede cambiar.
+            </p>
+          </div>
           <div>
             <!-- Alta: la contraseña se genera sola y se muestra en claro para poder copiarla antes
                  de crear el usuario. Edición: campo oculto, sin generador (la clave que se fija
@@ -367,6 +376,13 @@
               <span class="text-sm text-slate-700 dark:text-slate-200">{{ role.label }}</span>
             </label>
           </div>
+          <p
+            v-if="isEditingSystemAccount"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="system-role-hint"
+          >
+            Es la cuenta semilla del sistema: no se le puede quitar el rol de administrador.
+          </p>
           <p v-if="errors.roles" class="mt-1 text-xs text-red-600 dark:text-red-400">
             {{ errors.roles }}
           </p>
@@ -473,10 +489,20 @@
 
   // El backend rechaza deshabilitar la propia cuenta (dejaría a quien lo hace fuera del sistema
   // en el acto, sin nadie que pueda revertirlo -- ver UserService.update): se refleja acá para no
-  // dejar tildar el checkbox y recién enterarse del error al guardar.
-  const isEditingOwnAccount = computed(
-    () => !!editingUser.value && editingUser.value.id === authStore.user?.id,
-  );
+  // dejar tildar el checkbox y recién enterarse del error al guardar. Cuál es la propia lo dice el
+  // backend (`ownAccount`): el id de la ficha no es el `sub` del token de Keycloak.
+  const isEditingOwnAccount = computed(() => editingUser.value?.ownAccount === true);
+  const isEditingSystemAccount = computed(() => editingUser.value?.systemAccount === true);
+
+  // Ni la cuenta propia ni la semilla se deshabilitan o eliminan; los datos de la semilla solo los
+  // edita ella misma. Mismas reglas que UserService.
+  function canDisableOrDelete(user: User): boolean {
+    return !user.ownAccount && !user.systemAccount;
+  }
+
+  function canEdit(user: User): boolean {
+    return !user.systemAccount || user.ownAccount === true;
+  }
   // Roles para los que `make mfa-enable` exige MFA (ver scripts/keycloak/enable-mfa.sh).
   const MFA_ROLES = ['PRISMA_ADMIN', 'ORG_RESPONSIBLE'];
   // Solo un PRISMA_ADMIN que edita a OTRO usuario y le fija una contraseña: es el caso en que el
@@ -609,6 +635,7 @@
   const RESPONSIBLE_GATED_ROLES = ['INTERNAL_EVALUATOR', 'AUDITOR', 'VIEWER'];
 
   function isRoleLocked(roleValue: string): boolean {
+    if (roleValue === 'PRISMA_ADMIN') return isEditingSystemAccount.value;
     if (!RESPONSIBLE_GATED_ROLES.includes(roleValue)) return false;
     return needsResponsibleFirst.value && !form.roles.includes(roleValue);
   }

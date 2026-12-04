@@ -10,7 +10,7 @@ const usersService = vi.hoisted(() => ({
 }));
 const organizationsService = vi.hoisted(() => ({ getAll: vi.fn() }));
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
-const auth = vi.hoisted(() => ({ isAdmin: true, userId: 'me' }));
+const auth = vi.hoisted(() => ({ isAdmin: true }));
 
 vi.mock('@/services/resources', () => ({ usersService, organizationsService }));
 vi.mock('@/composables/useUtils', async (orig) => ({
@@ -22,9 +22,8 @@ vi.mock('@/stores/auth', () => ({
     get isAdmin() {
       return auth.isAdmin;
     },
-    get user() {
-      return { id: auth.userId };
-    },
+    // El `sub` de Keycloak nunca coincide con el id de la ficha: la propia la marca el backend.
+    user: { id: 'sub-de-keycloak' },
     hasAnyRole: () => true,
   }),
 }));
@@ -75,7 +74,6 @@ describe('UsersView: al cambiar la contraseña se avisa que se quita el MFA (PRI
     vi.clearAllMocks();
     document.body.innerHTML = '';
     auth.isAdmin = true;
-    auth.userId = 'me';
     usersService.getAll.mockResolvedValue({ data: { data: [target], total: 1 } });
     organizationsService.getAll.mockResolvedValue({ data: { data: [], total: 0 } });
     usersService.update.mockResolvedValue({ data: target });
@@ -113,7 +111,9 @@ describe('UsersView: al cambiar la contraseña se avisa que se quita el MFA (PRI
   });
 
   it('un administrador editando su propia cuenta no ve la alerta', async () => {
-    auth.userId = 'u-1';
+    usersService.getAll.mockResolvedValue({
+      data: { data: [{ ...target, ownAccount: true }], total: 1 },
+    });
     await openEdit();
     await typePassword('NuevaClave1!');
 

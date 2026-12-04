@@ -96,8 +96,9 @@ public class UserService {
     }
     List<User> users = result.getContent();
     Map<UUID, LockState> locks = lockStates(users);
+    UUID actorId = currentUser.currentUserId();
     return new PaginatedDto<>(
-        users.stream().map(u -> toDto(u, locks.get(u.getId()))).toList(),
+        users.stream().map(u -> toDto(u, locks.get(u.getId()), actorId)).toList(),
         result.getTotalElements(),
         page,
         pageSize);
@@ -108,7 +109,7 @@ public class UserService {
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     assertUserAccess(user);
-    return toDto(user, lockStates(List.of(user)).get(user.getId()));
+    return toDto(user, lockStates(List.of(user)).get(user.getId()), currentUser.currentUserId());
   }
 
   private static final Logger log = LoggerFactory.getLogger(UserService.class);
@@ -392,18 +393,24 @@ public class UserService {
   public UserDto update(UUID id, CreateUserDto dto) {
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
+    // Se resuelve antes de modificar nada: la identidad sale del email del JWT, así que si alguien
+    // cambia su propio email acá, después de aplicarlo ya no se la podría encontrar.
+    UUID actorId = currentUser.currentUserId();
     // Mismo criterio que delete(): deshabilitarse a uno mismo deja fuera del sistema en el acto,
     // sin nadie que pueda revertirlo desde la app (ni siquiera volviendo a loguearse); y
     // deshabilitar al administrador global sembrado podría dejar la plataforma sin ningún
     // PRISMA_ADMIN utilizable si era el único habilitado.
     if (Boolean.FALSE.equals(dto.enabled())) {
-      if (id.equals(currentUser.currentUserId())) {
+      if (id.equals(actorId)) {
         throw new InvalidRequestException("No podés deshabilitar tu propia cuenta");
       }
       if (SYSTEM_ADMIN_ID.equals(id)) {
         throw new InvalidRequestException(
             "No se puede deshabilitar al administrador global del sistema");
       }
+    }
+    if (SYSTEM_ADMIN_ID.equals(id)) {
+      assertSystemAccountUpdateAllowed(user, dto, actorId);
     }
     // Mismo criterio que create(): un ORG_RESPONSIBLE solo puede editar usuarios cuyas
     // organizaciones sean todas suyas, no puede reubicarlos en otra, y no puede otorgar (ni quitar
@@ -488,9 +495,29 @@ public class UserService {
 
     // `user` ya es la instancia administrada de este findById(): no hace falta un save()
     // explícito, el dirty-checking de JPA persiste los cambios al hacer commit.
-    UserDto result = toDto(user);
+    UserDto result = toDto(user, null, actorId);
     auditLog.record("UPDATE", "user:" + id, null);
     return result;
+  }
+
+  /**
+   * Reglas de la cuenta semilla: sus datos (incluida la contraseña) solo los edita ella misma, y ni
+   * siquiera ella puede cambiar su correo o quitarse el rol de administrador de la plataforma. Con
+   * eso siempre queda una cuenta conocida capaz de administrar el sistema.
+   */
+  private void assertSystemAccountUpdateAllowed(User account, CreateUserDto dto, UUID actorId) {
+    if (!SYSTEM_ADMIN_ID.equals(actorId)) {
+      throw new InvalidRequestException(
+          "Los datos del administrador global del sistema solo los puede editar su propia cuenta");
+    }
+    if (dto.email() != null && !dto.email().equalsIgnoreCase(account.getEmail())) {
+      throw new InvalidRequestException(
+          "No se puede cambiar el correo del administrador global del sistema");
+    }
+    if (!dto.roles().contains(UserRole.PRISMA_ADMIN.name())) {
+      throw new InvalidRequestException(
+          "No se puede quitar el rol de administrador al administrador global del sistema");
+    }
   }
 
   /**
@@ -607,10 +634,10 @@ public class UserService {
   }
 
   private UserDto toDto(User u) {
-    return toDto(u, null);
+    return toDto(u, null, currentUser.currentUserId());
   }
 
-  private UserDto toDto(User u, LockState lock) {
+  private UserDto toDto(User u, LockState lock, UUID actorId) {
     return new UserDto(
         u.getId(),
         u.getEmail(),
@@ -625,7 +652,9 @@ public class UserService {
         u.getInvitedAt(),
         u.getInvitationAcceptedAt(),
         lock != null ? lock.locked() : null,
-        lock != null ? lock.until() : null);
+        lock != null ? lock.until() : null,
+        SYSTEM_ADMIN_ID.equals(u.getId()),
+        u.getId() != null && u.getId().equals(actorId));
   }
 
   private Set<String> toRoleNames(Set<UserRole> roles) {
