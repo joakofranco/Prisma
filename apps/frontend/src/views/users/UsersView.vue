@@ -243,7 +243,7 @@
               type="email"
               placeholder="usuario@prisma.local"
               :error="errors.email"
-              :disabled="isEditingSystemAccount"
+              :disabled="isEditingSystemAccount || auditorCredentialsLocked"
               required
             />
             <p
@@ -252,6 +252,14 @@
               data-testid="system-email-hint"
             >
               Es la cuenta semilla del sistema: su correo no se puede cambiar.
+            </p>
+            <p
+              v-if="auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="auditor-email-hint"
+            >
+              Tiene el rol de auditor: solo un administrador de la plataforma puede cambiar su
+              correo.
             </p>
           </div>
           <div>
@@ -265,6 +273,7 @@
               placeholder="••••••••"
               :error="errors.password"
               :required="!editingUser"
+              :disabled="auditorCredentialsLocked"
             />
             <div v-if="!editingUser" class="mt-2 flex flex-wrap items-center gap-2">
               <BaseButton
@@ -284,7 +293,18 @@
                 <ArrowPathIcon class="w-4 h-4" /> Generar otra
               </BaseButton>
             </div>
-            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p
+              v-if="auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="auditor-password-hint"
+            >
+              Tiene el rol de auditor: solo un administrador de la plataforma puede cambiar su
+              contraseña.
+              <template v-if="isEditingOwnAccount"
+                >La tuya la podés cambiar en «Mi Cuenta».</template
+              >
+            </p>
+            <p v-else class="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {{
                 editingUser
                   ? 'Dejar en blanco para no cambiarla. Fijar una acá es lo que le habilita el acceso a un usuario que todavía no puede iniciar sesión.'
@@ -389,6 +409,13 @@
             data-testid="system-role-hint"
           >
             Es la cuenta semilla del sistema: no se le puede quitar el rol de administrador.
+          </p>
+          <p
+            v-if="!isPlatformAdmin"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="auditor-role-hint"
+          >
+            Solo un administrador de la plataforma puede dar o quitar el rol de auditor.
           </p>
           <p v-if="errors.roles" class="mt-1 text-xs text-red-600 dark:text-red-400">
             {{ errors.roles }}
@@ -518,6 +545,12 @@
       ? 'Solo un administrador de la plataforma puede modificar la cuenta de otro'
       : undefined;
   }
+
+  // Quien no es PRISMA_ADMIN no cambia el correo ni la contraseña de un auditor (mismo criterio que
+  // UserService.assertAuditorCredentialsUnchanged). Cuentan los roles que la ficha ya tenía.
+  const auditorCredentialsLocked = computed(
+    () => !isPlatformAdmin.value && !!editingUser.value?.roles.includes('AUDITOR'),
+  );
 
   // Roles para los que `make mfa-enable` exige MFA (ver scripts/keycloak/enable-mfa.sh).
   const MFA_ROLES = ['PRISMA_ADMIN', 'ORG_RESPONSIBLE'];
@@ -652,6 +685,8 @@
 
   function isRoleLocked(roleValue: string): boolean {
     if (roleValue === 'PRISMA_ADMIN') return isEditingSystemAccount.value;
+    // Dar o quitar AUDITOR es solo de PRISMA_ADMIN: el casillero queda como esté.
+    if (roleValue === 'AUDITOR' && !isPlatformAdmin.value) return true;
     if (!RESPONSIBLE_GATED_ROLES.includes(roleValue)) return false;
     return needsResponsibleFirst.value && !form.roles.includes(roleValue);
   }

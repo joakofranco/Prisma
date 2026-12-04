@@ -59,14 +59,21 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    `@PreAuthorize` a `PRISMA_ADMIN`/`ORG_RESPONSIBLE`, pero **cada operación queda acotada en
    `UserService`** (no sólo en la UI): un `ORG_RESPONSIBLE` nunca puede tocar un usuario fuera de
    su propia organización, se rechaza (403) cualquier otra organización que mande en el body, no puede
-   otorgarle a nadie el rol global `PRISMA_ADMIN`, y si asigna `AUDITOR` sólo puede auditar su
-   propia organización. `PRISMA_ADMIN` sigue siendo el único rol sin esa restricción.
+   otorgarle a nadie el rol global `PRISMA_ADMIN`. `PRISMA_ADMIN` sigue siendo el único rol sin
+   esa restricción.
    Además, un `ORG_RESPONSIBLE` **no puede modificar a ningún usuario que tenga `PRISMA_ADMIN`**,
    aunque esté asignado solo a su organización: editarlo, cambiarle correo, contraseña, roles o
    estado, eliminarlo o reenviarle la invitación responde 403 (`UserService.assertNotPlatformAdmin`,
    que decide por los roles guardados en `prisma.users` y no por los del pedido). Antes solo se
    comparaban las organizaciones y los roles pedidos, así que un `PUT` sin `PRISMA_ADMIN` se
    aceptaba.
+   **Independencia del auditor:** solo `PRISMA_ADMIN` crea auditores y da o quita el rol
+   `AUDITOR`; un `ORG_RESPONSIBLE` tampoco puede dárselo ni quitárselo a sí mismo, ni cambiar el
+   correo o la contraseña de un usuario que lo tenga (403; también se decide por los roles
+   guardados, y un `PUT` que omita `roles` sobre un auditor cuenta como quitárselo). Sí puede
+   editar sus otros datos, deshabilitarlo y eliminarlo, con los límites de organización de
+   siempre. Antes podía darse `AUDITOR` y auditar su propia organización, o apropiarse de la
+   cuenta de un auditor. Las asignaciones que ya existían no se modifican.
 8. **IP spoofeable en la bitácora** — nginx (el reverse-proxy principal y el del contenedor
    frontend) usaba `$proxy_add_x_forwarded_for`, que **hereda y antepone** cualquier
    `X-Forwarded-For` que mande el propio cliente en vez de reemplazarlo — un cliente que mandara

@@ -128,7 +128,8 @@ graph LR
 - **Acotamiento para `ORG_RESPONSIBLE`** (`UserService.create/update/delete`, no solo a nivel de UI):
   solo puede asignar su propia organización (`organizationIds`; pedir otra responde 403, no puede
   crear ni mover usuarios a otra organización) y no puede otorgarle a nadie el rol global
-  `PRISMA_ADMIN`. Ver
+  `PRISMA_ADMIN`. Tampoco puede modificar a quien lo tiene, crear auditores, dar o quitar el rol
+  `AUDITOR` (ni a sí mismo) ni cambiar el correo o la contraseña de un auditor. Ver
   "Endurecimientos recientes" en [`SECURITY.md`](../../SECURITY.md).
 
 ### UC3 — Administrar perfiles comunitarios

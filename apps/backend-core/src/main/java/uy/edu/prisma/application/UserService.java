@@ -231,6 +231,7 @@ public class UserService {
       UUID myOrganizationId = currentUser.currentTenantId();
       currentUser.assertOrganizationAccess(myOrganizationId);
       assertRolesAssignableByOrgAdmin(dto.roles());
+      assertAuditorRoleUnchanged(Set.of(), dto.roles());
       assertOrganizationsWithinOwn(dto.organizationIds(), myOrganizationId);
       organizationIds = Set.of(myOrganizationId);
     }
@@ -430,6 +431,8 @@ public class UserService {
     if (!currentUser.isPrismaAdmin()) {
       assertCanManage(user);
       assertRolesAssignableByOrgAdmin(dto.roles());
+      assertAuditorRoleUnchanged(user.getRoles(), dto.roles());
+      assertAuditorCredentialsUnchanged(user, dto);
       assertOrganizationsWithinOwn(dto.organizationIds(), currentUser.currentTenantId());
     }
     // El email también es el username en Keycloak (ver KeycloakAdminClient.createUser): antes
@@ -699,6 +702,32 @@ public class UserService {
     if (roles != null && roles.contains(UserRole.PRISMA_ADMIN.name())) {
       throw new org.springframework.security.access.AccessDeniedException(
           "No podés asignar el rol de administrador de la plataforma");
+    }
+  }
+
+  // Independencia del auditor: quien no es PRISMA_ADMIN no da ni quita el rol AUDITOR, ni a otros
+  // ni a sí mismo (si no, un responsable podría auditar su propia organización). Se compara contra
+  // los roles guardados; en un alta no hay ninguno. Un pedido sin `roles` llega como set vacío, así
+  // que sobre un auditor cuenta como quitárselo.
+  private void assertAuditorRoleUnchanged(Set<UserRole> stored, Set<String> requested) {
+    if (stored.contains(UserRole.AUDITOR) != requested.contains(UserRole.AUDITOR.name())) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede dar o quitar el rol de auditor");
+    }
+  }
+
+  // Con el correo o la contraseña de un auditor se puede actuar en su nombre: solo los cambia un
+  // PRISMA_ADMIN (o el propio auditor, desde «Mi Cuenta», en el caso de la contraseña).
+  private void assertAuditorCredentialsUnchanged(User target, CreateUserDto dto) {
+    if (!target.getRoles().contains(UserRole.AUDITOR)) {
+      return;
+    }
+    boolean emailChange = dto.email() != null && !dto.email().equalsIgnoreCase(target.getEmail());
+    boolean passwordChange = dto.password() != null && !dto.password().isBlank();
+    if (emailChange || passwordChange) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede cambiar el correo o la contraseña de un"
+              + " auditor");
     }
   }
 

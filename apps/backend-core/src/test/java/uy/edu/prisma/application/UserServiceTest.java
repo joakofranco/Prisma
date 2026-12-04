@@ -1950,4 +1950,169 @@ class UserServiceTest {
     assertEquals("Otra", admin.getFirstName());
     verify(userRepo).delete(admin);
   }
+
+  // ---- Independencia del auditor: solo PRISMA_ADMIN toca el rol y las credenciales ----
+
+  /** Auditor asignado solo a la organización del responsable, que es quien actúa. */
+  private User auditorInOwnOrganization(UserRole... otherRoles) {
+    java.util.Set<UserRole> roles = new java.util.HashSet<>(Set.of(otherRoles));
+    roles.add(UserRole.AUDITOR);
+    User auditor = invitedUser(null);
+    auditor.setRoles(roles);
+    when(userRepo.findById(auditor.getId())).thenReturn(Optional.of(auditor));
+    actAsResponsibleOf(tenant);
+    return auditor;
+  }
+
+  private void assertForbidden(org.junit.jupiter.api.function.Executable action) {
+    assertThrows(org.springframework.security.access.AccessDeniedException.class, action);
+    verify(userRepo, never()).save(any());
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"AUDITOR", "AUDITOR,VIEWER"})
+  void aResponsibleCannotCreateAnAuditor(String roles) {
+    actAsResponsibleOf(tenant);
+    when(orgRepo.findAllById(Set.of(tenant.getId()))).thenReturn(List.of(tenant));
+    CreateUserDto dto =
+        new CreateUserDto(
+            "new@test.com", "N", "L", null, Set.of(roles.split(",")), null, "Secreto123!");
+
+    assertForbidden(() -> service.create(dto));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"ORG_RESPONSIBLE", "VIEWER", "INTERNAL_EVALUATOR"})
+  void aResponsibleCannotGiveTheAuditorRole(String storedRole) {
+    User member = invitedUser(null);
+    member.setRoles(new java.util.HashSet<>(Set.of(UserRole.valueOf(storedRole))));
+    when(userRepo.findById(member.getId())).thenReturn(Optional.of(member));
+    actAsResponsibleOf(tenant);
+    CreateUserDto dto =
+        updateOf(member, member.getEmail(), "Otra", Set.of(storedRole, "AUDITOR"), null, null);
+
+    assertForbidden(() -> service.update(member.getId(), dto));
+
+    assertEquals(Set.of(UserRole.valueOf(storedRole)), member.getRoles());
+    assertEquals("Lucía", member.getFirstName());
+  }
+
+  @Test
+  void aResponsibleCannotGiveThemselvesTheAuditorRole() {
+    User me = invitedUser(null);
+    me.setRoles(new java.util.HashSet<>(Set.of(UserRole.ORG_RESPONSIBLE)));
+    when(userRepo.findById(me.getId())).thenReturn(Optional.of(me));
+    actAsResponsibleOf(tenant);
+    when(currentUser.currentUserId()).thenReturn(me.getId());
+    CreateUserDto dto =
+        updateOf(
+            me,
+            me.getEmail(),
+            me.getFirstName(),
+            Set.of("ORG_RESPONSIBLE", "AUDITOR"),
+            null,
+            null);
+
+    assertForbidden(() -> service.update(me.getId(), dto));
+
+    assertEquals(Set.of(UserRole.ORG_RESPONSIBLE), me.getRoles());
+  }
+
+  // «omitido» = el pedido no trae `roles` (el DTO lo convierte en un set vacío).
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"VIEWER", "", "omitido"})
+  void aResponsibleCannotRemoveTheAuditorRole(String requested) {
+    User auditor = auditorInOwnOrganization();
+    Set<String> roles =
+        switch (requested) {
+          case "omitido" -> null;
+          case "" -> Set.of();
+          default -> Set.of(requested);
+        };
+    CreateUserDto dto = updateOf(auditor, auditor.getEmail(), "Otra", roles, null, null);
+
+    assertForbidden(() -> service.update(auditor.getId(), dto));
+
+    assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
+  }
+
+  @Test
+  void aResponsibleWhoIsAlsoAuditorCannotRemoveItFromThemselves() {
+    User me = auditorInOwnOrganization(UserRole.ORG_RESPONSIBLE);
+    when(currentUser.currentUserId()).thenReturn(me.getId());
+    CreateUserDto dto =
+        updateOf(me, me.getEmail(), me.getFirstName(), Set.of("ORG_RESPONSIBLE"), null, null);
+
+    assertForbidden(() -> service.update(me.getId(), dto));
+
+    assertTrue(me.getRoles().contains(UserRole.AUDITOR));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"correo", "contraseña", "contraseña sin cuenta"})
+  void aResponsibleCannotChangeTheCredentialsOfAnAuditor(String change) {
+    User auditor = auditorInOwnOrganization();
+    if ("contraseña sin cuenta".equals(change)) {
+      auditor.setKeycloakId(null);
+    }
+    boolean email = "correo".equals(change);
+    CreateUserDto dto =
+        updateOf(
+            auditor,
+            email ? "intruso@test.com" : auditor.getEmail(),
+            "Otra",
+            Set.of("AUDITOR"),
+            email ? null : "OtraClave1234!",
+            null);
+
+    assertForbidden(() -> service.update(auditor.getId(), dto));
+
+    assertEquals("lucia@test.com", auditor.getEmail());
+    assertEquals("Lucía", auditor.getFirstName());
+  }
+
+  @Test
+  void aResponsibleStillEditsTheOtherDataOfAnAuditor() {
+    User auditor = auditorInOwnOrganization();
+
+    service.update(
+        auditor.getId(),
+        updateOf(auditor, "LUCIA@test.com", "Otra", Set.of("AUDITOR"), "", false));
+
+    assertEquals("Otra", auditor.getFirstName());
+    assertEquals("lucia@test.com", auditor.getEmail());
+    assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
+    assertFalse(auditor.getEnabled());
+    verify(keycloakAdmin, never()).setPermanentPassword(any(), any());
+  }
+
+  @Test
+  void aPlatformAdminGivesAndRemovesTheAuditorRoleAndChangesItsCredentials() {
+    User auditor = auditorInOwnOrganization();
+    when(currentUser.isPrismaAdmin()).thenReturn(true);
+
+    service.update(
+        auditor.getId(),
+        updateOf(
+            auditor,
+            "nuevo@test.com",
+            "Otra",
+            Set.of("AUDITOR"),
+            "OtraClave1234!",
+            null));
+    service.update(
+        auditor.getId(),
+        updateOf(auditor, auditor.getEmail(), "Otra", Set.of("VIEWER"), null, null));
+    assertEquals(Set.of(UserRole.VIEWER), auditor.getRoles());
+    service.update(
+        auditor.getId(),
+        updateOf(auditor, auditor.getEmail(), "Otra", Set.of("AUDITOR"), null, null));
+
+    assertEquals("nuevo@test.com", auditor.getEmail());
+    assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
+    verify(keycloakAdmin).setPermanentPassword(auditor.getKeycloakId(), "OtraClave1234!");
+  }
 }

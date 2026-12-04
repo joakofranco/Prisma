@@ -154,15 +154,18 @@ multi-tenant en cada capa.
 
 ### HU-USR-02 — Un `ORG_RESPONSIBLE` administra los usuarios de su propia organización
 > Como `ORG_RESPONSIBLE`, quiero dar de alta, editar y borrar los usuarios de **mi propia**
-> organización (evaluadores, auditores, visualizadores), sin depender de que un `PRISMA_ADMIN`
+> organización (evaluadores, visualizadores), sin depender de que un `PRISMA_ADMIN`
 > lo haga por mí.
 
 - El `tenantId` que mande en el pedido se ignora: siempre se fuerza el propio (no puede crear ni
   mover usuarios a otra organización).
 - Nunca puede otorgarle a nadie -- ni a sí mismo -- el rol global `PRISMA_ADMIN`.
-- Si asigna `AUDITOR`, las organizaciones a auditar deben ser exclusivamente la suya.
-- La UI oculta el rol "Administrador" y bloquea el selector de organización a la propia para no
-  invitar a un intento que el backend igual rechaza.
+- Independencia del auditor: no puede crear auditores ni dar o quitar el rol `AUDITOR` (tampoco a
+  sí mismo), ni cambiar el correo o la contraseña de quien lo tiene; eso es de `PRISMA_ADMIN`.
+- No puede modificar a ningún usuario que tenga `PRISMA_ADMIN`.
+- La UI oculta el rol "Administrador", deshabilita el rol "Auditor" y el correo y la contraseña de
+  un auditor (con el motivo) y bloquea el selector de organización a la propia, para no invitar a un
+  intento que el backend igual rechaza.
 - **Implementado en:** `UserService.create/update/delete` (acotamiento vía
   `CurrentUserService.assertOrganizationAccess`), `UsersView.vue`.
 
