@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -105,8 +106,9 @@ public class EvidenceService {
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
     // El listado no entrega enlaces de descarga: el archivo solo sale por download(), que valida
     // el JWT, la organización y el rol en cada descarga (PRI-286).
+    Predicate<Evidence> deletable = deletableByCurrentUser();
     return evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(evaluationId).stream()
-        .map(this::toDto)
+        .map(e -> toDto(e, deletable.test(e)))
         .toList();
   }
 
@@ -362,11 +364,11 @@ public class EvidenceService {
     // mutarla, sin volver a llamar a save() -- ver comentario en upload().
     // Un formato que backend-ai no indexa (ZIP, imágenes) no tiene nada que reintentar.
     if (!EvidenceFileValidator.isIndexable(evidence.getFileType())) {
-      return toDto(evidence);
+      return toDto(evidence, deletableByCurrentUser().test(evidence));
     }
     // Reintentar vuelve a encolar el trabajo (la respuesta ya trae el estado QUEUED).
     indexService.enqueue(evidence);
-    return toDto(evidence);
+    return toDto(evidence, deletableByCurrentUser().test(evidence));
   }
 
   // Igual que EvaluationService.saveResponse: una vez enviada a auditoría (READY_FOR_AUDIT en
@@ -540,19 +542,23 @@ public class EvidenceService {
   // CurrentUserService). assertOrganizationAccess ya corrió antes y descarta cualquier otra
   // organización.
   private void assertCanDelete(Evidence evidence) {
-    if (currentUser.hasAllOrganizationsAccess()) {
-      return;
-    }
-    boolean isResponsible = currentUser.hasRole(UserRole.ORG_RESPONSIBLE);
-    UUID currentUserId = currentUser.currentUserId();
-    boolean isUploader =
-        currentUserId != null
-            && evidence.getUploadedBy() != null
-            && currentUserId.equals(evidence.getUploadedBy().getId());
-    if (!isResponsible && !isUploader) {
+    if (!deletableByCurrentUser().test(evidence)) {
       throw new AccessDeniedException(
           "Solo quien subió la evidencia o el responsable de la organización puede eliminarla");
     }
+  }
+
+  // La regla se resuelve una vez por pedido: el listado la aplica a cada evidencia sin volver a
+  // consultar el usuario.
+  private Predicate<Evidence> deletableByCurrentUser() {
+    if (currentUser.hasAllOrganizationsAccess() || currentUser.hasRole(UserRole.ORG_RESPONSIBLE)) {
+      return evidence -> true;
+    }
+    UUID currentUserId = currentUser.currentUserId();
+    return evidence ->
+        currentUserId != null
+            && evidence.getUploadedBy() != null
+            && currentUserId.equals(evidence.getUploadedBy().getId());
   }
 
   private void ensureBucket() {
@@ -591,7 +597,7 @@ public class EvidenceService {
         .toString();
   }
 
-  private EvidenceDto toDto(Evidence e) {
+  private EvidenceDto toDto(Evidence e, boolean canDelete) {
     return new EvidenceDto(
         e.getId(),
         e.getEvaluation().getId(),
@@ -606,6 +612,7 @@ public class EvidenceService {
         e.isAiIndexed(),
         e.getScanStatus().name(),
         e.getIndexStatus().name(),
-        e.getIndexError());
+        e.getIndexError(),
+        canDelete);
   }
 }

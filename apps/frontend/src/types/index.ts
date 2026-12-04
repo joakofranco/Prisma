@@ -377,6 +377,8 @@ export interface Evidence {
   indexStatus?: IndexStatus;
   /** Por qué falló o por qué no se indexa (para mostrarlo). */
   indexError?: string | null;
+  /** Si el usuario actual puede eliminarla por quién es (RF-EVI-08); el estado se evalúa aparte. */
+  canDelete?: boolean;
 }
 
 /** En cola, indexando, indexada, con error (reintentable) o no indexable (ZIP, imágenes, cuarentena). */

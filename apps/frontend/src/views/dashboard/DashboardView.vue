@@ -7,7 +7,12 @@
           Resumen general de la plataforma PRISMA
         </p>
       </div>
-      <BaseButton variant="primary" @click="router.push('/evaluations/new')">
+      <BaseButton
+        v-if="canCreateEvaluation"
+        variant="primary"
+        data-testid="new-evaluation"
+        @click="router.push('/evaluations/new')"
+      >
         <PlusIcon class="w-4 h-4" />
         Nueva Evaluación
       </BaseButton>
@@ -119,6 +124,7 @@
   import MaturityBarChart from '@/components/charts/MaturityBarChart.vue';
   import MaturityTrendPanel from '@/components/dashboard/MaturityTrendPanel.vue';
   import { useAuthStore } from '@/stores/auth';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     PlusIcon,
     ClipboardDocumentCheckIcon,
@@ -131,6 +137,7 @@
   const dashboardStore = useDashboardStore();
   const evaluationsStore = useEvaluationsStore();
   const authStore = useAuthStore();
+  const canCreateEvaluation = computed(() => authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES));
   const showTrend = computed(() => authStore.isAdmin || authStore.hasRole('ORG_RESPONSIBLE'));
 
   const loading = computed(() => dashboardStore.loading || evaluationsStore.loading);

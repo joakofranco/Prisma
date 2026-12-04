@@ -43,8 +43,10 @@ public class EvaluationController {
     return ResponseEntity.ok(service.getById(id));
   }
 
+  // El evaluador interno también crea evaluaciones, limitado a las organizaciones a las que accede
+  // (ver EvaluationService.create).
   @PostMapping
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE','INTERNAL_EVALUATOR')")
   public ResponseEntity<EvaluationDto> create(@Valid @RequestBody CreateEvaluationDto dto) {
     return ResponseEntity.ok(service.create(dto));
   }
@@ -72,7 +74,7 @@ public class EvaluationController {
   // Solo quien puede crear la evaluación puede cambiarle el perfil, y solo mientras no comenzó
   // (ver EvaluationService.changeProfile).
   @PatchMapping("/{id}/profile")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE','INTERNAL_EVALUATOR')")
   public ResponseEntity<EvaluationDto> changeProfile(
       @PathVariable UUID id, @RequestBody ChangeProfileDto body) {
     return ResponseEntity.ok(service.changeProfile(id, body.communityProfileId()));

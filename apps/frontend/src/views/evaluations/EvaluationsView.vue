@@ -18,7 +18,12 @@
           <ArrowsRightLeftIcon class="w-4 h-4" />
           Comparar evaluaciones
         </BaseButton>
-        <BaseButton variant="primary" @click="router.push('/evaluations/new')">
+        <BaseButton
+          v-if="canCreateEvaluation"
+          variant="primary"
+          data-testid="new-evaluation"
+          @click="router.push('/evaluations/new')"
+        >
           <PlusIcon class="w-4 h-4" />
           Nueva Evaluación
         </BaseButton>
@@ -136,6 +141,7 @@
   import { useOrganizationsStore } from '@/stores/organizations';
   import { filterOrganizationOptions } from '@/utils/organizationOptions';
   import { useAuthStore } from '@/stores/auth';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     getStatusLabel,
     getStatusBadgeStyle,
@@ -164,6 +170,7 @@
   const store = useEvaluationsStore();
   const orgStore = useOrganizationsStore();
   const authStore = useAuthStore();
+  const canCreateEvaluation = computed(() => authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES));
   const canCompare = computed(() =>
     authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'AUDITOR'),
   );

@@ -949,6 +949,31 @@ class EvidenceServiceTest {
   }
 
   @Test
+  void theListSaysWhichEvidencesTheCurrentUserCanDelete() {
+    // El front no conoce el id del usuario en la base ni si es evaluador general: lo resuelve acá.
+    User uploader = User.builder().id(UUID.randomUUID()).build();
+    evidence.setUploadedBy(uploader);
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(eval.getId()))
+        .thenReturn(List.of(evidence));
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(false);
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(false);
+
+    when(currentUser.currentUserId()).thenReturn(uploader.getId());
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "quien la subió");
+
+    when(currentUser.currentUserId()).thenReturn(UUID.randomUUID());
+    assertFalse(service.listByEvaluation(eval.getId()).get(0).canDelete(), "otro evaluador");
+
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(true);
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "responsable");
+
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(false);
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(true);
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "acceso global");
+  }
+
+  @Test
   void deleteRejectedForUnrelatedUser() throws Exception {
     // Ni ORG_RESPONSIBLE, ni acceso global, ni quien subió la evidencia: debe rechazarse
     // (RF-EVI-08 -- solo el responsable de organización o el usuario creador pueden borrar).

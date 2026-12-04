@@ -13,6 +13,7 @@ const reportsService = vi.hoisted(() => ({
 }));
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const saveBlob = vi.hoisted(() => vi.fn());
+const authState = vi.hoisted(() => ({ roles: ['PRISMA_ADMIN'] as string[] }));
 
 vi.mock('@/services/resources', () => ({
   evaluationsService,
@@ -21,6 +22,11 @@ vi.mock('@/services/resources', () => ({
 }));
 vi.mock('@/composables/useUtils', () => ({ useNotification: () => notification }));
 vi.mock('@/utils/files', () => ({ saveBlob }));
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({
+    hasAnyRole: (...r: string[]) => r.some((x) => authState.roles.includes(x)),
+  }),
+}));
 
 import ReportsView from '@/views/reports/ReportsView.vue';
 
@@ -402,5 +408,18 @@ describe('ReportsView: informe preliminar de auditoría', () => {
 
     expect(document.body.textContent).toContain('Informe Preliminar de Auditoría');
     expect(qa('[data-testid="download-button"]')).toHaveLength(0);
+  });
+
+  it.each([
+    ['PRISMA_ADMIN', true],
+    ['AUDITOR', true],
+    ['ORG_RESPONSIBLE', false],
+  ])('%s: lo ofrece solo a quien el backend se lo entrega', async (role, offered) => {
+    authState.roles = [role];
+    mockEvaluations({ APPROVED: [], IN_AUDIT: [evaluation('p1', 'IN_AUDIT')] });
+    await mountView();
+
+    expect(document.body.textContent?.includes('Informe Preliminar de Auditoría')).toBe(offered);
+    authState.roles = ['PRISMA_ADMIN'];
   });
 });

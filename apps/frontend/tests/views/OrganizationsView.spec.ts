@@ -13,6 +13,7 @@ const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warni
 
 vi.mock('@/services/resources', () => ({ organizationsService }));
 vi.mock('@/composables/useUtils', () => ({ useNotification: () => notification }));
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAdmin: true }) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 import OrganizationsView from '@/views/organizations/OrganizationsView.vue';

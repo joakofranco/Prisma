@@ -1,4 +1,5 @@
 import type { EvaluationStatus } from '@/types';
+import { selfAssessmentLockedReason } from '@/utils/evaluationRules';
 
 /**
  * Plan de acciones del detalle de una evaluación: qué le toca hacer al usuario según el estado de
@@ -60,6 +61,8 @@ export interface SecondaryAction {
   to?: string;
   status?: EvaluationStatus;
   disabled?: boolean;
+  /** Por qué el estado impide la acción (solo cuando está deshabilitada). */
+  disabledReason?: string;
 }
 
 /** Tarjeta grande de «Documentación y revisión» (Evidencias / Observaciones del auditor). */
@@ -374,6 +377,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       kind: 'route',
       to: `/evaluations/${id}/respond`,
       disabled: !RESPONDABLE.includes(status),
+      disabledReason: RESPONDABLE.includes(status) ? undefined : selfAssessmentLockedReason(status),
     });
   if (canAudit && status !== 'IN_AUDIT')
     secondary.push({
@@ -383,6 +387,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       kind: 'route',
       to: `/audit/${id}`,
       disabled: status === 'ARCHIVED',
+      disabledReason: status === 'ARCHIVED' ? selfAssessmentLockedReason(status) : undefined,
     });
   if (status !== 'DRAFT' && status !== 'ARCHIVED' && status !== 'APPROVED')
     secondary.push({

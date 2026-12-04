@@ -292,3 +292,22 @@ describe('buildActionPlan: documentación y revisión', () => {
     expect(tool(plan('AUDITOR', 'RETURNED'), 'observations')).toBeUndefined();
   });
 });
+
+describe('acciones deshabilitadas por el estado', () => {
+  it('explican por qué', () => {
+    for (const status of ['READY_FOR_AUDIT', 'ARCHIVED'] as const) {
+      const respond = buildActionPlan({
+        status,
+        evaluationId: 'ev-1',
+        hasRole: (...roles) => roles.includes('PRISMA_ADMIN'),
+        canDelete: false,
+        showAuditorObservations: false,
+        evidenceCount: null,
+        observations: null,
+      }).secondary.find((a) => a.key === 'respond');
+
+      expect(respond?.disabled).toBe(true);
+      expect(respond?.disabledReason).toContain('ya no admite cambios');
+    }
+  });
+});

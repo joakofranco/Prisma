@@ -199,9 +199,11 @@
                       Acción creada
                     </span>
                     <button
-                      v-else
+                      v-else-if="canCreate"
                       type="button"
-                      class="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                      class="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="!!createBlockedReason"
+                      :title="createBlockedReason"
                       data-test="gap-create"
                       @click="emit('create-action', toDraft(row, control))"
                     >
@@ -240,10 +242,17 @@
     priority: ImprovementPlan['priority'];
   }
 
-  const props = defineProps<{
-    results: MaturityResult[];
-    plannedControlIds: Set<string>;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      results: MaturityResult[];
+      plannedControlIds: Set<string>;
+      /** El rol puede crear acciones; si no, no se ofrece «Crear acción». */
+      canCreate?: boolean;
+      /** El estado de la evaluación lo impide: el botón queda deshabilitado con este motivo. */
+      createBlockedReason?: string;
+    }>(),
+    { canCreate: true, createBlockedReason: undefined },
+  );
 
   const emit = defineEmits<{ 'create-action': [draft: GapActionDraft] }>();
 
