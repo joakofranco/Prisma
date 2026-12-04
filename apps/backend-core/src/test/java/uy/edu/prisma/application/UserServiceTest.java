@@ -1773,4 +1773,181 @@ class UserServiceTest {
 
     assertEquals(Boolean.TRUE, service.getById(locked.getId()).locked());
   }
+
+  // ---- Un no administrador no puede modificar a ningún PRISMA_ADMIN -------------------------
+
+  /** Administrador de la plataforma asignado solo a la organización del responsable. */
+  private User platformAdminInOwnOrganization(UserRole... otherRoles) {
+    java.util.Set<UserRole> roles = new java.util.HashSet<>(Set.of(otherRoles));
+    roles.add(UserRole.PRISMA_ADMIN);
+    User admin = invitedUser(null);
+    admin.setRoles(roles);
+    admin.setKeycloakId(UUID.randomUUID());
+    when(userRepo.findById(admin.getId())).thenReturn(Optional.of(admin));
+    actAsResponsibleOf(tenant);
+    return admin;
+  }
+
+  private static CreateUserDto updateOf(
+      User target, String email, String firstName, Set<String> roles, String password, Boolean on) {
+    return new CreateUserDto(email, firstName, target.getLastName(), null, roles, password, on);
+  }
+
+  // Cada pedido manda roles sin PRISMA_ADMIN: si el pedido lo conserva, ya lo frenaba la regla de
+  // roles asignables, que solo mira lo que envía el cliente.
+  private static java.util.Map<String, java.util.function.Function<User, CreateUserDto>>
+      updatesOfAnAdmin() {
+    Set<String> demoted = Set.of("ORG_RESPONSIBLE");
+    return java.util.Map.of(
+        "nombre", u -> updateOf(u, u.getEmail(), "Otro", demoted, null, null),
+        "correo", u -> updateOf(u, "intruso@test.com", u.getFirstName(), demoted, null, null),
+        "quitar el rol", u -> updateOf(u, u.getEmail(), u.getFirstName(), demoted, null, null),
+        "sin roles", u -> updateOf(u, u.getEmail(), u.getFirstName(), Set.of(), null, null),
+        "contraseña",
+            u -> updateOf(u, u.getEmail(), u.getFirstName(), demoted, "OtraClave1234!", null),
+        "deshabilitar", u -> updateOf(u, u.getEmail(), u.getFirstName(), demoted, null, false),
+        "habilitar", u -> updateOf(u, u.getEmail(), u.getFirstName(), demoted, null, true));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {
+        "nombre",
+        "correo",
+        "quitar el rol",
+        "sin roles",
+        "contraseña",
+        "deshabilitar",
+        "habilitar"
+      })
+  void aResponsibleCannotUpdateAPlatformAdminOfTheirOrganization(String change) {
+    User admin = platformAdminInOwnOrganization();
+    admin.setEnabled(!"habilitar".equals(change));
+    Boolean enabledBefore = admin.getEnabled();
+    CreateUserDto dto = updatesOfAnAdmin().get(change).apply(admin);
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () -> service.update(admin.getId(), dto));
+
+    assertEquals("lucia@test.com", admin.getEmail());
+    assertEquals("Lucía", admin.getFirstName());
+    assertEquals(Set.of(UserRole.PRISMA_ADMIN), admin.getRoles());
+    assertEquals(enabledBefore, admin.getEnabled());
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @Test
+  void aResponsibleCannotUpdateAPlatformAdminWhoAlsoHasOtherRoles() {
+    User admin = platformAdminInOwnOrganization(UserRole.ORG_RESPONSIBLE);
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () ->
+            service.update(
+                admin.getId(),
+                updateOf(
+                    admin,
+                    admin.getEmail(),
+                    "Otro",
+                    Set.of("ORG_RESPONSIBLE"),
+                    "OtraClave1234!",
+                    null)));
+
+    assertTrue(admin.getRoles().contains(UserRole.PRISMA_ADMIN));
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @Test
+  void aResponsibleCannotGiveAccessToAPlatformAdminWithoutAccount() {
+    User admin = platformAdminInOwnOrganization();
+    admin.setKeycloakId(null);
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () ->
+            service.update(
+                admin.getId(),
+                updateOf(
+                    admin, admin.getEmail(), "Otro", Set.of("VIEWER"), "OtraClave1234!", null)));
+
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @Test
+  void aResponsibleCannotDeleteAPlatformAdminOfTheirOrganization() {
+    User admin = platformAdminInOwnOrganization();
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () -> service.delete(admin.getId()));
+
+    verify(userRepo, never()).delete(any());
+    verifyNoInteractions(keycloakAdmin, auditLog);
+  }
+
+  @Test
+  void aResponsibleCannotResendTheInvitationOfAPlatformAdmin() {
+    User admin = platformAdminInOwnOrganization();
+    OffsetDateTime invitedAt = admin.getInvitedAt();
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () -> service.resendInvitation(admin.getId()));
+
+    assertEquals(invitedAt, admin.getInvitedAt());
+    verifyNoInteractions(keycloakAdmin, auditLog);
+  }
+
+  // El controlador ya exige PRISMA_ADMIN según el token; el servicio además mira la ficha.
+  @Test
+  void aNonAdminCannotUnlockAPlatformAdmin() {
+    User admin = platformAdminInOwnOrganization();
+    when(keycloakAdmin.loginFailureStatus(admin.getKeycloakId()))
+        .thenReturn(new KeycloakAdminClient.LoginFailureStatus(true, 10));
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () -> service.unlock(admin.getId()));
+
+    verifyNoInteractions(keycloakAdmin, auditLog);
+  }
+
+  @Test
+  void aResponsibleStillManagesTheOtherUsersOfTheirOrganization() {
+    User member = invitedUser(null);
+    UUID keycloakId = UUID.randomUUID();
+    member.setKeycloakId(keycloakId);
+    member.setRoles(new java.util.HashSet<>(Set.of(UserRole.INTERNAL_EVALUATOR)));
+    when(userRepo.findById(member.getId())).thenReturn(Optional.of(member));
+    actAsResponsibleOf(tenant);
+
+    service.resendInvitation(member.getId());
+    service.update(
+        member.getId(),
+        updateOf(
+            member, "nuevo@test.com", "Otra", Set.of("ORG_RESPONSIBLE"), "OtraClave1234!", false));
+    service.delete(member.getId());
+
+    assertEquals("nuevo@test.com", member.getEmail());
+    assertFalse(member.getEnabled());
+    verify(keycloakAdmin).assignRealmRoles(keycloakId, Set.of("ORG_RESPONSIBLE"));
+    verify(keycloakAdmin).setPermanentPassword(keycloakId, "OtraClave1234!");
+    verify(keycloakAdmin).deleteUser(keycloakId);
+    verify(userRepo).delete(member);
+  }
+
+  @Test
+  void aPlatformAdminStillManagesAnotherPlatformAdmin() {
+    User admin = platformAdminInOwnOrganization();
+    when(currentUser.isPrismaAdmin()).thenReturn(true);
+
+    service.update(
+        admin.getId(),
+        updateOf(admin, admin.getEmail(), "Otra", Set.of("PRISMA_ADMIN"), null, false));
+    service.delete(admin.getId());
+
+    assertEquals("Otra", admin.getFirstName());
+    verify(userRepo).delete(admin);
+  }
 }

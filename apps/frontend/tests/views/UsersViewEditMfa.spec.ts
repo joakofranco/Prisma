@@ -104,6 +104,10 @@ describe('UsersView: al cambiar la contraseña se avisa que se quita el MFA (PRI
 
   it('quien no es PRISMA_ADMIN no ve la alerta (el backend tampoco le quita el MFA a nadie)', async () => {
     auth.isAdmin = false;
+    // Un no administrador no puede abrir la ficha de un PRISMA_ADMIN: se edita a otro usuario.
+    usersService.getAll.mockResolvedValue({
+      data: { data: [{ ...target, roles: ['VIEWER'] }], total: 1 },
+    });
     await openEdit();
     await typePassword('NuevaClave1!');
 

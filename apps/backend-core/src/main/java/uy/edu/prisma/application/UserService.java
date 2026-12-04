@@ -189,10 +189,22 @@ public class UserService {
   // organizaciones del objetivo sean suyas: si no, podría pisar o eliminar a alguien que también
   // trabaja en otra organización (p.ej. un evaluador de varias). Esos los gestiona PRISMA_ADMIN.
   private void assertCanManage(User target) {
+    assertNotPlatformAdmin(target);
     Set<UUID> theirs = target.organizationIds();
     if (theirs.isEmpty() || !currentUser.organizationIds().containsAll(theirs)) {
       throw new org.springframework.security.access.AccessDeniedException(
           "No tiene acceso a los datos de esta organizacion");
+    }
+  }
+
+  // Quien no es PRISMA_ADMIN no puede modificar la cuenta de uno, aunque sea de su organización:
+  // cambiarle la contraseña o el correo sería quedarse con la plataforma. Se decide por los roles
+  // guardados en prisma.users (fuente de verdad de autorización), nunca por los que manda el
+  // pedido.
+  private void assertNotPlatformAdmin(User target) {
+    if (target.getRoles().contains(UserRole.PRISMA_ADMIN)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede modificar la cuenta de otro");
     }
   }
 
@@ -558,6 +570,10 @@ public class UserService {
   public boolean unlock(UUID id) {
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
+    // El controlador exige PRISMA_ADMIN según el token; esto lo contrasta con la ficha.
+    if (!currentUser.isPrismaAdmin()) {
+      assertNotPlatformAdmin(user);
+    }
     if (user.getKeycloakId() == null) {
       throw new InvalidRequestException(
           "El usuario no tiene una cuenta de acceso todavía: no hay nada que desbloquear");

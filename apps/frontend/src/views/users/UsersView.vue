@@ -106,7 +106,8 @@
             type="button"
             class="mt-1 text-xs font-semibold text-amber-700 hover:text-amber-900 hover:underline disabled:opacity-50 dark:text-amber-300 dark:hover:text-amber-200"
             data-testid="resend-invitation"
-            :disabled="resendingId === (row as User).id"
+            :disabled="resendingId === (row as User).id || !!adminLockReason(row as User)"
+            :title="adminLockReason(row as User)"
             @click="resendInvitation(row as User)"
           >
             {{ resendingId === (row as User).id ? 'Reenviando…' : 'Reenviar invitación' }}
@@ -152,8 +153,12 @@
       <template #actions="{ row }">
         <button
           v-if="canDisableOrDelete(row as User)"
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          :title="(row as User).enabled ? 'Deshabilitar usuario' : 'Habilitar usuario'"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          :title="
+            adminLockReason(row as User) ??
+            ((row as User).enabled ? 'Deshabilitar usuario' : 'Habilitar usuario')
+          "
+          :disabled="!!adminLockReason(row as User)"
           data-testid="toggle-user"
           @click="toggleEnabled(row as User)"
         >
@@ -179,8 +184,9 @@
         </button>
         <button
           v-if="canEdit(row as User)"
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          title="Editar usuario"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          :title="adminLockReason(row as User) ?? 'Editar usuario'"
+          :disabled="!!adminLockReason(row as User)"
           data-testid="edit-user"
           @click="editUser(row as User)"
         >
@@ -188,8 +194,9 @@
         </button>
         <button
           v-if="canDisableOrDelete(row as User)"
-          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300"
-          title="Eliminar usuario"
+          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          :title="adminLockReason(row as User) ?? 'Eliminar usuario'"
+          :disabled="!!adminLockReason(row as User)"
           data-testid="delete-user"
           @click="confirmDelete(row as User)"
         >
@@ -503,6 +510,15 @@
   function canEdit(user: User): boolean {
     return !user.systemAccount || user.ownAccount === true;
   }
+
+  // Solo un PRISMA_ADMIN modifica la cuenta de otro (mismo criterio que
+  // UserService.assertNotPlatformAdmin). Devuelve el motivo, o undefined si no hay impedimento.
+  function adminLockReason(user: User): string | undefined {
+    return !isPlatformAdmin.value && user.roles.includes('PRISMA_ADMIN')
+      ? 'Solo un administrador de la plataforma puede modificar la cuenta de otro'
+      : undefined;
+  }
+
   // Roles para los que `make mfa-enable` exige MFA (ver scripts/keycloak/enable-mfa.sh).
   const MFA_ROLES = ['PRISMA_ADMIN', 'ORG_RESPONSIBLE'];
   // Solo un PRISMA_ADMIN que edita a OTRO usuario y le fija una contraseña: es el caso en que el
