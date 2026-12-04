@@ -28,6 +28,7 @@ La documentación está ordenada por área. `CONTRIBUTING.md` y `SECURITY.md` qu
 
 | Documento | Contenido |
 |---|---|
+| [`Pasar-a-Produccion.md`](operacion/Pasar-a-Produccion.md) | Lista de control para dejar un servidor en producción. |
 | [`RUNBOOK.md`](operacion/RUNBOOK.md) | Incidentes con causa raíz y procedimientos de rutina (respaldos, alertas, fail2ban, Swarm). |
 | [`Ambientes-Despliegue.md`](operacion/Ambientes-Despliegue.md) | Cómo levantar cada ambiente: local, dev remoto, staging y producción. |
 | [`CI-CD-Infra.md`](operacion/CI-CD-Infra.md) | Pipelines de GitHub Actions y componentes del despliegue. |

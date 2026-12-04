@@ -27,6 +27,10 @@ Despliega PRISMA publicado con Cloudflare Tunnel (docker-compose.cloudflare.yml)
 Variables: DOMINIO (obligatoria), ENV_FILE=.env, PROD=0|1, BUILD=0|1, PERFIL=full,
 ESPERA_S=300. En el .env o en el entorno: INTERNAL_BIND_IP (obligatoria), TUNNEL_ORIGIN_PORT.
 --solo-env solo actualiza el .env y no levanta nada.
+
+Al empezar informa el entorno. Con PROD=0 (valor por defecto) manda ENV (del shell o del .env;
+development si falta) y avisa si no es un despliegue de producción.
+Guía: docs/operacion/Pasar-a-Produccion.md
 EOF
 }
 
@@ -76,6 +80,83 @@ agregar_a_lista() {
     *) fijar "$clave" "${actual:+$actual,}$item" ;;
   esac
 }
+
+valor_env_compose() {
+  local v
+  v="$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1=" "$ENV_FILE" | tail -n 1 || true)"
+  v="${v#*=}"
+  v="${v%$'\r'}"
+  case "${v#"${v%%[![:space:]]*}"}" in
+    \"*) v="${v#*\"}"; v="${v%%\"*}" ;;
+    \'*) v="${v#*\'}"; v="${v%%\'*}" ;;
+    *) v="${v%%[[:space:]]#*}" ;;
+  esac
+  printf '%s' "$v"
+}
+
+# Calcula el APP_ENV que van a recibir los servicios: docker-compose.prod.yml lo fija en production;
+# sin él vale ${ENV:-development}, y ENV del shell le gana al del archivo. Los alias son los de
+# AppVersionService y app/version.py.
+resolver_entorno() {
+  local v
+  if [ "$PROD" = 1 ]; then
+    ENTORNO=production
+    ORIGEN_ENTORNO="lo fija docker-compose.prod.yml"
+    return
+  fi
+  if [ -n "${ENV+definida}" ]; then
+    v="$ENV"
+    ORIGEN_ENTORNO="ENV del shell"
+  else
+    v="$(valor_env_compose ENV)"
+    ORIGEN_ENTORNO="ENV de $ENV_FILE"
+  fi
+  v="$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]')"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in
+    "") v=development; ORIGEN_ENTORNO="sin ENV, valor por defecto" ;;
+    dev|develop|local) v=development ;;
+    stage) v=staging ;;
+    prod) v=production ;;
+  esac
+  ENTORNO="$v"
+}
+
+recuadro() {
+  local linea
+  echo "!! ======================================================================" >&2
+  for linea in "$@"; do echo "!! $linea" >&2; done
+  echo "!! ======================================================================" >&2
+}
+
+informar_entorno() {
+  echo "Entorno del despliegue: $ENTORNO (PROD=$PROD; $ORIGEN_ENTORNO)"
+  if [ "$PROD" != 0 ] && [ "$PROD" != 1 ]; then
+    echo "AVISO: PROD=$PROD no es 0 ni 1: se trata como 0 (sin docker-compose.prod.yml)" >&2
+  fi
+  [ "$PROD" = 1 ] && return 0
+  local titulo detalle
+  case "$ENTORNO" in
+    development)
+      titulo="ATENCIÓN: ESTE ES UN DESPLIEGUE DE DESARROLLO, NO DE PRODUCCIÓN"
+      detalle="La web muestra el cartel «Entorno de desarrollo · datos de prueba»." ;;
+    production)
+      titulo="ATENCIÓN: ENV=production PERO PROD=0: NO ES UN DESPLIEGUE DE PRODUCCIÓN"
+      detalle="La web se presenta como producción (sin cartel) y no lo es." ;;
+    *)
+      titulo="ATENCIÓN: ENTORNO «$ENTORNO»: NO ES UN DESPLIEGUE DE PRODUCCIÓN"
+      detalle="La web muestra un cartel de entorno que no es producción." ;;
+  esac
+  recuadro "$titulo" \
+    "$detalle" \
+    "No se usa docker-compose.prod.yml." \
+    "Para producción: make deploy-cloudflare DOMINIO=$DOMINIO PROD=1" \
+    "Antes, leer docs/operacion/Pasar-a-Produccion.md"
+}
+
+resolver_entorno
+informar_entorno
 
 COPIA="$ENV_FILE.bak-$(date +%Y%m%d-%H%M%S)"
 cp -p "$ENV_FILE" "$COPIA"
@@ -138,3 +219,5 @@ CODIGO="$(curl -sk -o /dev/null -m 15 -w '%{http_code}' -H "Host: $DOMINIO" "htt
 [ "$CODIGO" = 200 ] || fallar "NGINX respondió HTTP $CODIGO en 127.0.0.1:$PUERTO_TUNEL (se esperaba 200)"
 
 echo "Listo: $ORIGEN, issuer $ISSUER_ANUNCIADO de confianza, origen local en HTTP 200"
+[ "$PROD" = 1 ] || echo "AVISO: quedó desplegado SIN docker-compose.prod.yml (PROD=$PROD, entorno $ENTORNO): no es producción" >&2
+echo "Entorno desplegado: $ENTORNO"

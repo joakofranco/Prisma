@@ -642,6 +642,7 @@ iniciada. En una construcción local: `GIT_SHA=$(git rev-parse --short HEAD) doc
 
 ## Referencias
 
+- Lista de control para dejar un servidor en producción: [`Pasar-a-Produccion.md`](Pasar-a-Produccion.md)
 - Detalle de cada job del pipeline que dispara estos despliegues: [`CI-CD-Infra.md`](CI-CD-Infra.md)
 - Publicación en internet con un VPS y Cloudflare Tunnel: [`PUBLICACION-CLOUDFLARE.md`](PUBLICACION-CLOUDFLARE.md)
 - Alta disponibilidad con Docker Swarm en un servidor: [`RUNBOOK.md`](RUNBOOK.md#alta-disponibilidad-con-docker-swarm-un-solo-servidor)
