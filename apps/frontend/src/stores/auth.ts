@@ -82,17 +82,22 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function logout() {
+  // El próximo ingreso vuelve a registrarse como LOGIN.
+  function forgetLogin() {
+    sessionStorage.removeItem(SESSION_LOGGED_KEY);
+  }
+
+  async function logout(event: 'LOGOUT' | 'SESSION_TIMEOUT' = 'LOGOUT') {
     if (loggingOut) return;
     loggingOut = true;
     try {
       // Con await: si no se espera, el redirect de logoutKeycloak() (navegación de página
       // completa) puede cortar la request antes de que llegue al backend.
-      await accountService.recordSessionEvent('LOGOUT');
+      await accountService.recordSessionEvent(event);
     } catch (err) {
       console.error('Error recording logout event:', err);
     }
-    sessionStorage.removeItem(SESSION_LOGGED_KEY);
+    forgetLogin();
     stopTokenRefresh();
     user.value = null;
     isAuthenticated.value = false;
@@ -167,6 +172,7 @@ export const useAuthStore = defineStore('auth', () => {
     init,
     login,
     logout,
+    forgetLogin,
     loadUser,
     refreshToken,
     patchProfile,

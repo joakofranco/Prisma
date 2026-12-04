@@ -14,3 +14,15 @@ export async function flushPendingSaves(): Promise<boolean> {
   const results = await Promise.all([...pending].map((save) => save().catch(() => false)));
   return results.every(Boolean);
 }
+
+// La sesión se está cerrando sin que la persona lo pida (inactividad, token que no se renueva): el
+// navegador no tiene que preguntar si quiere salir. Lo sin confirmar queda en el respaldo local.
+let forcedExit = false;
+
+export function setForcedExit(value: boolean): void {
+  forcedExit = value;
+}
+
+export function isForcedExit(): boolean {
+  return forcedExit;
+}

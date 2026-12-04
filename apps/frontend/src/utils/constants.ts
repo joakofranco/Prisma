@@ -163,6 +163,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   UPDATE_IMPROVEMENT_PLAN: 'Edición de Plan de Mejora',
   LOGIN: 'Inicio de Sesión',
   LOGOUT: 'Cierre de Sesión',
+  SESSION_TIMEOUT: 'Sesión Cerrada por Inactividad',
   // A diferencia del resto, esto NO lo registra AuditLogService.record desde un request HTTP --
   // lo trae LoginFailureAuditSyncService desde los eventos LOGIN_ERROR que Keycloak ya audita
   // solo (backend-core nunca ve el POST del login en sí). Ver el comentario ahí.
@@ -188,6 +189,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Record<string, string> = {
   'plan-deadline-settings': 'Plazos del Plan de Mejora',
   'platform-service': 'Servicio de Infraestructura',
   'alert-settings': 'Configuración de Alertas',
+  'session-settings': 'Configuración de Sesión',
 };
 
 export const PRIORITY_CONFIG: Record<string, { label: string; color: string }> = {

@@ -27,7 +27,7 @@ vi.mock('keycloak-js', () => ({
 vi.mock('@/plugins/logrocket', () => ({ identifyLogRocketUser: vi.fn() }));
 
 import apiClient from '@/services/api';
-import { stopTokenRefresh } from '@/services/auth';
+import { setSessionListeners, stopTokenRefresh } from '@/services/auth';
 import { useAuthStore } from '@/stores/auth';
 import { useAppInfoStore } from '@/stores/appInfo';
 
@@ -155,6 +155,20 @@ describe('sesión: token que se adjunta a la API', () => {
     expect(requestsTo('/account/session-event')).toHaveLength(1);
     expect(kc.logout).toHaveBeenCalledTimes(1);
     expect(store.isAuthenticated).toBe(false);
+  });
+
+  it('si la renovación falla, avisa que la sesión se perdió antes de cerrarla', async () => {
+    await startSession();
+    const lost = vi.fn(() => expect(kc.logout).not.toHaveBeenCalled());
+    setSessionListeners({ lost });
+    accepted = () => false;
+    kc.renewalFails = true;
+
+    await expect(apiClient.get('/users')).rejects.toThrow();
+
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(kc.logout).toHaveBeenCalledTimes(1);
+    setSessionListeners({});
   });
 
   it('el aviso de LOGOUT lleva el token vigente, para que quede en la bitácora', async () => {

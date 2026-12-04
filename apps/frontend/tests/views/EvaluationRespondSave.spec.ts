@@ -27,7 +27,7 @@ vi.mock('vue-router', () => ({
 import EvaluationRespondView from '@/views/evaluations/EvaluationRespondView.vue';
 import { useAuthStore } from '@/stores/auth';
 import { AUTOSAVE_DELAY_MS, AUTOSAVE_RETRY_MS } from '@/composables/useEvaluationAutosave';
-import { flushPendingSaves } from '@/utils/pendingSaves';
+import { flushPendingSaves, setForcedExit } from '@/utils/pendingSaves';
 import type { SaveProgressRequest } from '@/types';
 
 enableAutoUnmount(afterEach);
@@ -602,6 +602,17 @@ describe('EvaluationRespondView: guardado de la evaluación', () => {
 
     await tick(AUTOSAVE_DELAY_MS);
     expect(unload()).toBe(false);
+  });
+
+  it('en un cierre de sesión no retiene la salida y deja el respaldo local', async () => {
+    const wrapper = await mountView();
+    await answerYes(wrapper);
+
+    setForcedExit(true);
+
+    expect(unload()).toBe(false);
+    expect(window.localStorage.getItem(DRAFT_KEY)).not.toBeNull();
+    setForcedExit(false);
   });
 
   it('al navegar a otra pantalla guarda primero y solo pregunta si no pudo', async () => {

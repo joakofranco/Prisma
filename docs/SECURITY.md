@@ -139,6 +139,35 @@ SHA1 y 6 dígitos porque las apps autenticadoras más usadas no soportan otros p
 **Recuperación** (el usuario perdió o cambió el teléfono): ver
 [`RUNBOOK.md`](operacion/RUNBOOK.md#un-usuario-con-mfa-perdió-el-dispositivo-del-otp).
 
+## Cierre de sesión por inactividad (RF-AUTH-06)
+
+Control SF.4-6 del MCU 5.0. La web cierra la sesión cuando pasa el tiempo configurado sin actividad
+en pantalla (30 minutos por defecto) y lo avisa antes (60 segundos), con la opción «Seguir
+conectado». Lo configura `PRISMA_ADMIN` en «Configuración → Sesión» (`PUT /api/settings/session`).
+
+- La actividad (puntero, teclado, rueda, tacto) se comparte entre las pestañas del mismo navegador.
+  Durante el aviso final solo «Seguir conectado» extiende la sesión.
+- Antes de cerrar se envía el autoguardado pendiente, se registra `SESSION_TIMEOUT` en la bitácora y
+  se cierra la sesión en Keycloak. Sin conexión, la pantalla queda tapada hasta que vuelva. Lo que el
+  servidor no confirme queda en el respaldo local del navegador.
+- **Es un control del lado del cliente:** la API valida el JWT y no conoce la inactividad. Los
+  límites que hace cumplir el servidor son los de Keycloak (`infra/keycloak/realm-prisma.json`).
+
+| Ajuste del realm | Valor | Efecto sobre la web |
+|---|---|---|
+| `accessTokenLifespan` | 900 s | la web renueva el token mientras está abierta |
+| `ssoSessionIdleTimeout` | 1800 s | con la página cerrada o el equipo suspendido, la sesión termina a los 30 minutos sin renovarse, aunque la inactividad configurada sea mayor |
+| `ssoSessionMaxLifespan` | 36000 s | máximo de 10 horas desde el ingreso, que la actividad no extiende; la web avisa 15 minutos antes |
+
+Una inactividad configurada por encima de 30 minutos solo se cumple con la página abierta y el equipo
+encendido (el panel lo advierte). Si se cambian esos dos ajustes en Keycloak hay que actualizar sus
+copias en `apps/frontend/src/utils/sessionPolicy.ts`, que la web no puede consultar; una prueba
+verifica que coincidan con el JSON del realm.
+
+Cuando Keycloak ya terminó la sesión (equipo suspendido o página cerrada más de 30 minutos, máximo de
+10 horas) no queda `SESSION_TIMEOUT` ni `LOGOUT`: no hay un token válido con el que registrarlo. Si
+la página seguía abierta, al volver a ingresar en la misma pestaña la web explica por qué se cerró.
+
 ## Registro de intentos de login fallidos
 
 El login lo maneja Keycloak directamente (Authorization Code + PKCE) — `backend-core` nunca ve el

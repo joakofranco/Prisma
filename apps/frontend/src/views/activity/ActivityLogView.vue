@@ -169,6 +169,7 @@
     'UPDATE_IMPROVEMENT_PLAN',
     'LOGIN',
     'LOGOUT',
+    'SESSION_TIMEOUT',
     'LOGIN_FAILED',
     'EVIDENCE_SCAN_CLEAN',
     'EVIDENCE_SCAN_INFECTED',
@@ -194,7 +195,7 @@
       return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300';
     if (action === 'DELETE') return 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300';
     if (action === 'LOGIN') return 'bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300';
-    if (action === 'LOGOUT')
+    if (action === 'LOGOUT' || action === 'SESSION_TIMEOUT')
       return 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300';
     if (action === 'LOGIN_FAILED')
       return 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300';

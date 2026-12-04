@@ -29,6 +29,7 @@ async function mountApp() {
       plugins: [createPinia(), router],
       stubs: {
         NotificationToast: true,
+        SessionMonitor: true,
         RouterView: true,
         AppLayout: { template: '<div><slot /></div>' },
       },

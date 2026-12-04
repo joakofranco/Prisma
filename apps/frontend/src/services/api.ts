@@ -2,6 +2,7 @@ import axios from 'axios';
 import type { AxiosInstance, AxiosError } from 'axios';
 import { API_BASE_URL } from '@/utils/constants';
 import { useAuthStore } from '@/stores/auth';
+import { notifySessionLost } from '@/services/auth';
 
 const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
@@ -42,6 +43,8 @@ apiClient.interceptors.response.use(
       // refreshToken() nunca lanza, y con -1 devuelve false solo si no se pudo renovar.
       const renewed = await authStore.refreshToken(-1);
       if (!renewed) {
+        // Se avisa antes, para contar el motivo al volver a ingresar.
+        notifySessionLost();
         // Varias peticiones pueden llegar acá a la vez: logout() actúa una sola vez.
         await authStore.logout();
         return Promise.reject(error);

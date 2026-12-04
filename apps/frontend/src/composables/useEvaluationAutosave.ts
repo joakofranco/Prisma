@@ -19,7 +19,7 @@ import {
   writeDraft,
 } from '@/utils/evaluationDraft';
 import type { LocalResponse } from '@/utils/evaluationDraft';
-import { registerPendingSave } from '@/utils/pendingSaves';
+import { isForcedExit, registerPendingSave } from '@/utils/pendingSaves';
 import { getErrorMessage } from '@/utils/helpers';
 
 /** Se guarda cuando pasa este tiempo sin cambios... */
@@ -554,6 +554,8 @@ export function useEvaluationAutosave(options: AutosaveOptions) {
   function onBeforeUnload(event: BeforeUnloadEvent) {
     if (!hasUnconfirmed.value) return;
     persist();
+    // En un cierre de sesión no se pregunta, salvo que no haya respaldo local donde dejar lo escrito.
+    if (isForcedExit() && !localBackupFailed.value) return;
     event.preventDefault();
     event.returnValue = '';
   }

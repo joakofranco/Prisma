@@ -1,5 +1,6 @@
 <template>
-  <div class="space-y-4">
+  <!-- El margen inferior deja lugar al contador de inactividad, fijo en la esquina. -->
+  <div class="space-y-4 pb-10">
     <div class="flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
         <router-link
@@ -471,6 +472,8 @@
         </div>
       </div>
     </div>
+    <!-- Último hijo: así `space-y` no le agrega margen y queda pegado a la esquina. -->
+    <IdleCountdown />
   </div>
 </template>
 
@@ -494,6 +497,7 @@
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseTextarea from '@/components/common/BaseTextarea.vue';
   import ControlGuideModal from '@/components/evaluations/ControlGuideModal.vue';
+  import IdleCountdown from '@/components/session/IdleCountdown.vue';
   import {
     ArrowLeftIcon,
     ChevronDownIcon,

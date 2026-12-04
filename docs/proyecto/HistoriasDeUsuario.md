@@ -89,6 +89,22 @@ multi-tenant en cada capa.
   `KeycloakAdminClient.setPermanentPassword`, no `resetPassword`). Ver "Endurecimientos
   recientes" en [`SECURITY.md`](../SECURITY.md).
 
+### HU-AUTH-06 — Cierre de sesión por inactividad (RF-AUTH-06)
+> Como `PRISMA_ADMIN`, quiero que las sesiones sin actividad se cierren solas, con un aviso previo,
+> para que un equipo desatendido no quede con la plataforma abierta y nadie pierda lo que escribió.
+
+- 30 minutos de inactividad y 60 segundos de aviso por defecto; configurables en «Configuración →
+  Sesión».
+- La actividad en pantalla reinicia el contador, también entre pestañas. Al responder una evaluación
+  se ve un contador fijo, destacado en los últimos 5 minutos.
+- El aviso final ofrece «Seguir conectado». Antes de cerrar se envía el autoguardado y queda
+  `SESSION_TIMEOUT` en la bitácora.
+- Si el token no se puede renovar se conserva el respaldo local y se explica el motivo; 15 minutos
+  antes del máximo de sesión de Keycloak (10 horas) se avisa.
+- **Implementado en:** `GET`/`PUT /api/settings/session`, `stores/session.ts`, `SessionMonitor.vue`,
+  `IdleCountdown.vue`, `SessionSettingsPanel.vue`. Límites en
+  [`SECURITY.md`](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06).
+
 ---
 
 ## 2. Organizaciones

@@ -939,6 +939,12 @@ export interface PlanDeadlines {
   lowMonths: number;
 }
 
+/** RF-AUTH-06: cierre de sesión por inactividad. La configura PRISMA_ADMIN. */
+export interface SessionSettings {
+  idleTimeoutMinutes: number;
+  warningSeconds: number;
+}
+
 /** Servicio de la infraestructura del lanzador «Servicios» (solo PRISMA_ADMIN y solo desde la VPN). */
 export interface PlatformService {
   id: string;

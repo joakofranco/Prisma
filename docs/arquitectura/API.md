@@ -92,7 +92,7 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 |---|---|---|---|
 | PUT | `/profile` | cualquier rol autenticado | `{firstName, lastName}` — corrige el nombre de la cuenta propia (local + Keycloak); no incluye email |
 | PUT | `/password` | cualquier rol autenticado | `{currentPassword, newPassword}` — valida la actual contra Keycloak antes de aceptar la nueva |
-| POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña) y justo antes de desloguear, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
+| POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT`/`SESSION_TIMEOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña), justo antes de desloguear y, con `SESSION_TIMEOUT`, antes de cerrar la sesión por inactividad, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
 
 ## Catálogo MCU 5.0 — `/api/catalog`
 
@@ -470,7 +470,7 @@ El listado se sirve a cualquier `PRISMA_ADMIN`, desde cualquier red: los enlaces
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/session` | cualquiera autenticado | `{idleTimeoutMinutes, warningSeconds}` — cierre de sesión por inactividad |
-| PUT | `/session` | `PRISMA_ADMIN` | mismo shape |
+| PUT | `/session` | `PRISMA_ADMIN` | mismo shape; `idleTimeoutMinutes` 5–120, `warningSeconds` 15–300 y menor que la inactividad. A cada usuario le llega al recargar o volver a ingresar. Ver [`SECURITY.md`](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06) sobre los tiempos de Keycloak |
 | GET | `/plan-deadlines` | cualquiera autenticado | `{highMonths, mediumMonths, lowMonths}` — plazos por defecto de las acciones del plan de mejora según su prioridad |
 | PUT | `/plan-deadlines` | `PRISMA_ADMIN` | mismo shape |
 
@@ -490,7 +490,7 @@ Cada fila incluye `resource` (crudo, `"tipo:id"`, ej. `"user:38dab301-..."`) y `
 Las acciones registradas hoy: `CREATE`/`UPDATE`/`DELETE`/`UPDATE_STATUS` (por cada agregado),
 `UPDATE_PROFILE`/`CHANGE_PASSWORD` (cuenta propia), `SAVE_PROGRESS` (autoevaluación, una por
 guardado manual; `SAVE_RESPONSE` y `SAVE_SUBCATEGORY_COMMENT` solo en registros anteriores), `LOGIN`/
-`LOGOUT` (ver `POST /account/session-event` arriba) y `LOGIN_FAILED` (traído desde Keycloak por
+`LOGOUT`/`SESSION_TIMEOUT` (ver `POST /account/session-event` arriba) y `LOGIN_FAILED` (traído desde Keycloak por
 `LoginFailureAuditSyncService`, no por un request HTTP — ver [`SECURITY.md`](../SECURITY.md)).
 
 **Export CSV:** columnas `Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP,Detalle`. `Detalle`

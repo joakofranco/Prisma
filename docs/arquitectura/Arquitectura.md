@@ -176,7 +176,9 @@ con:
   PKCE) — `backend-core` nunca ve ese request, así que estas tres acciones no siguen el camino
   normal de arriba. `LOGIN`/`LOGOUT` los reporta el frontend explícitamente
   (`POST /account/session-event`, una vez por sesión de pestaña) justo después de autenticarse y
-  justo antes de desloguear. `LOGIN_FAILED` lo trae un job programado
+  justo antes de desloguear; `SESSION_TIMEOUT` cumple el lugar de `LOGOUT` cuando la web cierra la
+  sesión por inactividad (ver
+  [`SECURITY.md`](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06)). `LOGIN_FAILED` lo trae un job programado
   (`LoginFailureAuditSyncService`, cada 15s) desde los eventos que Keycloak ya audita solo — ver
   [`SECURITY.md`](../SECURITY.md#registro-de-intentos-de-login-fallidos).
 - **Consultable desde la UI:** "Actividad del Sistema" (`GET /api/audit-logs`,

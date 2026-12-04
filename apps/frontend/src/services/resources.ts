@@ -18,6 +18,7 @@ import type {
   CitationFeedbackItem,
   CitationFeedbackResult,
   EvidenceRules,
+  SessionSettings,
   AuditObservation,
   AuditLog,
   ImprovementPlan,
@@ -248,8 +249,19 @@ export const accountService = {
   // Keycloak maneja el login/logout en sí (ver services/auth.ts); esto es el aviso que manda el
   // store de auth para que quede una entrada en la bitácora (AuditLog) -- ver el comentario en
   // AccountService.recordSessionEvent del backend.
-  recordSessionEvent(event: 'LOGIN' | 'LOGOUT') {
+  recordSessionEvent(event: 'LOGIN' | 'LOGOUT' | 'SESSION_TIMEOUT') {
     return apiClient.post<void>('/account/session-event', { event });
+  },
+};
+
+// RF-AUTH-06: leerla puede cualquier usuario autenticado (arma su temporizador con estos valores);
+// cambiarla, solo PRISMA_ADMIN.
+export const sessionSettingsService = {
+  get() {
+    return apiClient.get<SessionSettings>('/settings/session');
+  },
+  update(data: SessionSettings) {
+    return apiClient.put<SessionSettings>('/settings/session', data);
   },
 };
 
