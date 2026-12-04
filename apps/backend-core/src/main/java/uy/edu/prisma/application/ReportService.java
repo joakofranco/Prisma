@@ -1670,8 +1670,13 @@ public class ReportService {
 
   // Package-private: TechnicalReportService (PRI-310) aplica el mismo criterio.
   static boolean isReportable(Evaluation eval) {
-    return eval.getStatus() == Evaluation.Status.APPROVED
-        || (eval.getStatus() == Evaluation.Status.ARCHIVED && eval.getApprovedAt() != null);
+    return isReportable(eval.getStatus(), eval.getApprovedAt());
+  }
+
+  /** El mismo criterio para quien no tiene la entidad cargada. */
+  static boolean isReportable(Evaluation.Status status, OffsetDateTime approvedAt) {
+    return status == Evaluation.Status.APPROVED
+        || (status == Evaluation.Status.ARCHIVED && approvedAt != null);
   }
 
   /** Igual que {@link #load(UUID)}, pero exige que la evaluación esté "En Auditoría". */

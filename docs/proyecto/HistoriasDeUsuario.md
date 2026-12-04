@@ -571,8 +571,15 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 > Como usuario autenticado, quiero ver un gráfico de madurez por función y una tabla con las
 > últimas evaluaciones, para identificar rápido dónde están las brechas más grandes.
 
-- **Implementado en:** `MaturityBarChart.vue`, tabla de últimas evaluaciones en
-  `DashboardView.vue`.
+- La madurez por función muestra por defecto la última evaluación con resultados calculados, con
+  organización y evaluación bajo el título; se puede elegir la evaluación y, quien ve varias, la
+  organización.
+- Cada función es el promedio directo de sus subcategorías, como en la planilla de AGESIC (no el
+  promedio de sus categorías, como enuncia RF-CALC-03), con un decimal, visible aunque sea 0,0.
+- Cuentan también las evaluaciones archivadas después de aprobadas. Sin evaluaciones con resultados
+  la tarjeta no se muestra.
+- **Implementado en:** `GET /api/dashboard/maturity-by-function`, `MaturityByFunctionCard.vue`,
+  `MaturityBarChart.vue`, tabla de últimas evaluaciones en `DashboardView.vue`.
 
 ---
 

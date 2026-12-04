@@ -392,7 +392,8 @@ para todos los servicios y se cambia con `scripts/version.sh bump X.Y.Z`
 
 | Método | Path | Rol | Notas |
 |---|---|---|---|
-| GET | `/stats` | cualquiera autenticado | agregados (`totalEvaluations`, `activeOrganizations`, `avgMaturityLevel`, `evaluationsByStatus`, `maturityByFunction`) — acotados por organización salvo `PRISMA_ADMIN`/`AUDITOR` |
+| GET | `/stats` | cualquiera autenticado | agregados (`totalEvaluations`, `activeOrganizations`, `avgMaturityLevel`, `pendingImprovements`, `evaluationsByStatus`) — acotados a las organizaciones del usuario salvo `PRISMA_ADMIN` y el evaluador general (`INTERNAL_EVALUATOR` sin organización) |
+| GET | `/maturity-by-function?organizationId=&evaluationId=` | cualquiera autenticado | tarjeta «Madurez por Función»: `{organizationId, organizationName, evaluationId, evaluationName, organizations[{id, name}], evaluations[{id, name, status, createdAt}], functions[{functionId, code, name, level}]}`. Solo cuentan las evaluaciones con resultados calculados (`maturity_results` y madurez global); de las archivadas, solo las aprobadas antes de archivarse (mismo criterio que los reportes). Sin parámetros, la más reciente por fecha de creación dentro del alcance; con `organizationId`, la más reciente de esa organización; con `evaluationId`, esa. `level` (0 a 4, un decimal) es el promedio directo de los niveles de las subcategorías de la función, como en la planilla de AGESIC, el detalle, los reportes y el comparativo (no el promedio de sus categorías, como enuncia RF-CALC-03). Mismo alcance que `/stats`: fuera de él, `403`. `404` si la evaluación no existe; `400` si no tiene resultados para mostrar o no es de la organización indicada. Sin datos, listas vacías y selección en `null` |
 
 ## Administración — `/api/admin/email-settings`
 

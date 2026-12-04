@@ -160,9 +160,10 @@ graph LR
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`.
 - **Endpoint:** `POST /api/evaluations/{id}/calculate`.
 - **Descripción:** `EvaluationService.calculateMaturity` recalcula, por subcategoría, el nivel
-  acumulativo alcanzado (nivel N ⇔ todos los controles de nivel ≤ N cumplidos) y el promedio global
-  de la evaluación — solo sobre las subcategorías con alguna respuesta cargada, para no diluir el
-  promedio con las que todavía no se empezaron a evaluar.
+  acumulativo alcanzado (nivel N ⇔ todos los controles de nivel ≤ N cumplidos) y la madurez global:
+  el promedio sobre **todas** las subcategorías de la versión del catálogo (0 en las no respondidas o
+  que el perfil no cubre), redondeado a entero, como la planilla de AGESIC (no el promedio de las
+  seis funciones, como enuncia RF-CALC-04). Sin ninguna respuesta queda sin calcular.
 
 ### UC8 — Cargar evidencia
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
@@ -214,9 +215,11 @@ graph LR
 
 ### UC15 — Ver dashboard / KPIs
 - **Actor:** cualquier usuario autenticado.
-- **Endpoint:** `GET /api/dashboard/stats`.
+- **Endpoints:** `GET /api/dashboard/stats` y `GET /api/dashboard/maturity-by-function`.
 - **Descripción:** evaluaciones totales, organizaciones activas (`countByEnabledTrue`), madurez
-  promedio, mejoras pendientes, distribución por estado y por función.
+  promedio, mejoras pendientes y distribución por estado. La madurez por función es la de una
+  evaluación con resultados calculados: por defecto la más reciente, con selector de organización
+  (para quien ve varias) y de evaluación.
 
 ### UC16 — Exportar reporte PDF / Excel
 - **Actores:** `PRISMA_ADMIN` y `ORG_RESPONSIBLE` (reporte final, ejecutivo y técnico, con la

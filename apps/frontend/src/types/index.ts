@@ -813,7 +813,25 @@ export interface DashboardStats {
   avgMaturityLevel: number;
   pendingImprovements: number;
   evaluationsByStatus: Record<EvaluationStatus, number>;
-  maturityByFunction: { name: string; level: number }[];
+}
+
+/** Madurez de una función (0 a 4, un decimal): promedio de sus subcategorías. */
+export interface FunctionMaturity {
+  functionId: string;
+  code: string | null;
+  name: string;
+  level: number;
+}
+
+/** Tarjeta «Madurez por Función». Sin evaluaciones con resultados, las listas vienen vacías. */
+export interface MaturityByFunction {
+  organizationId: string | null;
+  organizationName: string | null;
+  evaluationId: string | null;
+  evaluationName: string | null;
+  organizations: { id: string; name: string }[];
+  evaluations: { id: string; name: string; status: EvaluationStatus; createdAt: string }[];
+  functions: FunctionMaturity[];
 }
 
 export interface PaginatedResponse<T> {
