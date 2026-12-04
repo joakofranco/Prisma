@@ -157,7 +157,7 @@ class AuditLogServiceTest {
     String csv = service.exportCsv(null, null);
 
     String[] lines = csv.split("\r\n");
-    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP", lines[0]);
+    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP,Detalle", lines[0]);
     assertEquals(2, lines.length);
     assertTrue(lines[1].contains("Jane Doe"));
     assertTrue(lines[1].contains("actor@test.com"));
@@ -187,7 +187,7 @@ class AuditLogServiceTest {
 
     String csv = service.exportCsv(null, null);
 
-    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP\r\n", csv);
+    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP,Detalle\r\n", csv);
     verifyNoInteractions(auditRepo);
   }
 
@@ -221,6 +221,77 @@ class AuditLogServiceTest {
     String csv = service.exportCsv(null, null);
 
     assertTrue(csv.contains("\"Acme, Inc.\""));
+  }
+
+  @Test
+  void exportCsvDescribesWhatEachSaveChanged() {
+    String payload =
+        "{\"origin\":\"MANUAL\",\"controls\":["
+            + "{\"code\":\"GV.1-1\",\"from\":null,\"to\":true,\"observationsChanged\":false},"
+            + "{\"code\":\"GV.1-2\",\"from\":true,\"to\":false,\"observationsChanged\":true,"
+            + "\"automatic\":true,\"changedBy\":[\"x\"]},"
+            + "{\"code\":\"GV.1-3\",\"from\":false,\"to\":null,\"observationsChanged\":false}],"
+            + "\"subcategoryComments\":[{\"name\":\"Misión,\\n\\\"actual\\\"\",\"change\":\"REMOVED\"}]}";
+
+    String csv = exportOf("SAVE_PROGRESS", payload, "Jane");
+
+    assertTrue(
+        csv.endsWith(
+            ",\"Guardado manual | Control GV.1-1: sin respuesta -> Cumple"
+                + " | Control GV.1-2: Cumple -> No cumple (automático); observación modificada"
+                + " (incluye cambios de otro usuario)"
+                + " | Control GV.1-3: No cumple -> sin respuesta"
+                + " | Comentario de «Misión, \"\"actual\"\"»: eliminado\"\r\n"),
+        csv);
+  }
+
+  @Test
+  void exportCsvLeavesTheDetailEmptyForOtherActionsOrUnreadableContent() {
+    assertTrue(exportOf("CREATE", "{\"controls\":[]}", "Jane").endsWith(",\r\n"));
+    assertTrue(exportOf("SAVE_PROGRESS", "no es json", "Jane").endsWith(",\r\n"));
+    assertTrue(exportOf("SAVE_PROGRESS", null, "Jane").endsWith(",\r\n"));
+  }
+
+  @Test
+  void exportCsvNeutralizesFormulas() {
+    for (String start : List.of("=", "+", "-", "@", "\t")) {
+      String csv = exportOf("CREATE", null, start + "HYPERLINK(1)");
+
+      assertTrue(csv.split("\r\n")[1].contains(",'" + start + "HYPERLINK(1) Doe,"), csv);
+    }
+  }
+
+  @Test
+  void exportCsvCutsAHugeDetailAtAWholeChange() {
+    StringBuilder controls = new StringBuilder();
+    for (int i = 0; i < 2000; i++) {
+      controls.append(i == 0 ? "" : ",").append("{\"code\":\"C-").append(i);
+      controls.append("\",\"from\":null,\"to\":true}");
+    }
+
+    String detail = SaveProgressCsvDetail.describe("{\"controls\":[" + controls + "]}");
+
+    assertTrue(detail.length() <= SaveProgressCsvDetail.MAX_LENGTH);
+    assertTrue(
+        detail.matches("(?s).*Cumple \\| \\(y \\d+ cambios más que no entran en la celda\\)"));
+  }
+
+  private String exportOf(String action, String payload, String firstName) {
+    when(currentUser.isPrismaAdmin()).thenReturn(true);
+    User author = User.builder().id(actor.getId()).firstName(firstName).lastName("Doe").build();
+    AuditLog log =
+        AuditLog.builder()
+            .id(UUID.randomUUID())
+            .userId(actor.getId())
+            .action(action)
+            .resource("evaluation:" + UUID.randomUUID())
+            .payload(payload)
+            .createdAt(OffsetDateTime.now())
+            .build();
+    when(auditRepo.search(isNull(), isNull(), isNull(), any(), any(), any()))
+        .thenReturn(new PageImpl<>(List.of(log)));
+    when(userRepo.findAllById(any())).thenReturn(List.of(author));
+    return service.exportCsv(null, null);
   }
 
   @Test

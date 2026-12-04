@@ -91,8 +91,24 @@
         >
           {{ resourceLabel(row as AuditLog) }}
         </span>
+        <button
+          v-if="(row as AuditLog).action === 'SAVE_PROGRESS'"
+          type="button"
+          class="ml-2 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+          data-testid="show-detail"
+          @click="showDetail(row as AuditLog)"
+        >
+          Ver detalle
+        </button>
       </template>
     </DataTable>
+
+    <BaseModal v-model="detailOpen" title="Detalle del guardado">
+      <p class="text-sm mb-3">{{ detail?.origin }} · {{ detail?.lines.length }} cambios</p>
+      <ul class="space-y-1 text-sm" data-testid="detail-lines">
+        <li v-for="line in detail?.lines" :key="line">{{ line }}</li>
+      </ul>
+    </BaseModal>
   </div>
 </template>
 
@@ -107,6 +123,9 @@
   import { auditLogsService } from '@/services/resources';
   import DataTable from '@/components/common/DataTable.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
+  import BaseModal from '@/components/common/BaseModal.vue';
+  import { saveProgressDetail } from '@/utils/saveProgressDetail';
+  import type { SaveProgressDetail } from '@/utils/saveProgressDetail';
   import { MagnifyingGlassIcon, ArrowDownTrayIcon } from '@heroicons/vue/24/outline';
   import type { AuditLog } from '@/types';
 
@@ -146,6 +165,7 @@
     'ACCEPT_INVITATION',
     'REACTIVATE',
     'SAVE_RESPONSE',
+    'SAVE_PROGRESS',
     'UPDATE_IMPROVEMENT_PLAN',
     'LOGIN',
     'LOGOUT',
@@ -183,6 +203,7 @@
       action === 'CHANGE_PASSWORD' ||
       action === 'LINK_KEYCLOAK_ACCOUNT' ||
       action === 'SAVE_RESPONSE' ||
+      action === 'SAVE_PROGRESS' ||
       action === 'INVITE_USER' ||
       action === 'RESEND_INVITATION'
     )
@@ -205,6 +226,14 @@
     const label = AUDIT_RESOURCE_TYPE_LABELS[type] || type;
     if (row.resourceName) return `${label}: ${row.resourceName}`;
     return `${label} #${id.slice(0, 8)}`;
+  }
+
+  const detail = ref<SaveProgressDetail | null>(null);
+  const detailOpen = ref(false);
+
+  function showDetail(row: AuditLog) {
+    detail.value = saveProgressDetail(row.payload);
+    detailOpen.value = detail.value !== null;
   }
 
   function refresh() {

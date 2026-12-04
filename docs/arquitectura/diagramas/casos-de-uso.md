@@ -152,9 +152,10 @@ graph LR
 
 ### UC6 — Responder checklist de controles
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
-- **Endpoint:** `POST /api/evaluations/{id}/responses`.
+- **Endpoint:** `POST /api/evaluations/{id}/save` (por lote; autoguardado y guardado manual).
 - **Descripción:** por cada `CatalogControl` se registra cumple/no cumple (`EvaluationResponse`),
-  no una autoevaluación de madurez 1-5 libre.
+  no una autoevaluación de madurez 1-5 libre. El guardado manual deja una entrada en la bitácora;
+  el autoguardado, ninguna.
 
 ### UC7 — Calcular madurez
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`.

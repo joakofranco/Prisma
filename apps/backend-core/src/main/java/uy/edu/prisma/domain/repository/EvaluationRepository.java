@@ -14,6 +14,14 @@ public interface EvaluationRepository extends JpaRepository<Evaluation, UUID> {
 
   List<Evaluation> findAllByStatus(Evaluation.Status status);
 
+  /**
+   * La evaluación con la fila bloqueada hasta el fin de la transacción: serializa los guardados de
+   * respuestas de una misma evaluación (ver EvaluationSaveService).
+   */
+  @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT e FROM Evaluation e WHERE e.id = :id")
+  java.util.Optional<Evaluation> findByIdForUpdate(@Param("id") UUID id);
+
   /** Solo la organización de la evaluación, sin cargar la entidad ni sus relaciones. */
   @Query("SELECT e.organization.id FROM Evaluation e WHERE e.id = :id")
   java.util.Optional<UUID> findOrganizationId(@Param("id") UUID id);

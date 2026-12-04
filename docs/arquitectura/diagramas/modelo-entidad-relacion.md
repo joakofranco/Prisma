@@ -349,6 +349,7 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `users` ↔ `organizations` (membresía y organizaciones que audita un `AUDITOR`) | N:M (`user_organizations`, desde V20: reemplaza a `users.tenant_id` y a `user_audited_organizations`) | `CASCADE` en ambos lados |
 | `catalog_controls` ↔ `catalog_subcategories` | N:M (`catalog_control_subcategories`, desde V18) | `CASCADE` en ambos lados |
 | `evaluations` → `evaluation_subcategory_comments` / `audit_control_verdicts` / `evaluation_control_flags` | 1:N | `CASCADE` |
+| `evaluations` → `evaluation_change_history` (V49) | 1:N | `CASCADE` |
 | `evidence` → `audit_observations` | 1:N (opcional) | `SET NULL` |
 | `users` → `organizations` (responsible) | 1:N | (sin acción) |
 | `users` → `user_roles` | 1:N | `CASCADE` |

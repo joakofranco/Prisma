@@ -64,6 +64,7 @@
 | `AuditControlVerdict` | `audit_control_verdicts` | `prisma` |
 | `EvaluationControlFlag` | `evaluation_control_flags` | `prisma` |
 | `EvaluationSubcategoryComment` | `evaluation_subcategory_comments` | `prisma` |
+| `EvaluationChange` | `evaluation_change_history` | `prisma` |
 | `PlanDefaultDeadline` | `plan_default_deadlines` | `prisma` |
 | `SessionSettings` | `session_settings` | `prisma` |
 | `PlatformService` | `platform_services` | `prisma` |
@@ -287,6 +288,8 @@ solo tiene sentido en el contexto de esa entidad.
 | `control` | `control_id` | `@ManyToOne(LAZY)`, `nullable=false` |
 | `compliant` | `compliant` | `Boolean`, `@Builder.Default = false` — reemplazó a un `level INT` en V11 (ver [normalización](diagramas/normalizacion-bd.md)) |
 | `respondedBy` | `responded_by` | `@ManyToOne(LAZY)`, nullable |
+| `automatic` | `automatic` | «No cumple» puesto automáticamente por el Requisito (V49, RF-EVA-05) |
+| `ownCompliant`, `ownRespondedBy`, `ownRespondedAt` | `own_*` | respuesta de una persona que la marca reemplazó, para restaurarla; `own_responded_by` es FK con `ON DELETE SET NULL` |
 
 Restricción `UNIQUE(evaluation_id, control_id)` a nivel DB (no expresada como anotación JPA —
 Hibernate no la valida en memoria, la hace cumplir Postgres): una evaluación tiene **una sola**
@@ -452,6 +455,7 @@ Entidades simples, sin colecciones, agregadas después de las anteriores:
 | `AuditControlVerdict` | Dictamen del auditor sobre un control de una evaluación (`VALIDATED`, `NOT_VALIDATED`, `NEEDS_MORE_EVIDENCE`). Único por evaluación y control. Desde V42 lleva `source` (`MANUAL`/`CITATION`) y `source_ref` (`jsonb`, la cita que lo respalda; un CHECK exige uno si y solo si el otro). | `@ManyToOne` a `Evaluation`, `CatalogControl` y `User` (quien lo fijó) |
 | `EvaluationControlFlag` | Control marcado para revisar dentro de una evaluación. Único por evaluación y control. | `@ManyToOne` a `Evaluation`, `CatalogControl` y `User` |
 | `EvaluationSubcategoryComment` | Comentario por subcategoría de una evaluación. Único por evaluación y subcategoría. | `@ManyToOne` a `Evaluation`, `CatalogSubcategory` y `User` |
+| `EvaluationChange` | Cambio de una respuesta o de un comentario de subcategoría (valor anterior y nuevo, autor, fecha y cuándo figuró en la bitácora). | `@ManyToOne` a `Evaluation` y a `CatalogControl` o `CatalogSubcategory`; los autores son ids sin FK |
 | `PlanDefaultDeadline` | Plazo por defecto, en meses, de las acciones del plan de mejora para cada prioridad. La clave es la prioridad. | — |
 | `SessionSettings` | Tiempo de inactividad y aviso previo al cierre de sesión. Fila única. | — |
 | `PlatformService` | Servicio de la infraestructura del lanzador de Servicios, con su URL editable. | — |

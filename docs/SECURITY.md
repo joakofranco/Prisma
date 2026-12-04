@@ -33,7 +33,7 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    auditor estaba revisando esa misma evaluación (`IN_AUDIT`), o incluso después de aprobada/
    archivada. Corregido: `Evaluation.isSelfAssessmentEditable()` es ahora la única fuente de verdad
    de "en qué estados se puede seguir tocando la autoevaluación", usada tanto por
-   `EvaluationService.saveResponse` como por todo `EvidenceService`.
+   `EvaluationSaveService` como por todo `EvidenceService`.
 4. **Sin protección contra auto-eliminación ni contra borrar al administrador global** —
    `UserService.delete` no impedía que un `PRISMA_ADMIN` se borrara a sí mismo, ni que borrara al
    usuario semilla (`admin@prisma.local`). Este bug se manifestó de verdad durante las propias

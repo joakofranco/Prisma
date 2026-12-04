@@ -314,6 +314,55 @@ export interface SubcategoryComment {
   updatedAt: string | null;
 }
 
+/** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
+export type SaveMode = 'AUTO' | 'MANUAL';
+
+/** Un valor de una respuesta tal como puede estar en el servidor. */
+export interface ResponseState {
+  answered: boolean;
+  compliant: boolean;
+  observations: string;
+}
+
+export interface SaveProgressRequest {
+  mode: SaveMode;
+  responses: {
+    controlId: string;
+    compliant: boolean;
+    observations: string;
+    /** Valores del servidor sobre los que se puede escribir; otro distinto es un conflicto. */
+    expected: ResponseState[];
+    /** Observación de un control marcado automáticamente que no tiene respuesta propia. */
+    noteOnly?: boolean;
+  }[];
+  subcategoryComments: { subcategoryId: string; comment: string; expected: string[] }[];
+}
+
+/** Algo que no se guardó porque en el servidor hay un cambio posterior. */
+export interface SaveConflict {
+  controlId: string | null;
+  subcategoryId: string | null;
+  response: EvaluationResponse | null;
+  comment: string | null;
+  changedByName: string | null;
+  changedAt: string | null;
+}
+
+export interface SaveProgressResult {
+  changed: number;
+  auditEntryRecorded: boolean;
+  conflicts: SaveConflict[];
+  /** Controles que el guardado dejó (o sacó) de la marca automática. */
+  synced?: SyncedResponse[];
+}
+
+export interface SyncedResponse {
+  controlId: string;
+  response: EvaluationResponse | null;
+  /** Otra persona cuyo «Cumple» quedó reemplazado por la marca. */
+  replacedAnswerOf: string | null;
+}
+
 export interface EvaluationResponse {
   id: string;
   evaluationId: string;
@@ -324,6 +373,10 @@ export interface EvaluationResponse {
   observations?: string;
   respondedBy: string;
   respondedAt: string;
+  /** «No cumple» automático por el Requisito (RF-EVA-05). */
+  automatic?: boolean;
+  /** Con `automatic`: lo que había respondido una persona; null = sin respuesta. */
+  ownCompliant?: boolean | null;
 }
 
 export interface MaturityResult {

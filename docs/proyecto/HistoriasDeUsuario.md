@@ -278,7 +278,14 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 - Sólo se puede seguir respondiendo mientras la evaluación esté en `DRAFT`/`IN_PROGRESS`/
   `RETURNED` (`Evaluation.isSelfAssessmentEditable()`).
-- **Implementado en:** `POST /api/evaluations/{id}/responses`, `EvaluationRespondView.vue`.
+- Los cambios se autoguardan (sin entrada en la bitácora); «Guardar progreso» deja una entrada con
+  el detalle de lo modificado. Lo que el servidor no confirmó se conserva en el navegador y se
+  recupera al volver a entrar; si otra persona cambió lo mismo, se avisa y se elige qué versión queda.
+  El respaldo vence a los 30 días del último cambio escrito en él.
+- Los «No cumple» automáticos por Requisito se guardan junto con la respuesta que los provoca y se
+  deshacen si se corrige; si reemplazan el «Cumple» de otra persona, la pantalla lo avisa.
+- **Implementado en:** `POST /api/evaluations/{id}/save`, `EvaluationRespondView.vue`,
+  `useEvaluationAutosave.ts`.
 
 ### HU-EVAL-03 — Marcar preguntas para revisar después
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero marcar (bookmark) una pregunta para
@@ -388,7 +395,7 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 > lo que se le entregó.
 
 - `Evaluation.isSelfAssessmentEditable()` es la única fuente de verdad, compartida entre
-  `EvaluationService.saveResponse` y todo `EvidenceService`.
+  `EvaluationSaveService` y todo `EvidenceService`.
 - **Implementado en:** `EvidenceService` (upload/delete/reindex).
 
 ### HU-EVI-06 — Buscar citas de evidencia por control (asistente de IA)

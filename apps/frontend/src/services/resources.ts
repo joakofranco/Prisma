@@ -8,6 +8,8 @@ import type {
   EvaluationResponse,
   EvaluationAuditCycleEvent,
   SubcategoryComment,
+  SaveProgressRequest,
+  SaveProgressResult,
   ControlVerdict,
   ControlFlag,
   AuditVerdict,
@@ -164,8 +166,9 @@ export const evaluationsService = {
   getResponses(evaluationId: string) {
     return apiClient.get<EvaluationResponse[]>(`/evaluations/${evaluationId}/responses`);
   },
-  saveResponse(evaluationId: string, data: Partial<EvaluationResponse>) {
-    return apiClient.post<EvaluationResponse>(`/evaluations/${evaluationId}/responses`, data);
+  /** Guardado por lote de respuestas y comentarios (autoguardado y «Guardar progreso»). */
+  saveProgress(evaluationId: string, data: SaveProgressRequest) {
+    return apiClient.post<SaveProgressResult>(`/evaluations/${evaluationId}/save`, data);
   },
   getFlags(evaluationId: string) {
     return apiClient.get<ControlFlag[]>(`/evaluations/${evaluationId}/flags`);
@@ -177,12 +180,6 @@ export const evaluationsService = {
   },
   getSubcategoryComments(evaluationId: string) {
     return apiClient.get<SubcategoryComment[]>(`/evaluations/${evaluationId}/subcategory-comments`);
-  },
-  saveSubcategoryComment(evaluationId: string, subcategoryId: string, comment: string) {
-    return apiClient.put<SubcategoryComment>(
-      `/evaluations/${evaluationId}/subcategory-comments/${subcategoryId}`,
-      { comment },
-    );
   },
   getOverview(evaluationId: string) {
     return apiClient.get<EvaluationOverview>(`/evaluations/${evaluationId}/overview`);

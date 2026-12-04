@@ -406,26 +406,6 @@ class ControllersMockMvcTest {
   }
 
   @Test
-  void evaluationSaveResponse() throws Exception {
-    UUID id = UUID.randomUUID();
-    UUID controlId = UUID.randomUUID();
-    when(evaluationService.saveResponse(eq(id), any(SaveResponseDto.class)))
-        .thenReturn(
-            new EvaluationResponseDto(UUID.randomUUID(), id, controlId, true, "obs", null, null));
-
-    evaluations
-        .perform(
-            post("/api/evaluations/{id}/responses", id)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"controlId\":\""
-                        + controlId
-                        + "\",\"compliant\":true,\"observations\":\"obs\"}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.compliant").value(true));
-  }
-
-  @Test
   void evaluationGetResults() throws Exception {
     UUID id = UUID.randomUUID();
     when(evaluationService.getResults(id))

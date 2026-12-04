@@ -45,4 +45,45 @@ public class EvaluationResponse {
   @Column(name = "responded_at", nullable = false)
   @Builder.Default
   private OffsetDateTime respondedAt = OffsetDateTime.now();
+
+  /**
+   * «No cumple» puesto automáticamente porque el Requisito ya no puede alcanzar el nivel de este
+   * control (RF-EVA-05). Los campos {@code own*} conservan lo que había respondido una persona.
+   */
+  @Column(nullable = false)
+  private boolean automatic;
+
+  /** Solo con {@link #automatic}; {@code null} = el control no tenía respuesta. */
+  @Column(name = "own_compliant")
+  private Boolean ownCompliant;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "own_responded_by")
+  private User ownRespondedBy;
+
+  @Column(name = "own_responded_at")
+  private OffsetDateTime ownRespondedAt;
+
+  /** Respuesta dada por una persona, sin marca automática. */
+  public EvaluationResponse(
+      UUID id,
+      Evaluation evaluation,
+      CatalogControl control,
+      Boolean compliant,
+      String observations,
+      User respondedBy,
+      OffsetDateTime respondedAt) {
+    this(
+        id,
+        evaluation,
+        control,
+        compliant,
+        observations,
+        respondedBy,
+        respondedAt,
+        false,
+        null,
+        null,
+        null);
+  }
 }

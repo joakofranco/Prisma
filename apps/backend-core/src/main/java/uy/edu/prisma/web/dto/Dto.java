@@ -791,6 +791,11 @@ public class Dto {
   // El catalogo real modela cada control como un item de checklist (cumple / no cumple) dentro
   // de un Requisito graduado por nivel 1-4, no como una autoevaluacion de madurez 1-5 por
   // control -- ver EvaluationService.calculateMaturity para el calculo acumulativo por nivel.
+  /**
+   * {@code compliant} es lo que vale para el cálculo. Con {@code automatic}, es el «No cumple»
+   * puesto por el Requisito (RF-EVA-05) y {@code ownCompliant} la respuesta que había dado una
+   * persona ({@code null} = sin respuesta).
+   */
   public record EvaluationResponseDto(
       UUID id,
       UUID evaluationId,
@@ -798,7 +803,30 @@ public class Dto {
       Boolean compliant,
       String observations,
       UUID respondedBy,
-      OffsetDateTime respondedAt) {}
+      OffsetDateTime respondedAt,
+      boolean automatic,
+      Boolean ownCompliant) {
+
+    public EvaluationResponseDto(
+        UUID id,
+        UUID evaluationId,
+        UUID controlId,
+        Boolean compliant,
+        String observations,
+        UUID respondedBy,
+        OffsetDateTime respondedAt) {
+      this(
+          id,
+          evaluationId,
+          controlId,
+          compliant,
+          observations,
+          respondedBy,
+          respondedAt,
+          false,
+          null);
+    }
+  }
 
   public record SaveResponseDto(UUID controlId, Boolean compliant, String observations) {}
 
@@ -807,6 +835,132 @@ public class Dto {
       UUID subcategoryId, String comment, UUID updatedBy, OffsetDateTime updatedAt) {}
 
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
+
+  // ---- Guardado por lote (autoguardado y «Guardar progreso») ----
+  /** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
+  public enum SaveMode {
+    AUTO,
+    MANUAL
+  }
+
+  /** Un valor de una respuesta tal como el cliente cree que puede estar en el servidor. */
+  public record ResponseStateDto(boolean answered, boolean compliant, String observations) {}
+
+  /**
+   * {@code noteOnly}: observación de un control marcado automáticamente que no tiene respuesta
+   * propia ({@code compliant} se ignora).
+   *
+   * <p>{@code expected}: los valores del servidor sobre los que el cliente puede escribir (el que
+   * conoce y los que envió sin recibir confirmación). Si el valor actual no es ninguno de ellos ni
+   * el nuevo, alguien lo cambió después: se informa como conflicto y no se pisa. {@code null} = sin
+   * control.
+   */
+  public record ResponseChangeDto(
+      @NotNull UUID controlId,
+      @NotNull Boolean compliant,
+      String observations,
+      List<ResponseStateDto> expected,
+      Boolean noteOnly) {
+
+    public ResponseChangeDto(
+        UUID controlId, Boolean compliant, String observations, List<ResponseStateDto> expected) {
+      this(controlId, compliant, observations, expected, null);
+    }
+
+    // Copias defensivas (SpotBugs EI_EXPOSE_REP); null se conserva porque significa «sin control».
+    public ResponseChangeDto {
+      expected = readOnlyCopy(expected);
+    }
+
+    @Override
+    public List<ResponseStateDto> expected() {
+      return readOnlyCopy(expected);
+    }
+  }
+
+  /** Igual que {@link ResponseChangeDto}; en {@code expected}, "" significa «sin comentario». */
+  public record SubcategoryCommentChangeDto(
+      @NotNull UUID subcategoryId, @Size(max = 5000) String comment, List<String> expected) {
+
+    public SubcategoryCommentChangeDto {
+      expected = readOnlyCopy(expected);
+    }
+
+    @Override
+    public List<String> expected() {
+      return readOnlyCopy(expected);
+    }
+  }
+
+  public record SaveProgressDto(
+      @NotNull SaveMode mode,
+      @Size(max = 2000) List<@Valid @NotNull ResponseChangeDto> responses,
+      @Size(max = 500) List<@Valid @NotNull SubcategoryCommentChangeDto> subcategoryComments) {
+
+    public SaveProgressDto {
+      responses = readOnlyCopy(responses);
+      subcategoryComments = readOnlyCopy(subcategoryComments);
+    }
+
+    @Override
+    public List<@Valid @NotNull ResponseChangeDto> responses() {
+      return readOnlyCopy(responses);
+    }
+
+    @Override
+    public List<@Valid @NotNull SubcategoryCommentChangeDto> subcategoryComments() {
+      return readOnlyCopy(subcategoryComments);
+    }
+  }
+
+  /** Copia de solo lectura que admite null y elementos null (los rechaza la validación). */
+  private static <T> List<T> readOnlyCopy(List<T> list) {
+    return list == null ? null : Collections.unmodifiableList(new java.util.ArrayList<>(list));
+  }
+
+  /** Lo que hay en el servidor para algo que no se guardó por conflicto. */
+  public record SaveConflictDto(
+      UUID controlId,
+      UUID subcategoryId,
+      EvaluationResponseDto response,
+      String comment,
+      String changedByName,
+      OffsetDateTime changedAt) {}
+
+  /**
+   * Cómo quedó un control que el guardado dejó (o sacó) de la marca automática. {@code response}
+   * {@code null} = sin respuesta en el servidor. {@code replacedAnswerOf}: nombre de otra persona
+   * cuyo «Cumple» quedó reemplazado por la marca en este guardado.
+   */
+  public record SyncedResponseDto(
+      UUID controlId, EvaluationResponseDto response, String replacedAnswerOf) {}
+
+  public record SaveProgressResultDto(
+      int changed,
+      boolean auditEntryRecorded,
+      List<SaveConflictDto> conflicts,
+      List<SyncedResponseDto> synced) {
+
+    public SaveProgressResultDto(
+        int changed, boolean auditEntryRecorded, List<SaveConflictDto> conflicts) {
+      this(changed, auditEntryRecorded, conflicts, List.of());
+    }
+
+    public SaveProgressResultDto {
+      conflicts = readOnlyCopy(conflicts);
+      synced = readOnlyCopy(synced);
+    }
+
+    @Override
+    public List<SyncedResponseDto> synced() {
+      return readOnlyCopy(synced);
+    }
+
+    @Override
+    public List<SaveConflictDto> conflicts() {
+      return readOnlyCopy(conflicts);
+    }
+  }
 
   // ---- Maturity Result ----
   public record MaturityResultDto(

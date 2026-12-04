@@ -130,17 +130,61 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | PATCH | `/{id}/status` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR`, `AUDITOR` | `{status}` — **valida la transición** (tabla de estados válidos) y **qué rol puede dispararla**, no sólo que el rol pueda llamar al endpoint. Ver el ciclo de vida completo en el `README.md` y el detalle de reglas en [`Codigo.md`](Codigo.md) |
 | DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | — |
 | GET | `/{id}/responses` | cualquiera autenticado (con acceso a la organización) | — |
-| POST | `/{id}/responses` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{controlId, compliant, observations?}` — **rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` (`Evaluation.isSelfAssessmentEditable()`) |
+| POST | `/{id}/save` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | guardado por lote de respuestas y comentarios (RF-EVA-07); ver «Guardado de la autoevaluación» abajo. **Rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` |
+| POST | `/{id}/responses` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{controlId, compliant, observations?}` — equivale a un guardado manual de una sola respuesta; **rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` (`Evaluation.isSelfAssessmentEditable()`) |
 | GET | `/{id}/results` | cualquiera autenticado | resultados de madurez ya calculados (vacío si nunca se calculó). Cada fila trae además `nextLevel` (próximo nivel con controles del perfil pendientes, `null` si no hay brecha accionable) y `missingControls` (controles del perfil de nivel ≤ `nextLevel` sin respuesta «cumple», con `status` `NON_COMPLIANT` o `UNANSWERED`), calculados al vuelo con las respuestas actuales (RF-CALC-07) |
 | GET | `/{id}/overview` | cualquiera autenticado (con acceso a la organización) | RF-EVA-04: estructura de la evaluación (función > categoría > subcategoría) podada al perfil comunitario de la evaluación, con descripción, requisitos MCU, controles por nivel (1-4) y `priority` (`ALTA`/`MEDIA`/`BAJA`, o `null`) de cada subcategoría. La prioridad se deriva de los perfiles oficiales del catálogo: `ALTA` si la subcategoría está en el perfil Básico, `MEDIA` si solo llega al Estándar, `BAJA` si solo llega al Avanzado; `null` si esos perfiles no existen. Sin perfil en la evaluación muestra el catálogo completo |
 | POST | `/{id}/calculate` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | recalcula madurez/brechas — idempotente, pisa el cálculo anterior |
 | PATCH | `/{id}/profile` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `{communityProfileId}` — cambia el perfil comunitario mientras la evaluación no comenzó; `null` vuelve al catálogo completo |
 | GET | `/deletable` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?ids=` — de los ids pedidos, los de las evaluaciones que se pueden eliminar ahora (accesibles y sin datos asociados) |
 | GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación |
-| PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{comment}` (hasta 5000 caracteres); vacío lo elimina |
+| PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{comment}` (hasta 5000 caracteres); vacío lo elimina. Equivale a un guardado manual de un solo comentario |
 | GET | `/{id}/audit-trail` | cualquiera autenticado (con acceso a la organización) | historial de ciclos de auditoría de la evaluación (RF-AUD-10) |
 | GET | `/{evaluationId}/flags` | cualquiera autenticado (con acceso a la organización) | controles marcados para revisar |
 | PUT, DELETE | `/{evaluationId}/flags/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`, `AUDITOR` | marca o desmarca un control |
+
+### Guardado de la autoevaluación
+
+`POST /api/evaluations/{id}/save`
+
+```json
+{
+  "mode": "AUTO | MANUAL",
+  "responses": [
+    { "controlId": "uuid", "compliant": true, "observations": "",
+      "expected": [{ "answered": false, "compliant": false, "observations": null }],
+      "noteOnly": false }
+  ],
+  "subcategoryComments": [{ "subcategoryId": "uuid", "comment": "texto", "expected": [""] }]
+}
+```
+
+Respuesta: `{ "changed": 1, "auditEntryRecorded": true, "conflicts": [], "synced": [] }`.
+
+- Admite hasta 2000 respuestas y 500 comentarios, en una sola transacción.
+- Lo que llega igual a lo guardado no se escribe: no cambia autor ni fecha.
+- `expected` son los valores del servidor sobre los que el cliente puede escribir. Si el actual no es
+  ninguno de ellos ni el nuevo, el ítem no se guarda y vuelve en `conflicts` (con el valor actual,
+  quién lo cambió y cuándo); el resto del lote se guarda. Sin `expected` no se controla.
+- Cada cambio queda en la tabla `prisma.evaluation_change_history` (V49), que alimenta la gráfica de
+  avance junto con las entradas `SAVE_RESPONSE` anteriores.
+- `AUTO` (autoguardado) no deja entrada en la bitácora. `MANUAL` deja **una** entrada
+  `SAVE_PROGRESS` con el cambio neto de todo lo que todavía no figuraba en ninguna (incluido lo
+  autoguardado, de cualquier usuario); sin cambios netos no hay entrada. Los cambios pendientes
+  también se registran al cambiar el estado o eliminar la evaluación. El detalle no incluye el texto
+  de observaciones ni comentarios.
+- **Marca automática (RF-EVA-05):** en cada Requisito alcanzado por el lote, los controles de nivel
+  superior al primero con «No cumple» quedan en «No cumple» (`automatic: true`) en la misma
+  transacción; cuando la regla deja de alcanzarlos recuperan la respuesta que había dado una persona,
+  con su autor y fecha, o vuelven a quedar sin respuesta. El cliente envía solo respuestas propias:
+  `expected` se compara contra ellas, no contra la marca. `noteOnly: true` guarda la observación de
+  un control marcado que no tiene respuesta propia. La regla no se aplica si nada cambió, ni en
+  `POST /{id}/responses`, que guarda exactamente lo recibido.
+- `synced` lista los controles que quedaron (o dejaron de estar) marcados:
+  `{controlId, response | null, replacedAnswerOf}`; `replacedAnswerOf` nombra a otra persona cuyo
+  «Cumple» quedó reemplazado.
+- `GET /{id}/responses` agrega `automatic` y `ownCompliant` (`null` = sin respuesta propia);
+  `compliant` sigue siendo el valor que usa el cálculo.
 
 ### Ciclo de vida — transiciones válidas
 
@@ -439,14 +483,22 @@ qué, cuándo, desde qué IP) — ver [`Arquitectura.md`](Arquitectura.md#trazab
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?search=` (texto libre, sin distinguir mayúsculas ni tildes; ver «Qué busca `?search=`» abajo), `?action=` (exacto, ej. `LOGIN_FAILED`), paginado (`page` 1-indexed). `PRISMA_ADMIN` ve todos los tenants; `ORG_RESPONSIBLE` sólo el propio (mismo criterio de aislamiento que el resto de la API) — **no** acepta filtrar por `tenantId` en el body/query, lo decide el rol del token |
-| GET | `/export` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | exporta la bitácora en CSV con los mismos filtros (`?search=`, `?action=`) |
+| GET | `/export` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | exporta la bitácora en CSV con los mismos filtros (`?search=`, `?action=`); ver «Export CSV» abajo |
 
 Cada fila incluye `resource` (crudo, `"tipo:id"`, ej. `"user:38dab301-..."`) y `resourceName`
 (nombre real resuelto de la entidad — `null` si el tipo no tiene entidad propia o ya no existe).
 Las acciones registradas hoy: `CREATE`/`UPDATE`/`DELETE`/`UPDATE_STATUS` (por cada agregado),
-`UPDATE_PROFILE`/`CHANGE_PASSWORD` (cuenta propia), `SAVE_RESPONSE` (autoevaluación), `LOGIN`/
+`UPDATE_PROFILE`/`CHANGE_PASSWORD` (cuenta propia), `SAVE_PROGRESS` (autoevaluación, una por
+guardado manual; `SAVE_RESPONSE` y `SAVE_SUBCATEGORY_COMMENT` solo en registros anteriores), `LOGIN`/
 `LOGOUT` (ver `POST /account/session-event` arriba) y `LOGIN_FAILED` (traído desde Keycloak por
 `LoginFailureAuditSyncService`, no por un request HTTP — ver [`SECURITY.md`](../SECURITY.md)).
+
+**Export CSV:** columnas `Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP,Detalle`. `Detalle`
+se completa en las entradas `SAVE_PROGRESS`, en una línea (`Guardado manual | Control X: sin respuesta
+-> Cumple | …`), hasta 32.000 caracteres por celda (se corta en un cambio entero e indica cuántos
+faltan) y 20 millones por archivo (después se reemplaza por un aviso). Los valores que empiezan con
+`=`, `+`, `-`, `@`, tabulador o retorno llevan un apóstrofo delante para que la planilla no los
+ejecute como fórmula.
 
 **Qué busca `?search=`** (PRI-368) — lo que muestra la pantalla **y** los códigos internos, así quien
 administra puede escribir lo que ve o pegar un identificador:

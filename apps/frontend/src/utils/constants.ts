@@ -159,6 +159,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ACCEPT_INVITATION: 'Invitación Aceptada',
   REACTIVATE: 'Reactivación',
   SAVE_RESPONSE: 'Respuesta Guardada',
+  SAVE_PROGRESS: 'Progreso Guardado',
   UPDATE_IMPROVEMENT_PLAN: 'Edición de Plan de Mejora',
   LOGIN: 'Inicio de Sesión',
   LOGOUT: 'Cierre de Sesión',
