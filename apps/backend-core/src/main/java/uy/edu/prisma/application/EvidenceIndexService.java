@@ -70,12 +70,7 @@ public class EvidenceIndexService {
    * Lo que el trabajador necesita para llamar a backend-ai (calculado dentro de una transacción).
    */
   public record IndexInput(
-      UUID organizationId,
-      UUID evaluationId,
-      UUID evidenceId,
-      UUID controlId,
-      String fileName,
-      String fileUrl) {}
+      UUID organizationId, UUID evaluationId, UUID evidenceId, String fileName, String fileUrl) {}
 
   /**
    * Deja la evidencia en cola y crea el trabajo (si no hay uno activo). Una evidencia que no se
@@ -138,7 +133,6 @@ public class EvidenceIndexService {
         evidence.getEvaluation().getOrganization().getId(),
         evidence.getEvaluation().getId(),
         evidence.getId(),
-        evidence.getControl() != null ? evidence.getControl().getId() : null,
         evidence.getFileName(),
         url);
   }
@@ -153,14 +147,35 @@ public class EvidenceIndexService {
               e.setAiIndexed(true);
               e.setIndexError(null);
               e.setIndexedAt(OffsetDateTime.now());
-              // La evidencia del control cambió: las citas guardadas ya no reflejan todo (C2).
-              if (e.getControl() != null) {
-                citationStore.invalidateControl(e.getEvaluation().getId(), e.getControl().getId());
-              } else {
+              // La evidencia de los controles cambió: las citas guardadas ya no reflejan todo (C2).
+              if (e.isUnassigned()) {
                 // Evidencia global ya indexada (C1 / D7): se sugieren controles en segundo plano.
                 classificationService.enqueue(e);
+              } else {
+                e.getControls()
+                    .forEach(
+                        c -> citationStore.invalidateControl(e.getEvaluation().getId(), c.getId()));
               }
             });
+  }
+
+  /**
+   * Se vinculó o desvinculó un control. No hay que reindexar (los vínculos no viajan al índice):
+   * solo se invalidan las citas guardadas afectadas. Si la evidencia pasó de global a asignada o al
+   * revés, afecta a las citas de todos los controles; si quedó global, se vuelven a pedir sus
+   * sugerencias.
+   */
+  @Transactional
+  public void linksChanged(Evidence evidence, UUID controlId, boolean globalStatusChanged) {
+    UUID evaluationId = evidence.getEvaluation().getId();
+    if (globalStatusChanged) {
+      citationStore.invalidateAllControls(evaluationId);
+    } else {
+      citationStore.invalidateControl(evaluationId, controlId);
+    }
+    if (evidence.isUnassigned() && evidence.getIndexStatus() == IndexStatus.INDEXED) {
+      classificationService.enqueue(evidence);
+    }
   }
 
   /** Se acabaron los intentos: queda en {@code ERROR} con el motivo, para reintentar a mano. */

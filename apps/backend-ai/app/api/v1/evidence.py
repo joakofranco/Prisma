@@ -25,7 +25,6 @@ class EvidenceIngestRequest(BaseModel):
     organization_id: str = Field(min_length=1)
     evaluation_id: str = Field(min_length=1)
     evidence_id: str = Field(min_length=1)
-    control_id: str | None = None
     file_name: str = Field(min_length=1)
     file_url: str = Field(min_length=1)
 
@@ -38,8 +37,6 @@ class EvidenceIngestResponse(BaseModel):
 class EvidenceCitation(BaseModel):
     # Id estable del fragmento (evidencia + posicion): permite conservar la decision del auditor.
     fragment_id: str | None = None
-    # True = viene de evidencia sin control asignado (global): se muestra como tal.
-    unassigned: bool = False
     evidence_id: str | None
     file_name: str | None
     location: str | None
@@ -50,7 +47,9 @@ class EvidenceCitation(BaseModel):
 class EvidenceCitationsRequest(BaseModel):
     organization_id: str = Field(min_length=1)
     evaluation_id: str = Field(min_length=1)
-    control_id: str | None = None
+    # Evidencias donde buscar (las vinculadas al control y las que no tienen control). Obligatorio:
+    # los vinculos viven en backend-core, y omitirlo no puede significar «toda la evaluacion».
+    evidence_ids: list[str]
     query: str = Field(min_length=1, max_length=4000)
     top_k: int | None = Field(default=None, ge=1, le=20)
 
@@ -99,7 +98,6 @@ async def ingest_evidence(request: Request, body: EvidenceIngestRequest) -> Evid
         organization_id=body.organization_id,
         evaluation_id=body.evaluation_id,
         evidence_id=body.evidence_id,
-        control_id=body.control_id,
         file_name=body.file_name,
         file_url=body.file_url,
     )
@@ -113,7 +111,7 @@ async def evidence_citations(
     results = await _store(request).citations(
         organization_id=body.organization_id,
         evaluation_id=body.evaluation_id,
-        control_id=body.control_id,
+        evidence_ids=body.evidence_ids,
         query=body.query,
         top_k=body.top_k,
     )

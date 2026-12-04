@@ -45,6 +45,20 @@ public interface EvidenceCitationResultRepository
       @Param("controlId") UUID controlId,
       @Param("pending") Status pending);
 
+  @Modifying
+  @Query(
+      "DELETE FROM EvidenceCitationResult r WHERE r.evaluation.id = :evaluationId AND r.status ="
+          + " :status")
+  int deleteByEvaluationAndStatus(
+      @Param("evaluationId") UUID evaluationId, @Param("status") Status status);
+
+  @Modifying
+  @Query(
+      "UPDATE EvidenceCitationResult r SET r.stale = true WHERE r.evaluation.id = :evaluationId AND"
+          + " r.status <> :pending")
+  int markEvaluationDecidedStale(
+      @Param("evaluationId") UUID evaluationId, @Param("pending") Status pending);
+
   /** Cambio de modelo de embedding: ningún puntaje guardado vale. Las no decididas se descartan. */
   @Modifying
   @Query("DELETE FROM EvidenceCitationResult r WHERE r.status = :status")

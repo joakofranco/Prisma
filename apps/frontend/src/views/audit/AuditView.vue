@@ -703,7 +703,7 @@
   // Evidencia sin control asignado (global) y las sugerencias de la IA sobre a qué controles podría
   // pertenecer (D7): solo sugerencias, aceptar una no asigna el archivo.
   const globalEvidences = computed(() =>
-    evidences.value.filter((e) => !e.controlId && (e.scanStatus ?? 'CLEAN') === 'CLEAN'),
+    evidences.value.filter((e) => !e.controls?.length && (e.scanStatus ?? 'CLEAN') === 'CLEAN'),
   );
   const suggestions = ref<EvidenceSuggestion[]>([]);
 
@@ -975,9 +975,14 @@
       evidences.value = evidenceData;
       evaluation.value = evaluationData;
 
+      // Los vínculos de un archivo en cuarentena o rechazado no respaldan el control.
       const controlIds = [
-        ...new Set(evidenceData.map((e) => e.controlId).filter(Boolean)),
-      ] as string[];
+        ...new Set(
+          evidenceData
+            .filter((e) => (e.scanStatus ?? 'CLEAN') === 'CLEAN')
+            .flatMap((e) => (e.controls ?? []).map((c) => c.id)),
+        ),
+      ];
       if (controlIds.length === 0) {
         controlsWithEvidence.value = [];
         return;

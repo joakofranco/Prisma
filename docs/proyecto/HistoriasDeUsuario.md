@@ -380,7 +380,8 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 ### HU-EVI-04 — Eliminar evidencia
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero eliminar una evidencia que subí por error.
 
-- **Implementado en:** `DELETE /api/evidence/{id}`.
+- Borrar elimina el archivo y todos sus vínculos; antes la pantalla avisa en cuántos controles se usa.
+- **Implementado en:** `DELETE /api/evidence/{id}`, `EvidenceView.vue`.
 
 ### HU-EVI-05 — Evidencia bloqueada durante y después de la auditoría
 > Como sistema, no debo permitir subir, eliminar ni reindexar evidencia mientras la evaluación
@@ -389,7 +390,19 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 - `Evaluation.isSelfAssessmentEditable()` es la única fuente de verdad, compartida entre
   `EvaluationService.saveResponse` y todo `EvidenceService`.
-- **Implementado en:** `EvidenceService` (upload/delete/reindex).
+- **Implementado en:** `EvidenceService` (upload/delete/reindex/vínculos).
+
+### HU-EVI-09 — Usar una misma evidencia en varios controles
+> Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero vincular un archivo ya subido a otros
+> controles, para no cargar varias veces el mismo documento.
+
+- El archivo se guarda una sola vez; aparece en cada control vinculado y en las citas de todos.
+- Quitar el vínculo no borra el archivo; borrarlo solo se hace desde «Evidencias».
+- Solo con la evaluación editable y con controles de su catálogo y perfil comunitario.
+- Un archivo en cuarentena no se puede vincular hasta que el antivirus lo libere; el control elegido al
+  subirlo queda pendiente y toma efecto con la liberación.
+- **Implementado en:** `PUT` y `DELETE /api/evidence/{id}/controls/{controlId}`, `EvidenceView.vue`
+  («Gestionar controles»).
 
 ### HU-EVI-06 — Buscar citas de evidencia por control (asistente de IA)
 > Como `AUDITOR`, quiero que el sistema busque automáticamente en la evidencia cargada los

@@ -169,9 +169,11 @@ importar el rol que normalmente le correspondería.
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/allowed-formats` | cualquiera autenticado | reglas de carga vigentes: `{ allowedExtensions: ["pdf", "zip", ...], maxSizeBytes }`, con las extensiones sin punto. Salen de `prisma.evidence.allowed-extensions` y `prisma.evidence.max-size` (variables `EVIDENCE_ALLOWED_EXTENSIONS` y `EVIDENCE_MAX_SIZE`); la pantalla la usa para el selector y para avisar antes de enviar |
-| GET | `/evaluation/{evaluationId}` | cualquiera autenticado | lista las evidencias; no entrega enlaces de descarga |
-| POST | `/` (multipart) | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | form-data `evaluationId`, `controlId?`, `description?`, `file`; **antes de guardar, el archivo se analiza con ClamAV** (RNF-09): si tiene malware responde **422** con `code=MALWARE_DETECTED` y la firma en `details.signature`, y no se guarda. **Si el antivirus no responde, el archivo se guarda en cuarentena** (`scanStatus=QUARANTINED` en la respuesta y en el listado): no se puede descargar (409) ni reindexar (409) y no se indexa en el asistente de IA hasta que una tarea programada lo reanalice y lo libere (`CLEAN`) o lo rechace y borre (`INFECTED`). Cada resultado queda en la bitácora (`EVIDENCE_SCAN_CLEAN`, `EVIDENCE_SCAN_INFECTED`, `EVIDENCE_QUARANTINED`, `EVIDENCE_QUARANTINE_RELEASED`, `EVIDENCE_QUARANTINE_INFECTED`); **rechaza con 400 si la evaluación no es editable** (mismo criterio que las respuestas) y si la extensión no está en la lista permitida (por defecto `pdf`, `zip`, `docx`, `txt`, `md`, `markdown`, `png`, `jpg`, `jpeg`) o la firma real del archivo no coincide con ella. El mensaje lista las extensiones vigentes. No se admite SVG. **Tamaño máximo por archivo: 100 MB (configurable); si lo supera responde 413 con `El archivo supera el tamaño máximo permitido de 100 MB`** (también cuando lo corta el límite multipart de Spring, antes de llegar al controlador; los Nginx dejan pasar hasta 105 MB para que el rechazo lo dé la aplicación). Los ZIP se revisan solo por los nombres de sus entradas (se rechazan rutas que salen del directorio). **ZIP e imágenes se guardan pero no se mandan a `backend-ai`** (`aiIndexed=false`) |
-| DELETE | `/{id}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | mismo bloqueo por estado |
+| GET | `/evaluation/{evaluationId}` | cualquiera autenticado | lista las evidencias; no entrega enlaces de descarga. Cada una trae `controls: [{id, code, description}]` (los controles que respalda, ordenados por código; vacío = sin control asignado) |
+| POST | `/` (multipart) | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | form-data `evaluationId`, `controlId?` (primer vínculo; tiene que ser del catálogo de la evaluación y de su perfil comunitario, si lo tiene: si no, `400`; si el archivo queda en cuarentena, el vínculo se guarda como pendiente), `description?`, `file`; **antes de guardar, el archivo se analiza con ClamAV** (RNF-09): si tiene malware responde **422** con `code=MALWARE_DETECTED` y la firma en `details.signature`, y no se guarda. **Si el antivirus no responde, el archivo se guarda en cuarentena** (`scanStatus=QUARANTINED` en la respuesta y en el listado): no se puede descargar (409) ni reindexar (409) y no se indexa en el asistente de IA hasta que una tarea programada lo reanalice y lo libere (`CLEAN`) o lo rechace y borre (`INFECTED`). Cada resultado queda en la bitácora (`EVIDENCE_SCAN_CLEAN`, `EVIDENCE_SCAN_INFECTED`, `EVIDENCE_QUARANTINED`, `EVIDENCE_QUARANTINE_RELEASED`, `EVIDENCE_QUARANTINE_INFECTED`); **rechaza con 400 si la evaluación no es editable** (mismo criterio que las respuestas) y si la extensión no está en la lista permitida (por defecto `pdf`, `zip`, `docx`, `txt`, `md`, `markdown`, `png`, `jpg`, `jpeg`) o la firma real del archivo no coincide con ella. El mensaje lista las extensiones vigentes. No se admite SVG. **Tamaño máximo por archivo: 100 MB (configurable); si lo supera responde 413 con `El archivo supera el tamaño máximo permitido de 100 MB`** (también cuando lo corta el límite multipart de Spring, antes de llegar al controlador; los Nginx dejan pasar hasta 105 MB para que el rechazo lo dé la aplicación). Los ZIP se revisan solo por los nombres de sus entradas (se rechazan rutas que salen del directorio). **ZIP e imágenes se guardan pero no se mandan a `backend-ai`** (`aiIndexed=false`) |
+| PUT | `/{id}/controls/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | vincula una evidencia ya subida a un control (ver «Una evidencia en varios controles»). Sin cuerpo; responde la evidencia (`200`). Idempotente. Mismo bloqueo por estado y control de organización; `400` si el control no es del catálogo o del perfil de la evaluación; `404` si no existe la evidencia o el control; `409` si la evidencia está en cuarentena o fue rechazada por el antivirus |
+| DELETE | `/{id}/controls/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | quita **solo el vínculo**: no borra el archivo ni los otros vínculos. Responde la evidencia (`200`). Idempotente. Mismo bloqueo por estado |
+| DELETE | `/{id}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | borra el archivo (uno solo), todos sus vínculos y sus fragmentos del índice; mismo bloqueo por estado |
 | GET | `/{id}/download` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | sirve el archivo por streaming con el JWT, la organización y el rol validados en cada descarga |
 | POST | `/{id}/index` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | reintenta la indexación RAG; mismo bloqueo por estado; no hace nada con ZIP e imágenes |
 | GET | `/evaluation/{evaluationId}/control/{controlId}/citations` | `PRISMA_ADMIN`, `AUDITOR` | fragmentos relevantes de la evidencia YA cargada para ese control, vía `backend-ai` (RF-EVI-14). **Solo con la evaluación `IN_AUDIT`**: en otro estado responde `409` con el estado actual. Si `backend-ai` no responde (caído, colgado o con error) responde `503` con `code: AI_UNAVAILABLE`; una lista vacía significa «sin resultados» |
@@ -296,7 +298,8 @@ no existen se omiten y la organización de cada trabajo se verifica. `DELETE /ap
 `{cancelled}`: cancela de un lote lo que **sigue en cola** (lo que ya corre termina). No hay pregeneración
 de guías (D12): el lote se pide a mano.
 
-**Evidencia global (F4).** Una evidencia subida **sin control** se indexa con `control_id = ""`.
+**Evidencia global (F4).** Es la evidencia **sin ningún control vinculado** (subida así, o a la que se le
+quitó el último vínculo).
 1. *Citas:* la búsqueda de citas de un control incluye ahora también los fragmentos de la evidencia global de
    la misma evaluación (D7); cada cita trae `unassigned` (`true` = «sin control asignado») y se guarda con esa
    marca. Aceptarla valida el control como cualquier cita.
@@ -327,6 +330,31 @@ de guías (D12): el lote se pide a mano.
   `calibrated` (`false` mientras `AI_CLASSIFY_MIN_SCORE` no esté definido); la pantalla lo marca.
 - *Reintento:* `POST /api/evidence/{evidenceId}/classification/retry` (`PRISMA_ADMIN`): `202 {queued}`;
   `409` si la evaluación no está en auditoría, la evidencia ya tiene control o no está indexada.
+
+### Una evidencia en varios controles
+
+La relación entre evidencias y controles es de muchos a muchos (tabla `prisma.evidence_controls`, migración
+`V50`, que convierte cada `evidence.control_id` existente en un vínculo y elimina la columna). El archivo se
+guarda y se indexa **una sola vez**.
+
+- **Vínculos:** se agregan al subir (`controlId`) o después (`PUT /api/evidence/{id}/controls/{controlId}`) y se
+  quitan con `DELETE` sobre la misma ruta. Solo mientras la evaluación es editable (`DRAFT`, `IN_PROGRESS`,
+  `RETURNED`). El control tiene que ser del catálogo de la evaluación y de su perfil comunitario. Quedan en la
+  bitácora como `EVIDENCE_LINKED` y `EVIDENCE_UNLINKED`.
+- **Desde un control se quita el vínculo; el archivo solo se borra desde «Evidencias»**, y la pantalla avisa en
+  cuántos controles se usa.
+- **Antivirus:** solo un archivo `CLEAN` se puede vincular. En cuarentena o rechazado, `PUT` responde `409`
+  (quitar un vínculo sí se puede). Si se sube con `controlId` y queda en cuarentena, el vínculo se guarda
+  **pendiente**, igual que los que ya existían sobre archivos en cuarentena o rechazados (incluidos los que
+  copia `V50`): siguen en `controls` del listado (la pantalla los marca según `scanStatus`), pero no respaldan
+  el control en citas, en la lista de la auditoría ni en los reportes. Si el antivirus libera el archivo toman
+  efecto solos; si lo rechaza quedan sin efecto. No se borra ningún dato.
+- **Sin vínculos** la evidencia pasa a ser global: entra en las citas de cualquier control (D7).
+- **Citas:** `backend-ai` no guarda los vínculos. `backend-core` le manda en cada búsqueda la lista
+  `evidence_ids` (las vinculadas al control más las globales) y marca `unassigned` según la base. Por eso
+  vincular o desvincular **no reindexa**, y lo ya indexado antes de `V50` sigue sirviendo sin reindexar.
+- **Citas guardadas:** un cambio de vínculo invalida las del control afectado; si la evidencia pasa de global a
+  asignada o al revés, las de todos los controles de la evaluación.
 
 ### Citas guardadas e indexación con estado (hito 3)
 
@@ -478,8 +506,8 @@ tipo nuevo, sumarlo en los dos lados.
 | POST | `/rag/remediation-tips` | guía de remediación: `{control_code, control_description, function_name?, category_name?, subcategory_name?, current_level, target_level}` → `{summary, tips[], generated, model, metrics}`. `generated=false` = el LLM no respondió y `tips` es un texto de reemplazo (la cola de backend-core lo trata como falla reintentable). `metrics` trae los tiempos (ns) y tokens que informa Ollama. Si el cliente corta la conexión mientras el LLM genera, se **aborta** la generación (log «Cliente desconectado…»). Con un prompt que no entra en el contexto **efectivo** del modelo (`min(AI_NUM_CTX, contexto de /api/ps)`) responde **`413`** `{code: "PROMPT_TOO_LARGE", detail, estimated_tokens, limit_tokens}` sin llamar a Ollama (Ollama lo recortaría en silencio) |
 | GET | `/runtime` | modelo (con `digest`), versión de Ollama, opciones realmente enviadas (`num_ctx`, `keep_alive`, `num_predict`, `temperature`, `seed`, `num_thread`, límite del prompt), estado de carga de LLM y embedding (`/api/ps`), estado del precalentamiento y `context`: contexto **pedido** vs **efectivo** de cada modelo (`requested_num_ctx`, `llm.effective`, `embedding.effective`, `prompt_max_tokens`, `mismatch`). Nunca falla: con Ollama caído informa `ollama.reachable=false` y no trae `models` |
 | POST | `/evaluate/evidence` | `{control_id?, control_description, evidence_text}` — juicio automático sobre si una evidencia satisface un control |
-| POST | `/evidence/ingest` | indexa una evidencia recién subida (llamado por `EvidenceService.upload`) |
-| POST | `/evidence/citations` | fragmentos relevantes de evidencia ya indexada, acotados a organización/evaluación/control |
+| POST | `/evidence/ingest` | indexa una evidencia (trabajo `EVIDENCE_INDEX` de `backend-core`): `{organization_id, evaluation_id, evidence_id, file_name, file_url}`; no recibe controles |
+| POST | `/evidence/citations` | fragmentos relevantes de evidencia ya indexada: `{organization_id, evaluation_id, evidence_ids, query, top_k?}`; busca solo en esas evidencias (lista vacía = sin resultados) |
 | DELETE | `/evidence/{organization_id}/{evidence_id}` | borra los chunks de una evidencia del índice |
 
 ## Referencias

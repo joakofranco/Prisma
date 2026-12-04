@@ -357,10 +357,18 @@ export interface EvidenceRules {
   maxSizeBytes: number;
 }
 
+/** Control al que está vinculada una evidencia. */
+export interface EvidenceControl {
+  id: string;
+  code: string;
+  description: string;
+}
+
 export interface Evidence {
   id: string;
   evaluationId: string;
-  controlId?: string;
+  /** Controles que respalda el archivo; vacío = evidencia sin control asignado. */
+  controls?: EvidenceControl[];
   fileName: string;
   fileSize: number;
   fileType: string;

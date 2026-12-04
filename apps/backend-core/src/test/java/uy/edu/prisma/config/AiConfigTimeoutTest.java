@@ -150,7 +150,6 @@ class AiConfigTimeoutTest {
             UUID.randomUUID(),
             UUID.randomUUID(),
             UUID.randomUUID(),
-            null,
             "doc.pdf",
             "http://rustfs/doc");
     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
@@ -169,7 +168,12 @@ class AiConfigTimeoutTest {
     assertThrows(
         uy.edu.prisma.domain.exception.AiUnavailableException.class,
         () ->
-            client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "consulta"));
+            client.citations(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "consulta",
+                java.util.List.of()));
     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 
     assertTrue(elapsedMs < 1_200, "tardó " + elapsedMs + " ms: el timeout no se aplicó");
@@ -217,8 +221,7 @@ class AiConfigTimeoutTest {
 
     long start = System.nanoTime();
     boolean indexed =
-        client.ingest(
-            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null, "d.pdf", "http://x");
+        client.ingest(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "d.pdf", "http://x");
     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 
     assertFalse(indexed);

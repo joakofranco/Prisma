@@ -7,8 +7,9 @@ metadata que se pueda olvidar en una query: son colecciones fisicamente distinta
 mismo store persistente, así que consultar la de una organizacion no puede, estructuralmente,
 devolver fragmentos de otra.
 
-Cada chunk ademas lleva ``evaluation_id``/``control_id`` en la metadata para acotar la busqueda
-de citas a la evaluacion/control puntual dentro de esa organizacion.
+Cada chunk ademas lleva ``evaluation_id``/``evidence_id`` en la metadata para acotar la busqueda
+de citas a la evaluacion y a las evidencias que indique backend-core. Que controles respalda cada
+evidencia (pueden ser varios) vive solo en backend-core: vincular o desvincular no reindexa.
 """
 
 from __future__ import annotations
@@ -136,7 +137,6 @@ class EvidenceStore:
         organization_id: str,
         evaluation_id: str,
         evidence_id: str,
-        control_id: str | None,
         file_name: str,
         file_url: str,
     ) -> int:
@@ -175,7 +175,6 @@ class EvidenceStore:
             chunk.metadata = {
                 "evidence_id": evidence_id,
                 "evaluation_id": evaluation_id,
-                "control_id": control_id or "",
                 "file_name": file_name,
                 "location": location,
             }
@@ -232,25 +231,21 @@ class EvidenceStore:
         *,
         organization_id: str,
         evaluation_id: str,
-        control_id: str | None,
+        evidence_ids: list[str],
         query: str,
         top_k: int | None = None,
     ) -> list[dict[str, Any]]:
         """Busca los fragmentos mas relevantes de evidencia DE ESTA ORGANIZACION unicamente,
-        acotado a la evaluacion (y control, si se especifica)."""
-        # D7: ademas de la evidencia del control, entran los fragmentos de la evidencia GLOBAL
-        # (control_id = "") de la misma evaluacion: una politica sin control asignado puede
-        # respaldar cualquier control. Se marcan "unassigned" para mostrarlos como tales.
-        where: dict[str, Any] = (
-            {
-                "$and": [
-                    {"evaluation_id": evaluation_id},
-                    {"control_id": {"$in": [control_id, ""]}},
-                ]
-            }
-            if control_id
-            else {"evaluation_id": evaluation_id}
-        )
+        acotado a la evaluacion y a las evidencias indicadas (sin evidencias no hay resultados)."""
+        if not evidence_ids:
+            return []  # Chroma no admite un $in vacio
+        # El filtro por evaluacion se mantiene: un id ajeno en la lista no devuelve nada.
+        where: dict[str, Any] = {
+            "$and": [
+                {"evaluation_id": evaluation_id},
+                {"evidence_id": {"$in": evidence_ids}},
+            ]
+        }
         results = self._search_with_recovery(
             organization_id,
             lambda store: store.similarity_search_with_relevance_scores(
@@ -262,7 +257,6 @@ class EvidenceStore:
         return [
             {
                 "fragment_id": getattr(doc, "id", None),
-                "unassigned": not (doc.metadata.get("control_id") or ""),
                 "evidence_id": doc.metadata.get("evidence_id"),
                 "file_name": doc.metadata.get("file_name"),
                 "location": doc.metadata.get("location"),

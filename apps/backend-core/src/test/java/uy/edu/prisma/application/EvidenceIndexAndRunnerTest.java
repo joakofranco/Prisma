@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,7 +72,7 @@ class EvidenceIndexAndRunnerTest {
         Evidence.builder()
             .id(UUID.randomUUID())
             .evaluation(eval)
-            .control(CatalogControl.builder().id(controlId).build())
+            .controls(new HashSet<>(Set.of(CatalogControl.builder().id(controlId).build())))
             .fileName("politica.pdf")
             .fileType("application/pdf")
             .scanStatus(Evidence.ScanStatus.CLEAN)
@@ -160,7 +162,6 @@ class EvidenceIndexAndRunnerTest {
     assertEquals(IndexStatus.INDEXING, evidence.getIndexStatus());
     assertEquals(orgId, input.organizationId());
     assertEquals(eval.getId(), input.evaluationId());
-    assertEquals(controlId, input.controlId());
     assertEquals("politica.pdf", input.fileName());
     assertEquals("http://rustfs:9000/signed", input.fileUrl());
   }
@@ -183,7 +184,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void markIndexedOfAGlobalEvidenceDoesNotTouchCitations() {
-    evidence.setControl(null);
+    evidence.getControls().clear();
 
     index.markIndexed(evidence.getId());
 
@@ -192,7 +193,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void anIndexedGlobalEvidenceQueuesItsClassification() {
-    evidence.setControl(null);
+    evidence.getControls().clear();
 
     index.markIndexed(evidence.getId());
 
@@ -203,6 +204,52 @@ class EvidenceIndexAndRunnerTest {
   @Test
   void anIndexedEvidenceWithAControlIsNotClassified() {
     index.markIndexed(evidence.getId());
+
+    verifyNoInteractions(classification);
+  }
+
+  @Test
+  void markIndexedInvalidatesTheCitationsOfEveryLinkedControl() {
+    UUID other = UUID.randomUUID();
+    evidence.getControls().add(CatalogControl.builder().id(other).build());
+
+    index.markIndexed(evidence.getId());
+
+    verify(citationStore).invalidateControl(eval.getId(), controlId);
+    verify(citationStore).invalidateControl(eval.getId(), other);
+  }
+
+  @Test
+  void addingAControlToAnAlreadyAssignedEvidenceOnlyInvalidatesThatControl() {
+    UUID other = UUID.randomUUID();
+    evidence.getControls().add(CatalogControl.builder().id(other).build());
+    evidence.setIndexStatus(IndexStatus.INDEXED);
+
+    index.linksChanged(evidence, other, false);
+
+    verify(citationStore).invalidateControl(eval.getId(), other);
+    verify(citationStore, never()).invalidateAllControls(any());
+    verifyNoInteractions(classification, jobRepo);
+  }
+
+  @Test
+  void anIndexedEvidenceThatLosesItsLastControlAffectsEveryControlAndIsClassifiedAgain() {
+    evidence.getControls().clear();
+    evidence.setIndexStatus(IndexStatus.INDEXED);
+
+    index.linksChanged(evidence, controlId, true);
+
+    verify(citationStore).invalidateAllControls(eval.getId());
+    verify(classification).enqueue(evidence);
+    verifyNoInteractions(jobRepo);
+  }
+
+  @Test
+  void anUnindexedEvidenceThatLosesItsLastControlIsNotClassifiedYet() {
+    evidence.getControls().clear();
+    evidence.setIndexStatus(IndexStatus.QUEUED);
+
+    index.linksChanged(evidence, controlId, true);
 
     verifyNoInteractions(classification);
   }
@@ -276,7 +323,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void aSuccessfulIndexingMarksTheEvidenceIndexedAndCompletesTheJob() {
-    when(aiClient.ingest(any(), any(), any(), any(), any(), any())).thenReturn(true);
+    when(aiClient.ingest(any(), any(), any(), any(), any())).thenReturn(true);
     AiJob job = indexJob();
 
     runner.run(job);
@@ -286,7 +333,6 @@ class EvidenceIndexAndRunnerTest {
             eq(orgId),
             eq(eval.getId()),
             eq(evidence.getId()),
-            eq(controlId),
             eq("politica.pdf"),
             eq("http://rustfs:9000/signed"));
     assertEquals(IndexStatus.INDEXED, evidence.getIndexStatus());
@@ -296,7 +342,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void aFailureWithAttemptsLeftGoesBackToQueued() {
-    when(aiClient.ingest(any(), any(), any(), any(), any(), any())).thenReturn(false);
+    when(aiClient.ingest(any(), any(), any(), any(), any())).thenReturn(false);
     AiJob job = indexJob();
     when(jobRepo.findById(job.getId()))
         .thenReturn(Optional.of(AiJob.builder().status(AiJob.Status.QUEUED).build()));
@@ -316,7 +362,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void whenTheAttemptsRunOutTheEvidenceEndsInErrorWithAClearMessage() {
-    when(aiClient.ingest(any(), any(), any(), any(), any(), any())).thenReturn(false);
+    when(aiClient.ingest(any(), any(), any(), any(), any())).thenReturn(false);
     AiJob job = indexJob();
     when(jobRepo.findById(job.getId()))
         .thenReturn(Optional.of(AiJob.builder().status(AiJob.Status.FAILED).build()));
@@ -330,7 +376,7 @@ class EvidenceIndexAndRunnerTest {
 
   @Test
   void anUnexpectedExceptionIsTreatedAsAFailedAttempt() {
-    when(aiClient.ingest(any(), any(), any(), any(), any(), any()))
+    when(aiClient.ingest(any(), any(), any(), any(), any()))
         .thenThrow(new IllegalStateException("boom"));
     AiJob job = indexJob();
     when(jobRepo.findById(job.getId()))
@@ -350,7 +396,7 @@ class EvidenceIndexAndRunnerTest {
 
     runner.run(job);
 
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
     assertEquals(IndexStatus.ERROR, evidence.getIndexStatus());
   }
 

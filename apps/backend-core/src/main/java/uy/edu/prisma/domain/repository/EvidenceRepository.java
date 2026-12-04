@@ -17,8 +17,19 @@ public interface EvidenceRepository extends JpaRepository<Evidence, UUID> {
 
   /** Controles de la evaluación que tienen evidencia ya indexada (para precalcular sus citas). */
   @Query(
-      "SELECT DISTINCT e.control.id FROM Evidence e WHERE e.evaluation.id = :evaluationId AND"
-          + " e.control IS NOT NULL AND e.indexStatus ="
-          + " uy.edu.prisma.domain.entity.Evidence.IndexStatus.INDEXED")
+      "SELECT DISTINCT c.id FROM Evidence e JOIN e.controls c WHERE e.evaluation.id = :evaluationId"
+          + " AND e.indexStatus = uy.edu.prisma.domain.entity.Evidence.IndexStatus.INDEXED")
   List<UUID> findIndexedControlIds(@Param("evaluationId") UUID evaluationId);
+
+  /** Evidencias de la evaluación vinculadas al control. */
+  @Query(
+      "SELECT e.id FROM Evidence e JOIN e.controls c WHERE e.evaluation.id = :evaluationId AND c.id"
+          + " = :controlId")
+  List<UUID> findIdsLinkedToControl(
+      @Param("evaluationId") UUID evaluationId, @Param("controlId") UUID controlId);
+
+  /** Evidencias de la evaluación sin ningún control asignado (globales). */
+  @Query(
+      "SELECT e.id FROM Evidence e WHERE e.evaluation.id = :evaluationId AND e.controls IS EMPTY")
+  List<UUID> findUnassignedIds(@Param("evaluationId") UUID evaluationId);
 }

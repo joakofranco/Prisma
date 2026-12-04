@@ -1044,10 +1044,14 @@ public class Dto {
   public record MaturityByFunctionDto(String name, int level) {}
 
   // ---- Evidence ----
+  /** Control al que está vinculada una evidencia. */
+  public record EvidenceControlDto(UUID id, String code, String description) {}
+
   public record EvidenceDto(
       UUID id,
       UUID evaluationId,
-      UUID controlId,
+      // Controles vinculados, ordenados por código; vacío = evidencia sin control asignado.
+      List<EvidenceControlDto> controls,
       String fileName,
       Long fileSize,
       String fileType,
@@ -1061,10 +1065,19 @@ public class Dto {
       String indexStatus,
       String indexError) {
 
+    public EvidenceDto {
+      controls = controls == null ? List.of() : List.copyOf(controls);
+    }
+
+    @Override
+    public List<EvidenceControlDto> controls() {
+      return Collections.unmodifiableList(controls);
+    }
+
     public EvidenceDto(
         UUID id,
         UUID evaluationId,
-        UUID controlId,
+        List<EvidenceControlDto> controls,
         String fileName,
         Long fileSize,
         String fileType,
@@ -1077,7 +1090,7 @@ public class Dto {
       this(
           id,
           evaluationId,
-          controlId,
+          controls,
           fileName,
           fileSize,
           fileType,
@@ -1122,6 +1135,22 @@ public class Dto {
       // true = el fragmento sale de evidencia SIN control asignado (global): «sin control
       // asignado».
       boolean unassigned) {
+
+    public EvidenceCitationDto withUnassigned(boolean value) {
+      return new EvidenceCitationDto(
+          evidenceId,
+          fileName,
+          location,
+          snippet,
+          score,
+          fragmentId,
+          citationId,
+          status,
+          position,
+          controlId,
+          stale,
+          value);
+    }
 
     public EvidenceCitationDto(
         UUID evidenceId, String fileName, String location, String snippet, double score) {

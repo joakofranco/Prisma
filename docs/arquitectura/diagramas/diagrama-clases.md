@@ -236,7 +236,7 @@ classDiagram
   Evaluation -- EvaluationStatus : status
   User "1" -- "0..*" UserRole : roles
   CatalogControl "1" -- "0..*" EvaluationResponse
-  CatalogControl "0..1" -- "0..*" Evidence
+  CatalogControl "0..*" -- "0..*" Evidence : evidence_controls
   CatalogControl "0..1" -- "0..*" ImprovementPlan
   CatalogControl "0..1" -- "0..*" AuditObservation
   User "0..1" ..> "0..*" EvaluationResponse : respondedBy

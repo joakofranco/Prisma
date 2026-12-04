@@ -43,6 +43,7 @@ import uy.edu.prisma.domain.repository.EvidenceRepository;
 import uy.edu.prisma.infrastructure.AiEvidenceClient;
 import uy.edu.prisma.infrastructure.ClamAvClient;
 import uy.edu.prisma.web.dto.Dto.EvidenceCitationDto;
+import uy.edu.prisma.web.dto.Dto.EvidenceControlDto;
 import uy.edu.prisma.web.dto.Dto.EvidenceDto;
 import uy.edu.prisma.web.dto.Dto.UploadEvidenceResponseDto;
 
@@ -138,12 +139,10 @@ public class EvidenceService {
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
     assertSelfAssessmentEditable(eval, "subir evidencia");
-    CatalogControl control =
-        controlId != null
-            ? controlRepo
-                .findById(controlId)
-                .orElseThrow(() -> new ResourceNotFoundException("Control", controlId))
-            : null;
+    CatalogControl control = controlId != null ? findControl(controlId) : null;
+    if (control != null) {
+      assertControlInScope(eval, control);
+    }
     // RF-EVI-04: el tamaño se mira primero, antes de leer el contenido (un ZIP grande tarda en
     // recorrerse) y antes de tocar el almacenamiento.
     fileValidator.assertWithinSizeLimit(file);
@@ -183,7 +182,6 @@ public class EvidenceService {
     Evidence evidence =
         Evidence.builder()
             .evaluation(eval)
-            .control(control)
             .fileName(file.getOriginalFilename() != null ? file.getOriginalFilename() : "evidence")
             .fileSize(file.getSize())
             .fileType(detectedType)
@@ -193,6 +191,12 @@ public class EvidenceService {
             .uploadedBy(currentUser.currentUser().orElse(null))
             .description(description)
             .build();
+    // Si quedó en cuarentena, el control pedido se guarda igual pero como vínculo pendiente: no
+    // tiene
+    // efecto hasta que el antivirus libere el archivo (Evidence#supportedControls).
+    if (control != null) {
+      evidence.getControls().add(control);
+    }
     Evidence saved = evidenceRepo.save(evidence);
 
     // Best-effort: la evidencia ya quedó guardada aunque esto falle o backend-ai esté caído.
@@ -369,6 +373,98 @@ public class EvidenceService {
     return toDto(evidence);
   }
 
+  /**
+   * Vincula un control a una evidencia ya cargada (el archivo no se duplica). Idempotente: si el
+   * vínculo existe no cambia nada. La evidencia pertenece a una sola evaluación, así que solo
+   * admite controles del catálogo (y del perfil comunitario, si lo tiene) de esa evaluación.
+   */
+  public EvidenceDto linkControl(UUID id, UUID controlId) {
+    Evidence evidence = editableEvidence(id, "vincular controles a la evidencia");
+    // Solo un archivo analizado y limpio se puede vincular: ni en cuarentena ni rechazado.
+    if (evidence.getScanStatus() == Evidence.ScanStatus.QUARANTINED) {
+      throw new ConflictException(
+          "La evidencia está en cuarentena: se puede vincular a un control cuando el antivirus la"
+              + " libere.");
+    }
+    assertAvailable(evidence);
+    CatalogControl control = findControl(controlId);
+    assertControlInScope(evidence.getEvaluation(), control);
+    if (evidence.isLinkedTo(controlId)) {
+      return toDto(evidence);
+    }
+    boolean wasUnassigned = evidence.isUnassigned();
+    evidence.getControls().add(control);
+    indexService.linksChanged(evidence, controlId, wasUnassigned);
+    recordLinkChange("EVIDENCE_LINKED", evidence, control);
+    return toDto(evidence);
+  }
+
+  /**
+   * Quita el vínculo entre una evidencia y un control. Nunca borra el archivo: sin ningún control
+   * queda como evidencia sin control asignado. Idempotente.
+   */
+  public EvidenceDto unlinkControl(UUID id, UUID controlId) {
+    Evidence evidence = editableEvidence(id, "quitar el vínculo de la evidencia");
+    CatalogControl linked =
+        evidence.getControls().stream()
+            .filter(c -> c.getId().equals(controlId))
+            .findFirst()
+            .orElse(null);
+    if (linked == null) {
+      return toDto(evidence);
+    }
+    evidence.getControls().remove(linked);
+    indexService.linksChanged(evidence, controlId, evidence.isUnassigned());
+    recordLinkChange("EVIDENCE_UNLINKED", evidence, linked);
+    return toDto(evidence);
+  }
+
+  private Evidence editableEvidence(UUID id, String action) {
+    Evidence evidence =
+        evidenceRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Evidencia", id));
+    currentUser.assertOrganizationAccess(evidence.getEvaluation().getOrganization().getId());
+    assertSelfAssessmentEditable(evidence.getEvaluation(), action);
+    return evidence;
+  }
+
+  private CatalogControl findControl(UUID controlId) {
+    return controlRepo
+        .findById(controlId)
+        .orElseThrow(() -> new ResourceNotFoundException("Control", controlId));
+  }
+
+  // Un control de otro catálogo o fuera del perfil no se evalúa en esta evaluación: la evidencia no
+  // puede respaldarlo.
+  private static void assertControlInScope(Evaluation eval, CatalogControl control) {
+    if (!eval.getCatalogVersion().equals(control.getRequirement().getVersion().getVersion())) {
+      throw new InvalidRequestException(
+          "El control " + control.getCode() + " no pertenece al catálogo de esta evaluación");
+    }
+    if (eval.getCommunityProfile() != null
+        && eval.getCommunityProfile().getControls().stream()
+            .noneMatch(c -> c.getId().equals(control.getId()))) {
+      throw new InvalidRequestException(
+          "El control "
+              + control.getCode()
+              + " no pertenece al perfil comunitario de esta evaluación");
+    }
+  }
+
+  private void recordLinkChange(String action, Evidence evidence, CatalogControl control) {
+    auditLog.record(
+        action,
+        "evaluation:" + evidence.getEvaluation().getId(),
+        "{\"evidenceId\":\""
+            + evidence.getId()
+            + "\",\"fileName\":"
+            + jsonString(evidence.getFileName())
+            + ",\"controlId\":\""
+            + control.getId()
+            + "\",\"controlCode\":"
+            + jsonString(control.getCode())
+            + "}");
+  }
+
   // Igual que EvaluationService.saveResponse: una vez enviada a auditoría (READY_FOR_AUDIT en
   // adelante), la organización no puede seguir tocando la evidencia -- ni subir, ni borrar, ni
   // reindexar -- mientras un auditor la está revisando (o después de que ya se aprobó/archivó).
@@ -396,7 +492,7 @@ public class EvidenceService {
   @Transactional
   public List<EvidenceCitationDto> getCitations(UUID evaluationId, UUID controlId) {
     Evaluation eval = citationEvaluation(evaluationId);
-    CatalogControl control = citationControl(controlId);
+    CatalogControl control = findControl(controlId);
     var saved = citationStore.saved(evaluationId, controlId);
     boolean stale = saved.stream().anyMatch(r -> r.isStale());
     if (!saved.isEmpty() && !stale) {
@@ -415,7 +511,7 @@ public class EvidenceService {
   /** «Actualizar»: vuelve a buscar y conserva las decisiones de los fragmentos que siguen. */
   @Transactional
   public List<EvidenceCitationDto> refreshCitations(UUID evaluationId, UUID controlId) {
-    return searchAndSave(citationEvaluation(evaluationId), citationControl(controlId));
+    return searchAndSave(citationEvaluation(evaluationId), findControl(controlId));
   }
 
   /**
@@ -431,8 +527,15 @@ public class EvidenceService {
 
   private List<EvidenceCitationDto> searchAndSave(Evaluation eval, CatalogControl control) {
     String query = control.getCode() + ": " + control.getDescription();
+    CitationScope scope = CitationScope.of(evidenceRepo, eval.getId(), control.getId());
     List<EvidenceCitationDto> fresh =
-        aiClient.citations(eval.getOrganization().getId(), eval.getId(), control.getId(), query);
+        scope.mark(
+            aiClient.citations(
+                eval.getOrganization().getId(),
+                eval.getId(),
+                control.getId(),
+                query,
+                scope.evidenceIds()));
     return citationStore.merge(eval, control, fresh).stream()
         .map(EvidenceCitationStore::toDto)
         .toList();
@@ -454,12 +557,6 @@ public class EvidenceService {
               + ")");
     }
     return eval;
-  }
-
-  private CatalogControl citationControl(UUID controlId) {
-    return controlRepo
-        .findById(controlId)
-        .orElseThrow(() -> new ResourceNotFoundException("Control", controlId));
   }
 
   public void delete(UUID id) {
@@ -595,7 +692,9 @@ public class EvidenceService {
     return new EvidenceDto(
         e.getId(),
         e.getEvaluation().getId(),
-        e.getControl() != null ? e.getControl().getId() : null,
+        e.controlsByCode().stream()
+            .map(c -> new EvidenceControlDto(c.getId(), c.getCode(), c.getDescription()))
+            .toList(),
         e.getFileName(),
         e.getFileSize(),
         e.getFileType(),
