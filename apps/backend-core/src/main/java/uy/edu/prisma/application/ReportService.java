@@ -1677,6 +1677,7 @@ public class ReportService {
   /** Igual que {@link #load(UUID)}, pero exige que la evaluación esté "En Auditoría". */
   private Evaluation loadForAudit(UUID evaluationId) {
     Evaluation eval = load(evaluationId);
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     if (eval.getStatus() != Evaluation.Status.IN_AUDIT) {
       throw new ConflictException(
           "El informe preliminar sólo puede exportarse con la evaluación en estado 'En"

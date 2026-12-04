@@ -150,6 +150,9 @@ multi-tenant en cada capa.
 
 - Provisiona automáticamente la cuenta en Keycloak; sin contraseña, el alta se rechaza (nunca
   queda un usuario "a medias", visible en la app pero sin poder loguearse).
+- Responsable de organización y auditor no se combinan: ni el alta ni la edición permiten asignar
+  ambos roles, tampoco a un administrador. La pantalla bloquea el casillero y explica el motivo.
+  Las cuentas que ya los tienen se conservan y se pueden seguir editando.
 - **Implementado en:** `POST /api/users`, `UserService.create`.
 
 ### HU-USR-02 — Un `ORG_RESPONSIBLE` administra los usuarios de su propia organización
@@ -161,7 +164,8 @@ multi-tenant en cada capa.
   mover usuarios a otra organización).
 - Nunca puede otorgarle a nadie -- ni a sí mismo -- el rol global `PRISMA_ADMIN`.
 - Independencia del auditor: no puede crear auditores ni dar o quitar el rol `AUDITOR` (tampoco a
-  sí mismo), ni cambiar el correo o la contraseña de quien lo tiene; eso es de `PRISMA_ADMIN`.
+  sí mismo), ni cambiar el correo o la contraseña de quien lo tiene, ni habilitarlo, deshabilitarlo
+  o eliminarlo; eso es de `PRISMA_ADMIN`.
 - No puede modificar a ningún usuario que tenga `PRISMA_ADMIN`.
 - La UI oculta el rol "Administrador", deshabilita el rol "Auditor" y el correo y la contraseña de
   un auditor (con el motivo) y bloquea el selector de organización a la propia, para no invitar a un
@@ -183,6 +187,9 @@ multi-tenant en cada capa.
 
 - Ambas protecciones son independientes entre sí y se verifican explícitamente en
   `UserService.delete`.
+- Un usuario referenciado por cualquier dato (incluidos dictámenes, marcas, comentarios y
+  aprobaciones) no se elimina: se deshabilita. Si el borrado falla, conserva su cuenta de acceso.
+- A un usuario con rol `AUDITOR` solo lo elimina `PRISMA_ADMIN`.
 - **Implementado en:** `UserService.delete`. Incidente real documentado en
   [`RUNBOOK.md`](../operacion/RUNBOOK.md).
 
@@ -204,6 +211,7 @@ multi-tenant en cada capa.
   deshabilitado no puede autenticarse, no sólo "se ve inactivo" en la app.
 - Mismas dos protecciones que `HU-USR-04`: no podés deshabilitar tu propia cuenta ni la del
   administrador global sembrado.
+- A un usuario con rol `AUDITOR` solo lo habilita o deshabilita `PRISMA_ADMIN`.
 - **Implementado en:** `PUT /api/users/{id}` (`enabled`), `UserService.update`,
   `UsersView.vue`.
 
@@ -321,7 +329,8 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 > una, quién la evaluó y qué auditor(es) tiene asignados, sin entrar al detalle de cada una.
 
 - "Auditor asignado" es quién está **habilitado** para auditar esa organización (no
-  necesariamente quien ya la auditó -- eso es la estampa de auditoría, ver HU-AUD-04).
+  necesariamente quien ya la auditó -- eso es la estampa de auditoría, ver HU-AUD-04). No figura
+  quien tiene conflicto de interés con la organización (HU-AUD-01).
 - Sólo se muestran para `PRISMA_ADMIN`: para el resto, acotado a su propia organización, sería
   información repetida en cada fila.
 - **Implementado en:** columnas "Evaluador"/"Auditor asignado" en `EvaluationsView.vue`,
@@ -429,7 +438,11 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 - Un `AUDITOR` sólo ve/audita las organizaciones que tiene explícitamente asignadas
   (`auditedOrganizationIds`) -- no es un rol global.
-- **Implementado en:** `POST /api/audit/observations`, `AuditView.vue`.
+- Conflicto de interés: una cuenta que ya era además `ORG_RESPONSIBLE` (la combinación no se
+  asigna más) no puede auditar la organización de la
+  que es responsable (ninguna acción propia del auditor); la interfaz muestra el motivo.
+- **Implementado en:** `POST /api/audit/observations`, `AuditView.vue`,
+  `CurrentUserService.assertNoAuditConflict`.
 
 ### HU-AUD-02 — Editar una observación
 > Como `AUDITOR`/`PRISMA_ADMIN`, quiero editar el control, tipo, descripción o estado de una

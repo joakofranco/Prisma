@@ -737,7 +737,10 @@ public class Dto {
       // "quién auditó esta evaluación puntual" (eso queda en AuditObservation.createdBy una vez que
       // hay observaciones), sino "quién está habilitado para auditar cualquier evaluación de esta
       // organización". Vacío si ningún AUDITOR tiene la organización asignada todavía.
-      List<String> assignedAuditorNames) {
+      List<String> assignedAuditorNames,
+      // true = quien consulta no puede auditar esta evaluación porque además es responsable de la
+      // organización (ver User.hasAuditConflict).
+      boolean auditConflict) {
     public EvaluationDto {
       assignedAuditorNames =
           assignedAuditorNames == null ? List.of() : List.copyOf(assignedAuditorNames);
@@ -776,7 +779,8 @@ public class Dto {
           null,
           null,
           null,
-          List.of());
+          List.of(),
+          false);
     }
 
     @Override

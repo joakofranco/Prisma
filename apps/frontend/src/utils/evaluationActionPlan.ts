@@ -1,4 +1,5 @@
 import type { EvaluationStatus } from '@/types';
+import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
 
 /**
  * Plan de acciones del detalle de una evaluación: qué le toca hacer al usuario según el estado de
@@ -89,6 +90,8 @@ export interface ActionPlan {
   primary: PrimaryAction[];
   /** Cartel que reemplaza a los botones cuando no hay nada para hacer. */
   waitingLabel: string | null;
+  /** Aviso de un impedimento propio del usuario (hoy, el conflicto de interés para auditar). */
+  notice?: string;
   tools: ToolTile[];
   secondary: SecondaryAction[];
 }
@@ -97,6 +100,8 @@ export interface PlanContext {
   status: EvaluationStatus;
   evaluationId: string;
   hasRole: (...roles: PlanRole[]) => boolean;
+  /** El servidor dice que el usuario no puede auditarla (es responsable de la organización). */
+  auditConflict?: boolean;
   /** El servidor dice que la evaluación no tiene datos y el rol puede borrarla. */
   canDelete: boolean;
   /** Es usuario de la organización y el estado permite ver las observaciones del auditor. */
@@ -136,7 +141,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
 
   const isOrgActor = has('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'INTERNAL_EVALUATOR');
   const canRespond = has('PRISMA_ADMIN', 'INTERNAL_EVALUATOR');
-  const canAudit = has('PRISMA_ADMIN', 'AUDITOR');
+  const canAudit = has('PRISMA_ADMIN', 'AUDITOR') && !ctx.auditConflict;
   const canManage = has('PRISMA_ADMIN', 'ORG_RESPONSIBLE');
 
   // ---- Acciones principales -------------------------------------------------------------------
@@ -470,6 +475,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
   return {
     tone: PANEL_TONE[status],
     turn,
+    notice: ctx.auditConflict ? AUDIT_CONFLICT_REASON : undefined,
     eyebrow,
     title,
     text,

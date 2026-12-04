@@ -270,6 +270,7 @@ public class AuditVerdictService {
             .findById(evaluationId)
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     return eval;
   }
 

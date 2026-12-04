@@ -282,6 +282,8 @@ export interface Evaluation {
   createdByName?: string | null;
   /** Auditores con esta organización asignada (no necesariamente quien ya la auditó). */
   assignedAuditorNames?: string[];
+  /** Quien consulta no puede auditarla: además es responsable de la organización. */
+  auditConflict?: boolean;
   createdAt: string;
   updatedAt: string;
   // RF-AUD-09: sello de certificación, completado solo una vez que status === 'APPROVED'.

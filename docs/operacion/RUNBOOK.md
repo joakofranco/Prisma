@@ -372,6 +372,37 @@ que no está sujeto a esta política.
 
 **Para apagar la MFA por rol** (p. ej. un ambiente de demo): `make mfa-disable`.
 
+## Cuentas con responsable de organización y auditor (conflicto de interés)
+
+La combinación `ORG_RESPONSIBLE` + `AUDITOR` ya no se puede asignar, pero las cuentas que la tenían
+no se modifican solas: no pueden auditar las organizaciones de las que son responsables. Para
+listarlas (consulta de **solo lectura**):
+
+```sql
+SELECT u.id,
+       u.email,
+       u.first_name,
+       u.last_name,
+       u.enabled,
+       EXISTS (SELECT 1 FROM prisma.user_roles a
+                WHERE a.user_id = u.id AND a.role = 'PRISMA_ADMIN') AS es_administrador,
+       string_agg(o.name, ', ' ORDER BY o.name) AS organizaciones
+  FROM prisma.users u
+  JOIN prisma.user_roles resp ON resp.user_id = u.id AND resp.role = 'ORG_RESPONSIBLE'
+  JOIN prisma.user_roles aud ON aud.user_id = u.id AND aud.role = 'AUDITOR'
+  LEFT JOIN prisma.user_organizations uo ON uo.user_id = u.id
+  LEFT JOIN prisma.organizations o ON o.id = uo.organization_id
+ GROUP BY u.id
+ ORDER BY u.email;
+```
+
+Se puede correr dentro del contenedor, con las variables que ya tiene definidas:
+`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`.
+
+**Para regularizar una cuenta,** un `PRISMA_ADMIN` le quita uno de los dos roles desde
+**Usuarios**; después no se puede volver a sumar. Sus otros datos se pueden editar sin tocar los
+roles. El control es de la aplicación: no asignar la combinación desde la consola de Keycloak.
+
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 
 Keycloak bloquea la cuenta tras **10 intentos fallidos consecutivos en 15 minutos** y la mantiene

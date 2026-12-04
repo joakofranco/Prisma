@@ -908,6 +908,7 @@
       evaluationId: evaluation.value!.id,
       hasRole: (...roles: PlanRole[]) => authStore.hasAnyRole(...roles),
       canDelete: canDelete.value,
+      auditConflict: evaluation.value!.auditConflict,
       showAuditorObservations: showAuditorObservations.value,
       evidenceCount: evidenceCount.value,
       observations: observationCounts.value,

@@ -2008,12 +2008,7 @@ class UserServiceTest {
     when(currentUser.currentUserId()).thenReturn(me.getId());
     CreateUserDto dto =
         updateOf(
-            me,
-            me.getEmail(),
-            me.getFirstName(),
-            Set.of("ORG_RESPONSIBLE", "AUDITOR"),
-            null,
-            null);
+            me, me.getEmail(), me.getFirstName(), Set.of("ORG_RESPONSIBLE", "AUDITOR"), null, null);
 
     assertForbidden(() -> service.update(me.getId(), dto));
 
@@ -2074,18 +2069,26 @@ class UserServiceTest {
     assertEquals("Lucía", auditor.getFirstName());
   }
 
-  @Test
-  void aResponsibleStillEditsTheOtherDataOfAnAuditor() {
+  // El mismo valor de `enabled` que ya tiene (o ninguno) no cuenta como cambio.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"mismo", "omitido"})
+  void aResponsibleStillEditsTheOtherDataOfAnAuditor(String enabled) {
     User auditor = auditorInOwnOrganization();
 
     service.update(
         auditor.getId(),
-        updateOf(auditor, "LUCIA@test.com", "Otra", Set.of("AUDITOR"), "", false));
+        updateOf(
+            auditor,
+            "LUCIA@test.com",
+            "Otra",
+            Set.of("AUDITOR"),
+            "",
+            "mismo".equals(enabled) ? Boolean.TRUE : null));
 
     assertEquals("Otra", auditor.getFirstName());
     assertEquals("lucia@test.com", auditor.getEmail());
     assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
-    assertFalse(auditor.getEnabled());
+    assertTrue(auditor.getEnabled());
     verify(keycloakAdmin, never()).setPermanentPassword(any(), any());
   }
 
@@ -2096,13 +2099,7 @@ class UserServiceTest {
 
     service.update(
         auditor.getId(),
-        updateOf(
-            auditor,
-            "nuevo@test.com",
-            "Otra",
-            Set.of("AUDITOR"),
-            "OtraClave1234!",
-            null));
+        updateOf(auditor, "nuevo@test.com", "Otra", Set.of("AUDITOR"), "OtraClave1234!", null));
     service.update(
         auditor.getId(),
         updateOf(auditor, auditor.getEmail(), "Otra", Set.of("VIEWER"), null, null));
@@ -2114,5 +2111,266 @@ class UserServiceTest {
     assertEquals("nuevo@test.com", auditor.getEmail());
     assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
     verify(keycloakAdmin).setPermanentPassword(auditor.getKeycloakId(), "OtraClave1234!");
+  }
+
+  // ---- Solo PRISMA_ADMIN deshabilita, habilita o elimina a un auditor ----
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void aResponsibleCannotEnableOrDisableAnAuditor(boolean stored) {
+    User auditor = auditorInOwnOrganization();
+    auditor.setEnabled(stored);
+    CreateUserDto dto =
+        updateOf(auditor, auditor.getEmail(), "Otra", Set.of("AUDITOR"), null, !stored);
+
+    assertForbidden(() -> service.update(auditor.getId(), dto));
+
+    assertEquals(stored, auditor.getEnabled());
+    assertEquals("Lucía", auditor.getFirstName());
+  }
+
+  @Test
+  void aResponsibleCannotDeleteAnAuditor() {
+    User auditor = auditorInOwnOrganization();
+
+    assertForbidden(() -> service.delete(auditor.getId()));
+
+    verify(userRepo, never()).delete(any());
+  }
+
+  @Test
+  void aPlatformAdminDisablesEnablesAndDeletesAnAuditor() {
+    User auditor = auditorInOwnOrganization();
+    when(currentUser.isPrismaAdmin()).thenReturn(true);
+
+    service.update(
+        auditor.getId(),
+        updateOf(auditor, auditor.getEmail(), "Otra", Set.of("AUDITOR"), null, false));
+    assertFalse(auditor.getEnabled());
+    service.update(
+        auditor.getId(),
+        updateOf(auditor, auditor.getEmail(), "Otra", Set.of("AUDITOR"), null, true));
+    assertTrue(auditor.getEnabled());
+    service.delete(auditor.getId());
+
+    verify(userRepo).delete(auditor);
+  }
+
+  // ---- Eliminación: todas las referencias y la cuenta de acceso ----
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {
+        "evaluaciones aprobadas",
+        "comentarios de subcategoría",
+        "dictámenes de auditoría",
+        "controles marcados para revisar",
+        "decisiones sobre citas",
+        "decisiones sobre sugerencias de control"
+      })
+  void deleteIsBlockedByEveryReferenceToTheUser(String reference) {
+    user.setKeycloakId(UUID.randomUUID());
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+    UUID id = user.getId();
+    switch (reference) {
+      case "evaluaciones aprobadas" -> when(userRepo.countEvaluationsApprovedBy(id)).thenReturn(1L);
+      case "comentarios de subcategoría" ->
+          when(userRepo.countSubcategoryCommentsBy(id)).thenReturn(1L);
+      case "dictámenes de auditoría" -> when(userRepo.countControlVerdictsBy(id)).thenReturn(1L);
+      case "controles marcados para revisar" ->
+          when(userRepo.countControlFlagsBy(id)).thenReturn(1L);
+      case "decisiones sobre citas" -> when(userRepo.countCitationDecisionsBy(id)).thenReturn(1L);
+      default -> when(userRepo.countSuggestionDecisionsBy(id)).thenReturn(1L);
+    }
+
+    ConflictException ex = assertThrows(ConflictException.class, () -> service.delete(id));
+
+    assertTrue(ex.getMessage().contains("1 " + reference), ex.getMessage());
+    verify(userRepo, never()).delete(any());
+    verifyNoInteractions(keycloakAdmin);
+  }
+
+  @Test
+  void aFailedDeleteInTheDatabaseKeepsTheAccessAccount() {
+    user.setKeycloakId(UUID.randomUUID());
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+    doThrow(new org.springframework.dao.DataIntegrityViolationException("fk"))
+        .when(userRepo)
+        .flush();
+
+    assertThrows(
+        org.springframework.dao.DataIntegrityViolationException.class,
+        () -> service.delete(user.getId()));
+
+    verifyNoInteractions(keycloakAdmin, auditLog);
+  }
+
+  @Test
+  void aFailedAuditLogKeepsTheAccessAccount() {
+    user.setKeycloakId(UUID.randomUUID());
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+    doThrow(new IllegalStateException("bitácora")).when(auditLog).record(any(), any(), any());
+
+    assertThrows(IllegalStateException.class, () -> service.delete(user.getId()));
+
+    verifyNoInteractions(keycloakAdmin);
+  }
+
+  // El commit puede fallar después de salir del servicio: la cuenta se borra solo si se confirma.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void theAccessAccountIsDeletedOnlyAfterTheCommit(boolean committed) {
+    UUID keycloakId = UUID.randomUUID();
+    user.setKeycloakId(keycloakId);
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+    org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+    try {
+      service.delete(user.getId());
+      verifyNoInteractions(keycloakAdmin);
+
+      var synchronizations =
+          org.springframework.transaction.support.TransactionSynchronizationManager
+              .getSynchronizations();
+      if (committed) {
+        synchronizations.forEach(s -> s.afterCommit());
+        verify(keycloakAdmin).deleteUser(keycloakId);
+      } else {
+        synchronizations.forEach(
+            s ->
+                s.afterCompletion(
+                    org.springframework.transaction.support.TransactionSynchronization
+                        .STATUS_ROLLED_BACK));
+        verifyNoInteractions(keycloakAdmin);
+      }
+    } finally {
+      org.springframework.transaction.support.TransactionSynchronizationManager
+          .clearSynchronization();
+    }
+  }
+
+  // ---- No se puede introducir la combinación responsable de organización + auditor ----
+
+  private static Set<UserRole> rolesOf(String csv) {
+    return java.util.Arrays.stream(csv.split(","))
+        .map(UserRole::valueOf)
+        .collect(java.util.stream.Collectors.toSet());
+  }
+
+  private User storedWith(String roles) {
+    User target = invitedUser(null);
+    target.setRoles(new java.util.HashSet<>(rolesOf(roles)));
+    when(userRepo.findById(target.getId())).thenReturn(Optional.of(target));
+    return target;
+  }
+
+  private void assertCombinationRejected(org.junit.jupiter.api.function.Executable action) {
+    ConflictException error = assertThrows(ConflictException.class, action);
+    assertTrue(error.getMessage().contains("conflicto de interés"));
+    verify(userRepo, never()).save(any());
+    verifyNoInteractions(keycloakAdmin, passwordHasher, auditLog);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"ORG_RESPONSIBLE,AUDITOR", "PRISMA_ADMIN,ORG_RESPONSIBLE,AUDITOR"})
+  void nobodyCanCreateAUserWhoIsResponsibleAndAuditor(String roles) {
+    when(orgRepo.findAllById(Set.of(tenant.getId()))).thenReturn(List.of(tenant));
+    CreateUserDto dto =
+        new CreateUserDto(
+            "new@test.com",
+            "Nueva",
+            "Persona",
+            Set.of(tenant.getId()),
+            Set.of(roles.split(",")),
+            "Secreto123!",
+            null);
+
+    assertCombinationRejected(() -> service.create(dto));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource(
+      delimiter = '|',
+      value = {
+        "ORG_RESPONSIBLE | ORG_RESPONSIBLE,AUDITOR",
+        "AUDITOR | ORG_RESPONSIBLE,AUDITOR",
+        "VIEWER | ORG_RESPONSIBLE,AUDITOR",
+        "PRISMA_ADMIN | PRISMA_ADMIN,ORG_RESPONSIBLE,AUDITOR",
+        "PRISMA_ADMIN,AUDITOR | PRISMA_ADMIN,ORG_RESPONSIBLE,AUDITOR",
+        "PRISMA_ADMIN,ORG_RESPONSIBLE | PRISMA_ADMIN,ORG_RESPONSIBLE,AUDITOR"
+      })
+  void aPlatformAdminCannotIntroduceTheCombinationOnEdit(String stored, String requested) {
+    User target = storedWith(stored);
+    CreateUserDto dto =
+        updateOf(target, target.getEmail(), "Otra", Set.of(requested.split(",")), null, null);
+
+    assertCombinationRejected(() -> service.update(target.getId(), dto));
+
+    assertEquals(rolesOf(stored), target.getRoles());
+    assertEquals("Lucía", target.getFirstName());
+  }
+
+  @Test
+  void aResponsibleCannotTurnAnAuditorIntoResponsibleToo() {
+    User auditor = auditorInOwnOrganization();
+    CreateUserDto dto =
+        updateOf(
+            auditor, auditor.getEmail(), "Otra", Set.of("ORG_RESPONSIBLE", "AUDITOR"), null, null);
+
+    assertCombinationRejected(() -> service.update(auditor.getId(), dto));
+
+    assertEquals(Set.of(UserRole.AUDITOR), auditor.getRoles());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void anAccountThatAlreadyHasBothRolesCanStillBeEdited(boolean byPlatformAdmin) {
+    User legacy = auditorInOwnOrganization(UserRole.ORG_RESPONSIBLE);
+    when(currentUser.isPrismaAdmin()).thenReturn(byPlatformAdmin);
+
+    service.update(
+        legacy.getId(),
+        updateOf(
+            legacy, legacy.getEmail(), "Otra", Set.of("ORG_RESPONSIBLE", "AUDITOR"), null, null));
+
+    assertEquals("Otra", legacy.getFirstName());
+    assertEquals(Set.of(UserRole.ORG_RESPONSIBLE, UserRole.AUDITOR), legacy.getRoles());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"ORG_RESPONSIBLE", "AUDITOR", "PRISMA_ADMIN,ORG_RESPONSIBLE,AUDITOR"})
+  void aPlatformAdminCanChangeTheOtherRolesOfAnAccountThatAlreadyHasBoth(String requested) {
+    User legacy = storedWith("ORG_RESPONSIBLE,AUDITOR");
+
+    service.update(
+        legacy.getId(),
+        updateOf(legacy, legacy.getEmail(), "Otra", Set.of(requested.split(",")), null, false));
+
+    assertEquals(rolesOf(requested), legacy.getRoles());
+    assertFalse(legacy.getEnabled());
+  }
+
+  @Test
+  void onceOneOfTheTwoRolesIsRemovedTheCombinationCannotComeBack() {
+    User legacy = storedWith("ORG_RESPONSIBLE,AUDITOR");
+    service.update(
+        legacy.getId(),
+        updateOf(legacy, legacy.getEmail(), "Otra", Set.of("ORG_RESPONSIBLE"), null, null));
+
+    assertThrows(
+        ConflictException.class,
+        () ->
+            service.update(
+                legacy.getId(),
+                updateOf(
+                    legacy,
+                    legacy.getEmail(),
+                    "Otra",
+                    Set.of("ORG_RESPONSIBLE", "AUDITOR"),
+                    null,
+                    null)));
+
+    assertEquals(Set.of(UserRole.ORG_RESPONSIBLE), legacy.getRoles());
   }
 }

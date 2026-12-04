@@ -155,10 +155,10 @@
           v-if="canDisableOrDelete(row as User)"
           class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
           :title="
-            adminLockReason(row as User) ??
+            statusLockReason(row as User) ??
             ((row as User).enabled ? 'Deshabilitar usuario' : 'Habilitar usuario')
           "
-          :disabled="!!adminLockReason(row as User)"
+          :disabled="!!statusLockReason(row as User)"
           data-testid="toggle-user"
           @click="toggleEnabled(row as User)"
         >
@@ -195,8 +195,8 @@
         <button
           v-if="canDisableOrDelete(row as User)"
           class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-          :title="adminLockReason(row as User) ?? 'Eliminar usuario'"
-          :disabled="!!adminLockReason(row as User)"
+          :title="statusLockReason(row as User) ?? 'Eliminar usuario'"
+          :disabled="!!statusLockReason(row as User)"
           data-testid="delete-user"
           @click="confirmDelete(row as User)"
         >
@@ -362,17 +362,25 @@
         </div>
         <label
           class="flex items-center gap-2"
-          :class="{ 'opacity-50': isEditingOwnAccount }"
-          :title="isEditingOwnAccount ? 'No podés deshabilitar tu propia cuenta' : undefined"
+          :class="{ 'opacity-50': !!enabledLockReason }"
+          :title="enabledLockReason"
         >
           <input
             v-model="form.enabled"
             type="checkbox"
-            :disabled="isEditingOwnAccount"
+            data-testid="enabled-checkbox"
+            :disabled="!!enabledLockReason"
             class="rounded border-slate-300 dark:border-slate-500 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed dark:text-blue-400"
           />
           <span class="text-sm text-slate-700 dark:text-slate-200">Usuario habilitado</span>
         </label>
+        <p
+          v-if="auditorStatusReason(editingUser)"
+          class="text-xs text-slate-500 dark:text-slate-400 -mt-2"
+          data-testid="auditor-enabled-hint"
+        >
+          {{ auditorStatusReason(editingUser) }}.
+        </p>
         <p class="text-xs text-slate-400 -mt-2">
           Un usuario deshabilitado no puede iniciar sesión, pero conserva su historial
           (evaluaciones, evidencia, auditoría) intacto -- a diferencia de eliminarlo.
@@ -417,6 +425,13 @@
           >
             Solo un administrador de la plataforma puede dar o quitar el rol de auditor.
           </p>
+          <p
+            v-if="roleCombinationHint"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="role-combination-hint"
+          >
+            {{ roleCombinationHint }}
+          </p>
           <p v-if="errors.roles" class="mt-1 text-xs text-red-600 dark:text-red-400">
             {{ errors.roles }}
           </p>
@@ -449,6 +464,7 @@
   import { useOrganizationsStore } from '@/stores/organizations';
   import { useAuthStore } from '@/stores/auth';
   import { generatePassword } from '@/utils/password';
+  import { ROLE_COMBINATION_REASON, combinesResponsibleAndAuditor } from '@/utils/auditConflict';
   import { usersService } from '@/services/resources';
   import { useNotification } from '@/composables/useUtils';
   import { ROLE_LABELS } from '@/utils/constants';
@@ -545,6 +561,25 @@
       ? 'Solo un administrador de la plataforma puede modificar la cuenta de otro'
       : undefined;
   }
+
+  // Habilitar, deshabilitar y eliminar a un auditor es solo de PRISMA_ADMIN (mismo criterio que
+  // UserService.assertAuditorEnabledUnchanged y assertNotAuditor). Cuentan los roles guardados.
+  function auditorStatusReason(user: User | null): string | undefined {
+    return !isPlatformAdmin.value && user?.roles.includes('AUDITOR')
+      ? 'Solo un administrador de la plataforma puede habilitar, deshabilitar o eliminar a un auditor'
+      : undefined;
+  }
+
+  function statusLockReason(user: User): string | undefined {
+    return adminLockReason(user) ?? auditorStatusReason(user);
+  }
+
+  // Motivo por el que la casilla «Usuario habilitado» del formulario no se puede tocar.
+  const enabledLockReason = computed(() =>
+    isEditingOwnAccount.value
+      ? 'No podés deshabilitar tu propia cuenta'
+      : auditorStatusReason(editingUser.value),
+  );
 
   // Quien no es PRISMA_ADMIN no cambia el correo ni la contraseña de un auditor (mismo criterio que
   // UserService.assertAuditorCredentialsUnchanged). Cuentan los roles que la ficha ya tenía.
@@ -683,10 +718,31 @@
 
   const RESPONSIBLE_GATED_ROLES = ['INTERNAL_EVALUATOR', 'AUDITOR', 'VIEWER'];
 
+  // Responsable + auditor no se puede asignar (UserService.assertResponsibleAuditorNotIntroduced).
+  // Una cuenta que ya tiene ambos se sigue editando: ahí los dos casilleros quedan libres.
+  const hasStoredRoleCombination = computed(() =>
+    combinesResponsibleAndAuditor(originalRoles.value),
+  );
+
+  function introducesRoleCombination(roleValue: string): boolean {
+    if (hasStoredRoleCombination.value || form.roles.includes(roleValue)) return false;
+    return combinesResponsibleAndAuditor([...form.roles, roleValue]);
+  }
+
+  const roleCombinationHint = computed(() => {
+    if (hasStoredRoleCombination.value) {
+      return 'Esta cuenta ya es responsable de organización y auditor, una combinación que hoy no se puede asignar: no puede auditar las organizaciones de las que es responsable. Se conserva mientras no se le quite uno de los dos roles.';
+    }
+    return form.roles.some((r) => r === 'ORG_RESPONSIBLE' || r === 'AUDITOR')
+      ? ROLE_COMBINATION_REASON
+      : undefined;
+  });
+
   function isRoleLocked(roleValue: string): boolean {
     if (roleValue === 'PRISMA_ADMIN') return isEditingSystemAccount.value;
     // Dar o quitar AUDITOR es solo de PRISMA_ADMIN: el casillero queda como esté.
     if (roleValue === 'AUDITOR' && !isPlatformAdmin.value) return true;
+    if (introducesRoleCombination(roleValue)) return true;
     if (!RESPONSIBLE_GATED_ROLES.includes(roleValue)) return false;
     return needsResponsibleFirst.value && !form.roles.includes(roleValue);
   }

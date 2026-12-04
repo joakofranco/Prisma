@@ -7,6 +7,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.entity.UserRole;
 import uy.edu.prisma.domain.repository.UserRepository;
@@ -88,6 +89,22 @@ public class CurrentUserService {
 
   public boolean hasRole(UserRole role) {
     return currentUser().map(u -> u.getRoles().contains(role)).orElse(false);
+  }
+
+  /** Si el usuario actual no puede auditar la organización (ver {@link User#hasAuditConflict}). */
+  public boolean hasAuditConflict(Organization organization) {
+    return currentUser().map(u -> u.hasAuditConflict(organization)).orElse(false);
+  }
+
+  /**
+   * Para las acciones propias del auditor: 403 si el usuario actual es además responsable de la
+   * organización.
+   */
+  public void assertNoAuditConflict(Organization organization) {
+    if (hasAuditConflict(organization)) {
+      throw new AccessDeniedException(
+          "No podés auditar una organización de la que sos responsable");
+    }
   }
 
   /**

@@ -116,8 +116,10 @@ public class EvaluationService {
             .collect(Collectors.toSet());
     Map<UUID, List<String>> auditorsByOrg = auditorNamesByOrganization(orgIds);
 
+    Optional<User> me = currentUser.currentUser();
+
     return new PaginatedDto<>(
-        result.getContent().stream().map(e -> toDto(e, auditorsByOrg)).toList(),
+        result.getContent().stream().map(e -> toDto(e, auditorsByOrg, me)).toList(),
         result.getTotalElements(),
         page,
         pageSize);
@@ -134,7 +136,8 @@ public class EvaluationService {
     for (User auditor : userRepo.findAuditorsForOrganizations(orgIds)) {
       String name = (auditor.getFirstName() + " " + auditor.getLastName()).trim();
       for (Organization org : auditor.getOrganizations()) {
-        if (orgIds.contains(org.getId())) {
+        // Quien además es responsable de la organización no puede auditarla: no figura.
+        if (orgIds.contains(org.getId()) && !auditor.hasAuditConflict(org)) {
           byOrg.computeIfAbsent(org.getId(), k -> new ArrayList<>()).add(name);
         }
       }
@@ -280,6 +283,10 @@ public class EvaluationService {
               Set.of(Evaluation.Status.APPROVED, Evaluation.Status.RETURNED),
           Evaluation.Status.APPROVED, Set.of(Evaluation.Status.ARCHIVED));
 
+  /** Transiciones propias del auditor: iniciar la auditoría, aprobar y devolver. */
+  private static final Set<Evaluation.Status> AUDITOR_TRANSITIONS =
+      Set.of(Evaluation.Status.IN_AUDIT, Evaluation.Status.APPROVED, Evaluation.Status.RETURNED);
+
   /** Inyección por setter para no cambiar el constructor; sin publicador (tests) no se publica. */
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   void setEvents(org.springframework.context.ApplicationEventPublisher events) {
@@ -297,6 +304,9 @@ public class EvaluationService {
           "No se puede pasar de " + current + " a " + target + ": transición no permitida");
     }
     assertRoleCanTransitionTo(target);
+    if (AUDITOR_TRANSITIONS.contains(target)) {
+      currentUser.assertNoAuditConflict(eval.getOrganization());
+    }
     eval.setStatus(target);
     if (target == Evaluation.Status.APPROVED) {
       sealApproval(eval);
@@ -775,6 +785,11 @@ public class EvaluationService {
   }
 
   private EvaluationDto toDto(Evaluation e, Map<UUID, List<String>> auditorsByOrg) {
+    return toDto(e, auditorsByOrg, currentUser.currentUser());
+  }
+
+  private EvaluationDto toDto(
+      Evaluation e, Map<UUID, List<String>> auditorsByOrg, Optional<User> me) {
     User creator = e.getCreatedBy();
     User approver = e.getApprovedBy();
     return new EvaluationDto(
@@ -795,7 +810,8 @@ public class EvaluationService {
         e.getCertificationSeal(),
         approver != null ? (approver.getFirstName() + " " + approver.getLastName()).trim() : null,
         creator != null ? (creator.getFirstName() + " " + creator.getLastName()).trim() : null,
-        auditorsByOrg.getOrDefault(e.getOrganization().getId(), List.of()));
+        auditorsByOrg.getOrDefault(e.getOrganization().getId(), List.of()),
+        me.map(u -> u.hasAuditConflict(e.getOrganization())).orElse(false));
   }
 
   private EvaluationResponseDto toRespDto(EvaluationResponse r) {

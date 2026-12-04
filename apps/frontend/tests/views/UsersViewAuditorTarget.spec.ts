@@ -157,4 +157,45 @@ describe('UsersView: independencia del auditor', () => {
     expect(inBody('[data-testid="auditor-role-hint"]')).toBeNull();
     expect(inBody('[data-testid="auditor-email-hint"]')).toBeNull();
   });
+
+  const toggle = () => inBody<HTMLButtonElement>('[data-testid="toggle-user"]')!;
+  const remove = () => inBody<HTMLButtonElement>('[data-testid="delete-user"]')!;
+  const enabledCheckbox = () => inBody<HTMLInputElement>('[data-testid="enabled-checkbox"]')!;
+  const STATUS_REASON =
+    'Solo un administrador de la plataforma puede habilitar, deshabilitar o eliminar a un auditor';
+
+  it.each([true, false])(
+    'un responsable no puede habilitar, deshabilitar ni eliminar a un auditor (habilitado: %s)',
+    async (enabled) => {
+      const wrapper = await openEdit(row('auditora', ['AUDITOR'], { enabled }));
+
+      expect(toggle().disabled).toBe(true);
+      expect(toggle().title).toBe(STATUS_REASON);
+      expect(remove().disabled).toBe(true);
+      expect(remove().title).toBe(STATUS_REASON);
+      expect(enabledCheckbox().disabled).toBe(true);
+      expect(inBody('[data-testid="auditor-enabled-hint"]')?.textContent).toContain(STATUS_REASON);
+      wrapper.unmount();
+    },
+  );
+
+  it('a un usuario sin rol de auditor sí lo puede deshabilitar y eliminar', async () => {
+    const wrapper = await openEdit(row('visor', ['VIEWER']));
+
+    expect(toggle().disabled).toBe(false);
+    expect(remove().disabled).toBe(false);
+    expect(enabledCheckbox().disabled).toBe(false);
+    expect(inBody('[data-testid="auditor-enabled-hint"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('un administrador puede deshabilitar y eliminar a un auditor', async () => {
+    auth.isAdmin = true;
+    const wrapper = await openEdit(row('auditora', ['AUDITOR']));
+
+    expect(toggle().disabled).toBe(false);
+    expect(remove().disabled).toBe(false);
+    expect(enabledCheckbox().disabled).toBe(false);
+    wrapper.unmount();
+  });
 });

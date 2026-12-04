@@ -70,10 +70,26 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    **Independencia del auditor:** solo `PRISMA_ADMIN` crea auditores y da o quita el rol
    `AUDITOR`; un `ORG_RESPONSIBLE` tampoco puede dárselo ni quitárselo a sí mismo, ni cambiar el
    correo o la contraseña de un usuario que lo tenga (403; también se decide por los roles
-   guardados, y un `PUT` que omita `roles` sobre un auditor cuenta como quitárselo). Sí puede
-   editar sus otros datos, deshabilitarlo y eliminarlo, con los límites de organización de
-   siempre. Antes podía darse `AUDITOR` y auditar su propia organización, o apropiarse de la
-   cuenta de un auditor. Las asignaciones que ya existían no se modifican.
+   guardados, y un `PUT` que omita `roles` sobre un auditor cuenta como quitárselo). Tampoco puede
+   habilitarlo, deshabilitarlo (ni por el `enabled` del `PUT`) ni eliminarlo. Sí puede editar sus
+   otros datos, con los límites de organización de siempre. Antes podía darse `AUDITOR` y auditar
+   su propia organización, o apropiarse de la cuenta de un auditor. Las asignaciones que ya
+   existían no se modifican.
+   **Responsable y auditor no se combinan:** nadie puede asignar ambos roles a un usuario, ni al
+   darlo de alta ni al editarlo, tampoco junto con `PRISMA_ADMIN` (409,
+   `UserService.assertResponsibleAuditorNotIntroduced`; la invitación solo crea evaluadores). Las
+   cuentas que ya los tienen no se modifican solas y se pueden seguir editando:
+   [consulta para listarlas](operacion/RUNBOOK.md#cuentas-con-responsable-de-organización-y-auditor-conflicto-de-interés).
+   **Conflicto de interés:** quien tiene `ORG_RESPONSIBLE` y `AUDITOR` no puede ejercer ninguna
+   acción propia del auditor sobre una organización de la que es responsable, aunque además tenga
+   `PRISMA_ADMIN` (403, `CurrentUserService.assertNoAuditConflict`; endpoints en
+   [`API.md`](arquitectura/API.md#conflicto-de-interés-del-auditor)). La interfaz lo explica a
+   partir de `EvaluationDto.auditConflict`. Las auditorías ya hechas no se revisan.
+   **Baja de usuarios:** `DELETE /api/users/{id}` cuenta todas las claves foráneas que apuntan al
+   usuario (responde 409) y borra la cuenta de Keycloak recién después de confirmar la
+   transacción. Antes la borraba primero, y un rechazo de la base dejaba la ficha sin cuenta de
+   acceso. Si lo que falla es el borrado en Keycloak, queda una cuenta sin ficha (se registra en
+   el log).
 8. **IP spoofeable en la bitácora** — nginx (el reverse-proxy principal y el del contenedor
    frontend) usaba `$proxy_add_x_forwarded_for`, que **hereda y antepone** cualquier
    `X-Forwarded-For` que mande el propio cliente en vez de reemplazarlo — un cliente que mandara

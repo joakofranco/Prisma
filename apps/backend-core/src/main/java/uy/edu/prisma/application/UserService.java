@@ -17,6 +17,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import uy.edu.prisma.config.PasswordHasher;
 import uy.edu.prisma.domain.entity.*;
 import uy.edu.prisma.domain.exception.ConflictException;
@@ -235,6 +237,7 @@ public class UserService {
       assertOrganizationsWithinOwn(dto.organizationIds(), myOrganizationId);
       organizationIds = Set.of(myOrganizationId);
     }
+    assertResponsibleAuditorNotIntroduced(Set.of(), parseRoles(dto.roles()));
     User user =
         User.builder()
             .email(dto.email())
@@ -433,8 +436,10 @@ public class UserService {
       assertRolesAssignableByOrgAdmin(dto.roles());
       assertAuditorRoleUnchanged(user.getRoles(), dto.roles());
       assertAuditorCredentialsUnchanged(user, dto);
+      assertAuditorEnabledUnchanged(user, dto);
       assertOrganizationsWithinOwn(dto.organizationIds(), currentUser.currentTenantId());
     }
+    assertResponsibleAuditorNotIntroduced(user.getRoles(), parseRoles(dto.roles()));
     // El email también es el username en Keycloak (ver KeycloakAdminClient.createUser): antes
     // acá nunca se aplicaba dto.email() al usuario, así que el campo Email del panel de edición
     // era puramente cosmético -- el PUT devolvía 200 pero el email nunca cambiaba ni en Postgres
@@ -615,12 +620,10 @@ public class UserService {
     // aunque nunca hubiera podido verlo ni gestionarlo por ningún otro camino de la app.
     if (!currentUser.isPrismaAdmin()) {
       assertCanManage(user);
+      assertNotAuditor(user);
     }
-    // Se chequea ANTES de tocar Keycloak: si la fila tiene datos que dependen de ella (FK sin ON
-    // DELETE) la base rechaza el borrado, pero para entonces la cuenta de Keycloak ya estaría
-    // eliminada (y el rollback de la transacción no la restaura) -- el usuario quedaría visible en
-    // la lista pero sin poder iniciar sesión nunca más. Además, borrarlo perdería el historial de
-    // quién hizo qué: lo correcto en ese caso es deshabilitarlo.
+    // Borrar a alguien con datos asociados perdería el historial de quién hizo qué (o la base lo
+    // rechazaría por la FK): lo correcto en ese caso es deshabilitarlo.
     List<String> dependents = dependentData(id);
     if (!dependents.isEmpty()) {
       throw new ConflictException(
@@ -628,15 +631,38 @@ public class UserService {
               + String.join(", ", dependents)
               + "). Deshabilítelo en su lugar para conservar el historial.");
     }
-    if (user.getKeycloakId() != null) {
-      keycloakAdmin.deleteUser(user.getKeycloakId()); // best-effort, ver KeycloakAdminClient
-    }
+    UUID keycloakId = user.getKeycloakId();
     userRepo.delete(user);
+    // El DELETE se envía ya: si la base lo rechaza, falla acá.
+    userRepo.flush();
     auditLog.record("DELETE", "user:" + id, null);
+    if (keycloakId != null) {
+      // La cuenta de acceso se borra recién con la fila borrada en firme: el rollback no la podría
+      // restaurar, y quedaría una ficha que nunca más puede iniciar sesión.
+      afterCommit(() -> keycloakAdmin.deleteUser(keycloakId)); // best-effort
+    }
+  }
+
+  /** Ejecuta la acción si la transacción en curso se confirma; sin transacción, en el momento. */
+  private static void afterCommit(Runnable action) {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      action.run();
+      return;
+    }
+    TransactionSynchronizationManager.registerSynchronization(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            action.run();
+          }
+        });
   }
 
   /**
    * Descripción legible de cada tipo de dato que referencia al usuario; vacía si no hay ninguno.
+   * Están todas las claves foráneas a prisma.users de las migraciones, salvo las de sus propios
+   * roles y organizaciones (se borran con él). Una migración que agregue otra tiene que sumarla
+   * acá.
    */
   private List<String> dependentData(UUID userId) {
     List<String> out = new ArrayList<>();
@@ -645,6 +671,17 @@ public class UserService {
     addIfAny(out, userRepo.countEvidenceUploadedBy(userId), "evidencias subidas");
     addIfAny(out, userRepo.countAuditObservationsBy(userId), "observaciones de auditoría");
     addIfAny(out, userRepo.countOrganizationsResponsibleFor(userId), "organización a su cargo");
+    addIfAny(out, userRepo.countEvaluationsApprovedBy(userId), "evaluaciones aprobadas");
+    addIfAny(out, userRepo.countSubcategoryCommentsBy(userId), "comentarios de subcategoría");
+    addIfAny(out, userRepo.countControlVerdictsBy(userId), "dictámenes de auditoría");
+    addIfAny(out, userRepo.countControlFlagsBy(userId), "controles marcados para revisar");
+    // Estas dos claves son ON DELETE SET NULL: la base dejaría borrar, pero se perdería quién
+    // decidió.
+    addIfAny(out, userRepo.countCitationDecisionsBy(userId), "decisiones sobre citas");
+    addIfAny(
+        out,
+        userRepo.countSuggestionDecisionsBy(userId),
+        "decisiones sobre sugerencias de control");
     return out;
   }
 
@@ -731,6 +768,24 @@ public class UserService {
     }
   }
 
+  // Independencia del auditor: si no, un responsable podría apartar al auditor de su organización.
+  // Un pedido sin `enabled`, o con el valor que ya tiene, no cambia nada.
+  private void assertAuditorEnabledUnchanged(User target, CreateUserDto dto) {
+    if (target.getRoles().contains(UserRole.AUDITOR)
+        && dto.enabled() != null
+        && !dto.enabled().equals(target.getEnabled())) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede habilitar o deshabilitar a un auditor");
+    }
+  }
+
+  private void assertNotAuditor(User target) {
+    if (target.getRoles().contains(UserRole.AUDITOR)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede eliminar a un auditor");
+    }
+  }
+
   // Un administrador de organización solo puede asignar SU PROPIA organización -- de lo contrario
   // podría dar acceso a una organización ajena, la misma fuga que
   // CurrentUserService.assertOrganizationAccess evita en el resto de la app. null / vacío = no pide
@@ -777,6 +832,19 @@ public class UserService {
     if (roles.contains(UserRole.AUDITOR) && count == 0) {
       throw new InvalidRequestException(
           "El auditor debe tener asignada al menos una organización para auditar");
+    }
+  }
+
+  // Conflicto de interés: nadie puede pasar a ser a la vez responsable de organización y auditor,
+  // lo pida quien lo pida y tenga los demás roles que tenga. Las cuentas que ya tienen ambos no se
+  // tocan y se siguen editando: solo se rechaza introducir la combinación.
+  private void assertResponsibleAuditorNotIntroduced(
+      Set<UserRole> stored, Set<UserRole> requested) {
+    if (User.combinesResponsibleAndAuditor(requested)
+        && !User.combinesResponsibleAndAuditor(stored)) {
+      throw new ConflictException(
+          "Un usuario no puede tener a la vez los roles de responsable de organización y auditor:"
+              + " quien responde por una organización no puede auditarla (conflicto de interés)");
     }
   }
 

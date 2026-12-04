@@ -444,6 +444,7 @@ public class EvidenceService {
             .findById(evaluationId)
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     // RF-EVI-14: la búsqueda asistida de citas es del auditor y solo con la evaluación en
     // auditoría.
     if (eval.getStatus() != Evaluation.Status.IN_AUDIT) {

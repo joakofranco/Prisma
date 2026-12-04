@@ -83,7 +83,10 @@ public class AuditObservationService {
     // El administrador y el auditor las ven siempre. La organización (responsable o evaluador
     // interno), solo desde que la evaluación vuelve; antes recibe una lista vacía y no un error,
     // así la pantalla no muestra un fallo y no se revela si hay observaciones en borrador.
-    boolean always = currentUser.isPrismaAdmin() || currentUser.isAuditor();
+    // El auditor que además es responsable de la organización las ve como organización.
+    boolean always =
+        currentUser.isPrismaAdmin()
+            || (currentUser.isAuditor() && !currentUser.hasAuditConflict(eval.getOrganization()));
     if (!always && !VISIBLE_TO_ORGANIZATION.contains(eval.getStatus())) {
       return List.of();
     }
@@ -121,6 +124,7 @@ public class AuditObservationService {
             .findById(dto.evaluationId())
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", dto.evaluationId()));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     assertInAudit(eval, "registrar observaciones");
     AuditObservation obs =
         AuditObservation.builder()
@@ -184,6 +188,7 @@ public class AuditObservationService {
         repo.findById(id)
             .orElseThrow(() -> new ResourceNotFoundException("Observación de auditoría", id));
     currentUser.assertOrganizationAccess(obs.getEvaluation().getOrganization().getId());
+    currentUser.assertNoAuditConflict(obs.getEvaluation().getOrganization());
     assertInAudit(obs.getEvaluation(), "modificar observaciones");
     // Antes una descripción vacía se ignoraba en silencio y la observación quedaba como estaba.
     if (dto.description() != null && dto.description().isBlank()) {
