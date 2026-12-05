@@ -135,7 +135,7 @@ public class CurrentUserService {
       return;
     }
     if (organizationId == null || !organizationIds().contains(organizationId)) {
-      throw new AccessDeniedException("No tiene acceso a los datos de esta organizacion");
+      throw new AccessDeniedException("No tiene acceso a los datos de esta organización");
     }
   }
 }

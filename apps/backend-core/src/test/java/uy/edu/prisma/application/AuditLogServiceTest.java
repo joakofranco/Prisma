@@ -157,7 +157,7 @@ class AuditLogServiceTest {
     String csv = service.exportCsv(null, null);
 
     String[] lines = csv.split("\r\n");
-    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP", lines[0]);
+    assertEquals("\uFEFFFecha,Usuario,Email,Organización,Acción,Recurso,IP", lines[0]);
     assertEquals(2, lines.length);
     assertTrue(lines[1].contains("Jane Doe"));
     assertTrue(lines[1].contains("actor@test.com"));
@@ -187,7 +187,7 @@ class AuditLogServiceTest {
 
     String csv = service.exportCsv(null, null);
 
-    assertEquals("Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP\r\n", csv);
+    assertEquals("\uFEFFFecha,Usuario,Email,Organización,Acción,Recurso,IP\r\n", csv);
     verifyNoInteractions(auditRepo);
   }
 

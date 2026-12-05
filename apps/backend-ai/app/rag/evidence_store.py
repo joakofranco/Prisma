@@ -338,7 +338,7 @@ class EvidenceStore:
         except IndexSearchError:
             raise
         except Exception as exc:
-            logger.exception("Falla la preclasificacion de la evidencia %s", evidence_id)
+            logger.exception("Falla la preclasificación de la evidencia %s", evidence_id)
             raise _search_error(exc) from exc
 
         scores = _relevance_scores(query_vectors, fragment_vectors)  # candidatos x fragmentos

@@ -28,6 +28,14 @@ public final class OrganizationMessages {
   public static final String IDENTIFIER_TOO_LONG =
       "El identificador no puede superar los " + MAX_IDENTIFIER_LENGTH + " caracteres";
 
+  public static final String INVALID_SECTOR =
+      "El sector no es válido. Valores admitidos: "
+          + String.join(", ", OrganizationAttributes.SECTORS);
+
+  public static final String INVALID_SIZE =
+      "El tamaño no es válido. Valores admitidos: "
+          + String.join(", ", OrganizationAttributes.SIZES);
+
   public static String duplicateIdentifier(String identifier, String existingOrganizationName) {
     return "Ya existe una organización con el identificador "
         + identifier

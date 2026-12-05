@@ -191,7 +191,7 @@ public class UserService {
     Set<UUID> theirs = target.organizationIds();
     if (theirs.isEmpty() || !currentUser.organizationIds().containsAll(theirs)) {
       throw new org.springframework.security.access.AccessDeniedException(
-          "No tiene acceso a los datos de esta organizacion");
+          "No tiene acceso a los datos de esta organización");
     }
   }
 

@@ -250,3 +250,64 @@ describe('OrganizationsView: identificador y casilla «Es un RUT»', () => {
     expect(checkbox().checked).toBe(true);
   });
 });
+
+describe('OrganizationsView: sector y tamaño', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+    organizationsService.update.mockResolvedValue({ data: org('o1', 'Acme') });
+  });
+
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount();
+  });
+
+  async function edit(extra: Record<string, unknown>) {
+    const wrapper = await mountView([org('o1', 'Acme', extra)]);
+    await wrapper.find('button[title="Editar organización"]').trigger('click');
+    await flushPromises();
+    return wrapper;
+  }
+
+  it('un valor guardado fuera de la lista se muestra y no impide guardar otros datos', async () => {
+    await edit({ sector: 'technology', size: 'SMALL' });
+
+    expect(inputByLabel('Sector').value).toBe('technology (fuera de la lista)');
+    expect(inputByLabel('Tamaño').value).toBe('SMALL (fuera de la lista)');
+
+    await type(inputByLabel('Nombre'), 'Acme renombrada');
+    await submit();
+
+    expect(organizationsService.update.mock.calls[0][1]).toMatchObject({
+      name: 'Acme renombrada',
+      sector: 'technology',
+      size: 'SMALL',
+    });
+  });
+
+  it('con valores de la lista no se agrega ninguna opción', async () => {
+    await edit({});
+
+    expect(inputByLabel('Sector').value).toBe('Público');
+    expect(document.body.textContent).not.toContain('fuera de la lista');
+  });
+
+  it('un rechazo del servidor sobre el sector o el tamaño se marca en el campo', async () => {
+    for (const field of ['sector', 'size']) {
+      organizationsService.update.mockRejectedValue({
+        response: {
+          status: 400,
+          data: { message: 'No es válido', details: { [field]: [`${field} no admitido`] } },
+        },
+      });
+      await edit({});
+      await submit();
+
+      expect(document.body.textContent).toContain(`${field} no admitido`);
+      expect(notification.error).not.toHaveBeenCalled();
+      while (mounted.length) mounted.pop()!.unmount();
+      document.body.innerHTML = '';
+    }
+  });
+});

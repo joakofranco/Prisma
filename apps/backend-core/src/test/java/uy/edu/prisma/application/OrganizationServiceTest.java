@@ -187,14 +187,14 @@ class OrganizationServiceTest {
     when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateOrganizationDto dto =
-        new CreateOrganizationDto("NewCo", "NIT-0009", false, "FIN", "LARGE", null);
+        new CreateOrganizationDto("NewCo", "NIT-0009", false, "Financiero", "Grande", null);
     OrganizationDto result = service.create(dto);
 
     assertEquals("NewCo", result.name());
     assertEquals("NIT-0009", result.identifier());
     assertFalse(result.identifierIsRut());
-    assertEquals("FIN", result.sector());
-    assertEquals("LARGE", result.size());
+    assertEquals("Financiero", result.sector());
+    assertEquals("Grande", result.size());
     assertTrue(result.enabled());
     assertNull(result.responsibleId());
     verify(repo, times(1)).save(argThat(o -> o.getId() == null));
@@ -206,13 +206,110 @@ class OrganizationServiceTest {
     when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateOrganizationDto dto =
-        new CreateOrganizationDto("NewName", "NIT-XXXX", false, "HEALTH", "MEDIUM", null);
+        new CreateOrganizationDto("NewName", "NIT-XXXX", false, "Salud", "Mediana", null);
     OrganizationDto result = service.update(org.getId(), dto);
 
     assertEquals("NewName", result.name());
     assertEquals("NIT-XXXX", result.identifier());
-    assertEquals("HEALTH", result.sector());
-    assertEquals("MEDIUM", result.size());
+    assertEquals("Salud", result.sector());
+    assertEquals("Mediana", result.size());
+  }
+
+  // ---- Sector y tamaño: lista cerrada, con normalización ----
+
+  private OrganizationDto createWithAttributes(String sector, String size) {
+    when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
+    return service.create(new CreateOrganizationDto("Nueva", null, false, sector, size, null));
+  }
+
+  private OrganizationDto updateAttributes(String name, String sector, String size) {
+    when(repo.findById(org.getId())).thenReturn(Optional.of(org));
+    when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
+    return service.update(
+        org.getId(), new CreateOrganizationDto(name, null, false, sector, size, null));
+  }
+
+  @Test
+  void everyListedSectorAndSizeIsAcceptedAsIs() {
+    for (String sector : OrganizationAttributes.SECTORS) {
+      assertEquals(sector, createWithAttributes(sector, "Micro").sector());
+    }
+    for (String size : OrganizationAttributes.SIZES) {
+      assertEquals(size, createWithAttributes("Otro", size).size());
+    }
+  }
+
+  @Test
+  void variantsWithoutAccentsOrWithOtherCaseAreStoredCanonically() {
+    OrganizationDto result = createWithAttributes("Tecnologia", "Pequena");
+    assertEquals("Tecnología", result.sector());
+    assertEquals("Pequeña", result.size());
+
+    result = createWithAttributes("  EDUCACION ", "PEQUEÑA");
+    assertEquals("Educación", result.sector());
+    assertEquals("Pequeña", result.size());
+
+    result = createWithAttributes("público", "grande");
+    assertEquals("Público", result.sector());
+    assertEquals("Grande", result.size());
+  }
+
+  @Test
+  void missingOrBlankSectorAndSizeAreStoredAsNull() {
+    OrganizationDto result = createWithAttributes(null, "   ");
+
+    assertNull(result.sector());
+    assertNull(result.size());
+  }
+
+  @Test
+  void createRejectsASectorOrSizeOutsideTheList() {
+    for (String[] bad :
+        new String[][] {
+          {"Tecnlogocia", "Micro", "sector"},
+          {"technology", "Micro", "sector"},
+          {"Salud", "SMALL", "size"},
+          {"Salud", "Pequeña (10-49 empleados)", "size"}
+        }) {
+      uy.edu.prisma.domain.exception.InvalidRequestException ex =
+          assertThrows(
+              uy.edu.prisma.domain.exception.InvalidRequestException.class,
+              () -> createWithAttributes(bad[0], bad[1]));
+      assertEquals(bad[2], ex.getField());
+    }
+    verify(repo, never()).save(any());
+  }
+
+  @Test
+  void anUnrecognizedStoredValueDoesNotBlockEditingOtherData() {
+    // La organización del setUp conserva valores heredados («TECH» / «SMALL»).
+    OrganizationDto result = updateAttributes("Otro nombre", "TECH", "SMALL");
+
+    assertEquals("Otro nombre", result.name());
+    assertEquals("TECH", result.sector());
+    assertEquals("SMALL", result.size());
+  }
+
+  @Test
+  void anUnrecognizedStoredValueCanBeReplacedByAListedOne() {
+    OrganizationDto result = updateAttributes("Acme", "tecnologia", "SMALL");
+
+    assertEquals("Tecnología", result.sector());
+    assertEquals("SMALL", result.size());
+  }
+
+  @Test
+  void updateRejectsANewValueOutsideTheListWithoutTouchingTheOrganization() {
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> updateAttributes("Otro nombre", "FIN", "SMALL"));
+    // El valor heredado se admite solo en su propio campo.
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> updateAttributes("Otro nombre", "SMALL", "SMALL"));
+
+    assertEquals("Acme", org.getName());
+    verify(repo, never()).save(any());
   }
 
   @Test
@@ -220,7 +317,7 @@ class OrganizationServiceTest {
     when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateOrganizationDto dto =
-        new CreateOrganizationDto("SinId", "   ", false, "FIN", "LARGE", null);
+        new CreateOrganizationDto("SinId", "   ", false, "Financiero", "Grande", null);
     OrganizationDto result = service.create(dto);
 
     // No "" -- una segunda organización sin identificador tiene que poder crearse sin chocar
@@ -235,7 +332,7 @@ class OrganizationServiceTest {
     when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateOrganizationDto dto =
-        new CreateOrganizationDto("NewName", "", false, "HEALTH", "MEDIUM", null);
+        new CreateOrganizationDto("NewName", "", false, "Salud", "Mediana", null);
     OrganizationDto result = service.update(org.getId(), dto);
 
     assertNull(result.identifier());
@@ -246,7 +343,8 @@ class OrganizationServiceTest {
     when(repo.save(any(Organization.class))).thenAnswer(inv -> inv.getArgument(0));
 
     OrganizationDto result =
-        service.create(new CreateOrganizationDto("SinId", "  ", true, "FIN", "LARGE", null));
+        service.create(
+            new CreateOrganizationDto("SinId", "  ", true, "Financiero", "Grande", null));
 
     assertNull(result.identifier());
     assertFalse(result.identifierIsRut());
@@ -281,7 +379,7 @@ class OrganizationServiceTest {
 
   private OrganizationDto createWith(String identifier, boolean isRut) {
     return service.create(
-        new CreateOrganizationDto("Nueva", identifier, isRut, "TECH", "SMALL", null));
+        new CreateOrganizationDto("Nueva", identifier, isRut, "Tecnología", "Pequeña", null));
   }
 
   private uy.edu.prisma.domain.exception.InvalidRequestException assertInvalid(
@@ -364,7 +462,7 @@ class OrganizationServiceTest {
     OrganizationDto result =
         service.update(
             org.getId(),
-            new CreateOrganizationDto("Acme", "211003420017", true, "TECH", "SMALL", null));
+            new CreateOrganizationDto("Acme", "211003420017", true, "Tecnología", "Pequeña", null));
 
     assertEquals("21-100342-001-7", result.identifier());
     assertTrue(result.identifierIsRut());
@@ -374,7 +472,8 @@ class OrganizationServiceTest {
         () ->
             service.update(
                 org.getId(),
-                new CreateOrganizationDto("Acme", "211003420018", true, "TECH", "SMALL", null)));
+                new CreateOrganizationDto(
+                    "Acme", "211003420018", true, "Tecnología", "Pequeña", null)));
   }
 
   // ---- Identificador duplicado (C11): se controla siempre, sea o no un RUT ----
@@ -452,7 +551,8 @@ class OrganizationServiceTest {
         () ->
             service.update(
                 org.getId(),
-                new CreateOrganizationDto("Acme", "NIT-0001", false, "TECH", "SMALL", null)));
+                new CreateOrganizationDto(
+                    "Acme", "NIT-0001", false, "Tecnología", "Pequeña", null)));
   }
 
   @Test
@@ -467,7 +567,8 @@ class OrganizationServiceTest {
             () ->
                 service.update(
                     org.getId(),
-                    new CreateOrganizationDto("Acme", "99999999", false, "TECH", "SMALL", null)));
+                    new CreateOrganizationDto(
+                        "Acme", "99999999", false, "Tecnología", "Pequeña", null)));
 
     assertEquals("identifier", ex.getField());
     verify(repo, never()).save(any());

@@ -60,3 +60,5 @@ Documentos académicos y de planificación. Se conservan como registro: describe
 Fuente del catálogo MCU 5.0 de AGESIC (planillas, perfiles comunitarios y el marco en Markdown). Esta carpeta es además la base de conocimiento que se empaqueta en `backend-ai`: no mover ni agregar archivos sin revisar `make sync-knowledge-base`.
 
 `guia-interpretacion-controles-mcu-5.0.csv`, en esta misma carpeta `docs/`, es la guía de interpretación de controles que se importa desde Configuración → Guía de controles.
+
+[`correcciones-redaccion-catalogo-mcu-5.0.md`](correcciones-redaccion-catalogo-mcu-5.0.md) lista los errores de redacción que la plataforma corrige respecto del texto oficial.
