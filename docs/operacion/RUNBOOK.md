@@ -392,6 +392,31 @@ que no está sujeto a esta política.
 
 **Para apagar la MFA por rol** (p. ej. un ambiente de demo): `make mfa-disable`.
 
+### Evidencias que siguen en cuarentena
+
+**Síntoma:** la pantalla Evidencias avisa que un archivo lleva más de una hora sin analizarse, o
+`prisma_evidence_quarantine_oldest_age_seconds` crece.
+
+1. `docker logs prisma-backend-core` y buscar `cuarentena`. El historial de intentos está en memoria:
+   reiniciar `backend-core` reintenta todo de inmediato.
+2. Según el mensaje:
+
+| Mensaje | Causa | Qué hacer |
+|---|---|---|
+| `ClamAV no responde` | clamd caído, arrancando o sin firmas | revisar el contenedor `clamav`; al volver se reanaliza solo |
+| `ClamAV no pudo analizar la evidencia …: Read timed out` | el análisis tarda más que `CLAMAV_TIMEOUT` (60 s) | subir `CLAMAV_TIMEOUT` (pocos minutos como máximo) y recrear `backend-core` |
+| `ClamAV no pudo analizar la evidencia …` con `size limit exceeded`, o `Broken pipe` / `Connection reset` | el archivo supera `CLAMD_CONF_StreamMaxLength` (105M) | subir ese límite y `CLAMD_CONF_MaxFileSize`, o eliminar la evidencia y subir un archivo más chico |
+| `… no se puede reanalizar: No existe el objeto …` | el archivo falta en el almacenamiento | restaurarlo desde el respaldo; si no se puede, eliminar la evidencia y volver a subirla |
+
+Listado (solo lectura):
+
+```sql
+SELECT id, evaluation_id, file_name, file_size, storage_key, uploaded_at
+FROM prisma.evidence WHERE scan_status = 'QUARANTINED' ORDER BY uploaded_at;
+```
+
+No cambiar `scan_status` a mano: una evidencia sale de la cuarentena solo con un análisis completo.
+
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 
 Keycloak bloquea la cuenta tras **10 intentos fallidos consecutivos en 15 minutos** y la mantiene

@@ -51,7 +51,8 @@ uy.edu.prisma
 | `EvidenceIndexService` | Indexación de evidencia con estado (C7): encola el trabajo `EVIDENCE_INDEX`, y fija `QUEUED`/`INDEXING`/`INDEXED`/`ERROR`/`NOT_INDEXABLE`. Trabajo del sistema (sin usuario). |
 | `CitationPrecomputeService` / `CitationLifecycleListener` | `CITATIONS_PRECOMPUTE` al entrar a auditoría y descarte de las citas guardadas al salir (evento `EvaluationStatusChangedEvent`, después de confirmar la transacción). |
 | `AuditVerdictService` (`applyCitation`) | Dictamen por control con origen `MANUAL`/`CITATION`; aplica la regla de «aceptar una cita» y deja el origen y la cita en la bitácora (`SET_CONTROL_VERDICT`). |
-| `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. |
+| `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. Un archivo que no se puede analizar no frena a los demás: se reintenta cada vez más espaciado (hasta 1 h). |
+| `EvidenceScanMetrics` | Métricas Prometheus de la cuarentena: cantidad, antigüedad de la más vieja y reanálisis fallidos por motivo. |
 | `EmailSettingsService` | Configuración del servidor SMTP de Keycloak (recuperación de contraseña, invitaciones) y envío de un correo de prueba. |
 | `AlertSettingsService` | Configuración del correo de alertas de Alertmanager: valida, guarda en `alert_settings`, reescribe la configuración de Alertmanager y envía una alerta de prueba. |
 | `SessionSettingsService` | Tiempo de inactividad y aviso previo al cierre de sesión. |

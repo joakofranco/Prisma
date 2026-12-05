@@ -37,6 +37,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -631,6 +632,21 @@ class EvidenceServiceTest {
     assertEquals(ClamAvClient.Status.ERROR, status);
     assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
     verify(auditLog, never()).recordSystemEvent(any(), any(), any(), any(), any());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+  }
+
+  @Test
+  void rescanReportsAMissingStoredObjectAndKeepsTheQuarantine() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    when(s3Client.getObject(any(GetObjectRequest.class)))
+        .thenThrow(NoSuchKeyException.builder().message("no existe").build());
+
+    assertThrows(
+        EvidenceService.StoredObjectMissingException.class,
+        () -> service.rescanQuarantined(e.getId()));
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    verify(clamAv, never()).scan(any());
     verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
   }
 

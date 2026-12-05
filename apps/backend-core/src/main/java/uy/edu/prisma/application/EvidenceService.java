@@ -24,6 +24,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -275,9 +276,20 @@ public class EvidenceService {
         auditLog.recordSystemEvent(
             "EVIDENCE_QUARANTINE_INFECTED", resource, payload, uploaderId, organizationId);
       }
-      default -> log.debug("ClamAV sigue sin responder; la evidencia {} queda en cuarentena", id);
+      default ->
+          log.warn(
+              "ClamAV no pudo analizar la evidencia {}, que sigue en cuarentena: {}",
+              id,
+              result.detail());
     }
     return result.status();
+  }
+
+  /** El registro existe pero su archivo no está en el almacenamiento: no hay nada que analizar. */
+  public static class StoredObjectMissingException extends RuntimeException {
+    public StoredObjectMissingException(String storageKey, Throwable cause) {
+      super("No existe el objeto " + storageKey + " en el almacenamiento", cause);
+    }
   }
 
   private byte[] readStoredContent(Evidence evidence) {
@@ -288,6 +300,8 @@ public class EvidenceService {
                 .key(evidence.getStorageKey())
                 .build())) {
       return object.readAllBytes();
+    } catch (NoSuchKeyException e) {
+      throw new StoredObjectMissingException(evidence.getStorageKey(), e);
     } catch (Exception e) {
       throw new RuntimeException("No se pudo leer la evidencia en cuarentena", e);
     }

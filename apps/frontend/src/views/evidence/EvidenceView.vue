@@ -85,10 +85,18 @@
             <p
               v-if="ev.scanStatus === 'QUARANTINED'"
               class="mt-2 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-300"
-              title="El antivirus no estaba disponible al subirla: se analizará automáticamente y mientras tanto no se puede descargar ni usar"
+              title="El antivirus todavía no pudo analizarla: se reintenta automáticamente y mientras tanto no se puede descargar ni usar"
               data-test="quarantine-badge"
             >
-              En cuarentena: pendiente de análisis
+              En cuarentena: {{ isStuck(ev) ? 'sigue sin analizarse' : 'pendiente de análisis' }}
+            </p>
+            <p
+              v-if="isStuck(ev)"
+              class="mt-1 text-xs text-amber-800 dark:text-amber-300"
+              data-test="quarantine-stuck"
+            >
+              Se subió {{ formatRelativeTime(ev.uploadedAt) }} y el antivirus todavía no pudo
+              analizarla. Se sigue reintentando. {{ stuckAdvice }}
             </p>
             <p
               v-else-if="ev.scanStatus === 'INFECTED'"
@@ -415,7 +423,7 @@
   import { ref, reactive, computed, watch, onBeforeUnmount, onMounted } from 'vue';
   import { useRoute } from 'vue-router';
   import { evidenceService, evaluationsService, catalogService } from '@/services/resources';
-  import { formatDate, formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { formatDate, formatFileSize, formatRelativeTime, getErrorMessage } from '@/utils/helpers';
   import { useNotification } from '@/composables/useUtils';
   import { useAuthStore } from '@/stores/auth';
   import { saveBlob } from '@/utils/files';
@@ -560,6 +568,23 @@
     return !ev.scanStatus || ev.scanStatus === 'CLEAN';
   }
 
+  // Pasado este tiempo en cuarentena ya no es una espera normal (el reanálisis corre cada minuto):
+  // o el antivirus está caído o no puede con ese archivo.
+  const STUCK_QUARANTINE_MS = 60 * 60 * 1000;
+
+  function isStuck(ev: Evidence) {
+    return (
+      ev.scanStatus === 'QUARANTINED' &&
+      Date.now() - new Date(ev.uploadedAt).getTime() > STUCK_QUARANTINE_MS
+    );
+  }
+
+  const stuckAdvice = computed(() =>
+    canModify.value
+      ? 'Puede eliminarla (quien la subió o el responsable de la organización) y volver a subir el archivo; si queda igual, avise al administrador.'
+      : 'Avise al administrador.',
+  );
+
   function validateSelectedFile() {
     malware.value = null;
     uploadErrors.file = formatError(fileInput.value?.files?.[0]);
@@ -694,7 +719,7 @@
           ? '. El vínculo con el control queda pendiente hasta que se libere'
           : '';
         notification.warning(
-          `Evidencia subida en cuarentena: se analizará automáticamente cuando el antivirus se restablezca${pendingLink}`,
+          `Evidencia subida en cuarentena: el antivirus no pudo analizarla y se volverá a intentar automáticamente${pendingLink}`,
         );
       } else {
         notification.success('Evidencia subida correctamente');

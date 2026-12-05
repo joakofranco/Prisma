@@ -17,6 +17,7 @@ public class ClamAvClient {
   private static final Logger log = LoggerFactory.getLogger(ClamAvClient.class);
   private static final int CHUNK_SIZE = 64 * 1024;
   private static final int CONNECT_TIMEOUT_MS = 5_000;
+  private static final int PING_TIMEOUT_MS = 5_000;
 
   public enum Status {
     CLEAN,
@@ -62,6 +63,24 @@ public class ClamAvClient {
     } catch (IOException e) {
       log.warn("No se pudo analizar el archivo con ClamAV: {}", e.getMessage());
       return ScanResult.error(e.getMessage());
+    }
+  }
+
+  /**
+   * {@code PING} de clamd, con espera corta. Después de un análisis fallido sirve para distinguir
+   * un antivirus caído (no contesta) de un archivo que el antivirus no puede analizar.
+   */
+  public boolean isAlive() {
+    try (Socket socket = new Socket()) {
+      socket.connect(
+          new InetSocketAddress(properties.host(), properties.port()), CONNECT_TIMEOUT_MS);
+      socket.setSoTimeout(PING_TIMEOUT_MS);
+      socket.getOutputStream().write("zPING\0".getBytes(StandardCharsets.US_ASCII));
+      socket.getOutputStream().flush();
+      return "PONG".equals(readReply(socket.getInputStream()));
+    } catch (IOException e) {
+      log.debug("ClamAV no responde al PING: {}", e.getMessage());
+      return false;
     }
   }
 

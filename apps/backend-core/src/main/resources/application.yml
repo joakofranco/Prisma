@@ -132,7 +132,8 @@ prisma:
     # RF-EVI-04: tamaño máximo por evidencia. Rige en Spring (límite multipart, ver EvidenceConfig),
     # en EvidenceService y en lo que valida la pantalla. Los Nginx (infra/nginx/nginx.conf y
     # apps/frontend/nginx.conf) tienen que dejar pasar un poco más (105m) para que el rechazo lo dé
-    # la aplicación con su mensaje: si se sube este valor por encima, subir también esos.
+    # la aplicación con su mensaje: si se sube este valor por encima, subir también esos y los
+    # límites de clamd (StreamMaxLength y MaxFileSize, en docker-compose.yml y docker-stack.yml).
     max-size: ${EVIDENCE_MAX_SIZE:100MB}
   clamav:
     host:    ${CLAMAV_HOST:localhost}

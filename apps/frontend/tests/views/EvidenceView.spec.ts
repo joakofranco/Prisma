@@ -625,7 +625,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(notification.warning).not.toHaveBeenCalled();
   });
 
-  const listWith = async (scanStatus?: string) => {
+  const listWith = async (scanStatus?: string, uploadedAt = '2026-11-10T00:00:00Z') => {
     evidenceService.getByEvaluation.mockResolvedValue({
       data: [
         {
@@ -634,7 +634,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
           fileName: 'politica.pdf',
           fileSize: 10,
           fileType: 'application/pdf',
-          uploadedAt: '2026-11-10T00:00:00Z',
+          uploadedAt,
           aiIndexed: false,
           scanStatus,
         },
@@ -653,6 +653,43 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(downloadButton()).toBeNull();
     expect(viewButton()).toBeNull();
     expect(query('button[title="Eliminar evidencia"]')).not.toBeNull();
+  });
+
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  it('recién puesta en cuarentena solo dice que está pendiente de análisis', async () => {
+    await listWith('QUARANTINED', minutesAgo(10));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('pendiente de análisis');
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
+  });
+
+  it('con más de una hora en cuarentena avisa que no se pudo analizar y qué hacer', async () => {
+    await listWith('QUARANTINED', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('sigue sin analizarse');
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('hace 3 días');
+    expect(notice).toContain('Se sigue reintentando');
+    expect(notice).toContain('Puede eliminarla');
+    expect(downloadButton()).toBeNull();
+  });
+
+  it('si la evaluación ya no admite edición el aviso no propone eliminarla', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: { catalogVersion: '5.0', status: 'IN_AUDIT' },
+    });
+    await listWith('QUARANTINED', minutesAgo(120));
+
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('Avise al administrador');
+    expect(notice).not.toContain('Puede eliminarla');
+  });
+
+  it('una evidencia limpia y vieja no lleva el aviso de cuarentena', async () => {
+    await listWith('CLEAN', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
   });
 
   it('una evidencia rechazada por malware muestra su etiqueta y no se puede descargar', async () => {
