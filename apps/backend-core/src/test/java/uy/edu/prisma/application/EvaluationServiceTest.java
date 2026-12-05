@@ -838,6 +838,29 @@ class EvaluationServiceTest {
     assertEquals(1, result.size());
     assertEquals("hola", result.get(0).comment());
     assertEquals(sub.getId(), result.get(0).subcategoryId());
+    assertNull(result.get(0).updatedBy());
+    assertNull(result.get(0).updatedByName());
+  }
+
+  @Test
+  void getSubcategoryCommentsNamesTheAuthor() {
+    User author =
+        User.builder().id(UUID.randomUUID()).firstName("Elena").lastName("Evaluadora").build();
+    EvaluationSubcategoryComment c =
+        EvaluationSubcategoryComment.builder()
+            .id(UUID.randomUUID())
+            .evaluation(eval)
+            .subcategory(CatalogSubcategory.builder().id(UUID.randomUUID()).build())
+            .comment("hola")
+            .updatedBy(author)
+            .build();
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(subcatCommentRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(c));
+
+    SubcategoryCommentDto dto = service.getSubcategoryComments(eval.getId()).get(0);
+
+    assertEquals(author.getId(), dto.updatedBy());
+    assertEquals("Elena Evaluadora", dto.updatedByName());
   }
 
   @Test

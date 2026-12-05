@@ -137,7 +137,8 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | POST | `/{id}/calculate` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | recalcula madurez/brechas — idempotente, pisa el cálculo anterior |
 | PATCH | `/{id}/profile` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `{communityProfileId}` — cambia el perfil comunitario mientras la evaluación no comenzó; `null` vuelve al catálogo completo |
 | GET | `/deletable` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?ids=` — de los ids pedidos, los de las evaluaciones que se pueden eliminar ahora (accesibles y sin datos asociados) |
-| GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación |
+| GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación: `[{subcategoryId, comment, updatedBy, updatedByName, updatedAt}]` (`updatedByName`: nombre y apellido del autor, `null` si no se conoce) |
+| GET | `/{id}/response-observations` | cualquiera autenticado (con acceso a la organización) | observaciones por control cargadas al responder: `[{controlId, observations, authorName, writtenAt}]`, solo controles con texto; ver «Anotaciones del evaluador» abajo |
 | PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | `{comment}` (hasta 5000 caracteres); vacío lo elimina. Equivale a un guardado manual de un solo comentario |
 | GET | `/{id}/org-comments` | cualquiera autenticado (con acceso a la organización) | comentarios propios del Responsable de Organización: `[{id, controlId, subcategoryId, comment, authorName, createdAt, updatedAt, mine}]`; ver «Comentarios del responsable» abajo |
 | POST | `/{id}/org-comments` | `ORG_RESPONSIBLE` | `{controlId | subcategoryId, comment}` (exactamente un destino; texto de 1 a 5000 caracteres). Responde `201` |
@@ -188,6 +189,23 @@ Respuesta: `{ "changed": 1, "auditEntryRecorded": true, "conflicts": [], "synced
   «Cumple» quedó reemplazado.
 - `GET /{id}/responses` agrega `automatic` y `ownCompliant` (`null` = sin respuesta propia);
   `compliant` sigue siendo el valor que usa el cálculo.
+
+### Anotaciones del evaluador
+
+`GET /api/evaluations/{id}/response-observations` y `GET /api/evaluations/{id}/subcategory-comments`
+son lo que la pantalla de Auditoría muestra, en solo lectura y rotulado «Evaluador». Del autor se
+informa solo el nombre y apellido (aunque la cuenta esté deshabilitada), nunca el correo.
+
+- En `response-observations`, `authorName` y `writtenAt` salen del historial de cambios
+  (`prisma.evaluation_change_history`): quién dejó el texto vigente y cuándo, aunque después otra
+  persona haya cambiado solo el «Cumple».
+- Si el historial no lo registra (datos anteriores a él) se usa el autor de la respuesta, que en esos
+  datos puede ser el de la última vez que se guardó. En un control con marca automática y sin
+  respuesta propia ni historial, ambos van en `null`; también `authorName` si el usuario ya no existe.
+- Limitación con datos anteriores: lo que un Responsable de Organización haya escrito en esos campos
+  cuando todavía podía responder el cuestionario se muestra también bajo el rótulo «Evaluador».
+- Se leen en cualquier estado de la evaluación y con el mismo alcance por organización que las
+  respuestas.
 
 ### Comentarios del responsable
 

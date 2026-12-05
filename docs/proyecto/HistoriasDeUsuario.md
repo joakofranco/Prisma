@@ -539,9 +539,21 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
   que tiene asignadas. No son respuestas ni cambian el dictamen o los reportes.
 - El nombre se conserva aunque después se elimine al autor. Un comentario sobre un control que quedó
   fuera del perfil de la evaluación se sigue mostrando, indicado como tal.
-- Los comentarios por subcategoría y las observaciones del evaluador no se muestran en esta pantalla.
 - **Implementado en:** `GET /api/evaluations/{id}/org-comments`, `AuditView.vue`,
   `AuditOrgComments.vue`.
+
+### HU-AUD-04c — El auditor lee lo anotado por el evaluador
+> Como `AUDITOR` (o `PRISMA_ADMIN`), quiero ver en la auditoría los comentarios y observaciones de
+> quien respondió el cuestionario, para entender cada respuesta al revisarla.
+
+- La pantalla de Auditoría lista los comentarios por subcategoría y las observaciones por control,
+  rotulados «Evaluador», con nombre y fecha, en una sección junto a la de los comentarios del
+  responsable; la observación de cada control se repite junto a su dictamen. Se ven en cualquier
+  estado de la evaluación.
+- Solo lectura. El auditor solo accede a las organizaciones que tiene asignadas; del autor se muestra
+  el nombre, no el correo. Si no se puede saber quién escribió, dice «Autor no identificado».
+- **Implementado en:** `GET /api/evaluations/{id}/subcategory-comments`,
+  `GET /api/evaluations/{id}/response-observations`, `AuditView.vue`, `AuditEvaluatorNotes.vue`.
 
 ### HU-AUD-05 — Aprobar o devolver una evaluación auditada
 > Como `AUDITOR`/`PRISMA_ADMIN`, quiero, al terminar la revisión, aprobar la evaluación o

@@ -147,7 +147,7 @@ public class EvaluationSaveService {
         .findByEvaluationIdAndSubcategoryId(evaluationId, subcategoryId)
         .filter(c -> !strip(dto.comment()).isEmpty())
         .map(EvaluationSaveService::toCommentDto)
-        .orElseGet(() -> new SubcategoryCommentDto(subcategoryId, null, null, null));
+        .orElseGet(() -> new SubcategoryCommentDto(subcategoryId, null, null, null, null));
   }
 
   /** Al cambiar de estado no pueden quedar cambios autoguardados fuera de la bitácora. */
@@ -733,7 +733,11 @@ public class EvaluationSaveService {
 
   private static SubcategoryCommentDto toCommentDto(EvaluationSubcategoryComment c) {
     return new SubcategoryCommentDto(
-        c.getSubcategory().getId(), c.getComment(), id(c.getUpdatedBy()), c.getUpdatedAt());
+        c.getSubcategory().getId(),
+        c.getComment(),
+        id(c.getUpdatedBy()),
+        c.getUpdatedAt(),
+        name(c.getUpdatedBy()));
   }
 
   private static UUID id(User user) {

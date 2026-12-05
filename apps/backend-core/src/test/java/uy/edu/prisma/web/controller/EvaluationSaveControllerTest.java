@@ -136,7 +136,7 @@ class EvaluationSaveControllerTest {
     when(service.saveResponse(eq(id), any(SaveResponseDto.class)))
         .thenReturn(new EvaluationResponseDto(other, id, other, true, "obs", null, null));
     when(service.saveSubcategoryComment(eq(id), eq(other), any()))
-        .thenReturn(new SubcategoryCommentDto(other, "nota", null, null));
+        .thenReturn(new SubcategoryCommentDto(other, "nota", null, null, null));
 
     mvc.perform(
             post("/api/evaluations/{id}/responses", id)

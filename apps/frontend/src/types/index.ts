@@ -312,6 +312,16 @@ export interface SubcategoryComment {
   comment: string | null;
   updatedBy: string | null;
   updatedAt: string | null;
+  updatedByName?: string | null;
+}
+
+/** Observación de un control cargada al responder, con quién la escribió. */
+export interface ResponseObservation {
+  controlId: string;
+  observations: string;
+  /** `null` (igual que la fecha) cuando no se puede saber. */
+  authorName: string | null;
+  writtenAt: string | null;
 }
 
 /** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */

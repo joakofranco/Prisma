@@ -530,6 +530,7 @@ class EvaluationSaveServiceTest {
         service.saveSubcategoryComment(
             eval.getId(), subcategory.getId(), new SaveSubcategoryCommentDto("  nota  "));
     assertEquals("nota", created.comment());
+    assertEquals("Ana Pérez", created.updatedByName());
 
     SubcategoryCommentDto updated =
         service.saveSubcategoryComment(
@@ -540,6 +541,7 @@ class EvaluationSaveServiceTest {
         service.saveSubcategoryComment(
             eval.getId(), subcategory.getId(), new SaveSubcategoryCommentDto("   "));
     assertNull(deleted.comment());
+    assertNull(deleted.updatedByName());
     assertTrue(comments.isEmpty());
     verify(auditLog, times(3)).record(eq("SAVE_PROGRESS"), any(), any());
   }

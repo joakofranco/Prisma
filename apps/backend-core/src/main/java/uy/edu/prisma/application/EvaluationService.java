@@ -519,11 +519,13 @@ public class EvaluationService {
   }
 
   private SubcategoryCommentDto toSubcatCommentDto(EvaluationSubcategoryComment c) {
+    User author = c.getUpdatedBy();
     return new SubcategoryCommentDto(
         c.getSubcategory().getId(),
         c.getComment(),
-        c.getUpdatedBy() != null ? c.getUpdatedBy().getId() : null,
-        c.getUpdatedAt());
+        author != null ? author.getId() : null,
+        c.getUpdatedAt(),
+        author != null ? (author.getFirstName() + " " + author.getLastName()).trim() : null);
   }
 
   // ---- Maturity Calculation ----

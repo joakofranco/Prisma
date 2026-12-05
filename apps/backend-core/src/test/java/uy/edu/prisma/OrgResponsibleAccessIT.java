@@ -358,6 +358,29 @@ class OrgResponsibleAccessIT {
   }
 
   @Test
+  void theAuditorReadsTheEvaluatorsNotesWithTheirAuthorsName() throws Exception {
+    User auditor = user(UserRole.AUDITOR, ownOrganization);
+    jdbc.update("UPDATE prisma.evaluations SET status = 'IN_AUDIT' WHERE id = ?", evaluationId);
+
+    perform(auditor, get("/api/evaluations/{id}/response-observations", evaluationId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].controlId").value(controlId.toString()))
+        .andExpect(jsonPath("$[0].observations").value("Observación del evaluador"))
+        .andExpect(jsonPath("$[0].authorName").value("Persona INTERNAL_EVALUATOR"))
+        .andExpect(jsonPath("$[0].writtenAt").isNotEmpty())
+        .andExpect(jsonPath("$[0].email").doesNotExist());
+    perform(auditor, get("/api/evaluations/{id}/subcategory-comments", evaluationId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].comment").value("Comentario del evaluador"))
+        .andExpect(jsonPath("$[0].updatedByName").value("Persona INTERNAL_EVALUATOR"));
+    perform(outsider, get("/api/evaluations/{id}/response-observations", evaluationId))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/api/evaluations/{id}/response-observations", evaluationId))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
   void theAuditorCannotCreateEditOrDeleteComments() throws Exception {
     User auditor = user(UserRole.AUDITOR, ownOrganization);
     UUID commentId = createOwnComment();

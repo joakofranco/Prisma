@@ -8,6 +8,7 @@ import type {
   EvaluationResponse,
   EvaluationAuditCycleEvent,
   SubcategoryComment,
+  ResponseObservation,
   SaveProgressRequest,
   SaveProgressResult,
   ControlVerdict,
@@ -183,6 +184,12 @@ export const evaluationsService = {
   },
   getSubcategoryComments(evaluationId: string) {
     return apiClient.get<SubcategoryComment[]>(`/evaluations/${evaluationId}/subcategory-comments`);
+  },
+  /** Observaciones por control de quien respondió, con el nombre del autor. */
+  getResponseObservations(evaluationId: string) {
+    return apiClient.get<ResponseObservation[]>(
+      `/evaluations/${evaluationId}/response-observations`,
+    );
   },
   /** Comentarios propios del Responsable de Organización (no son los del evaluador). */
   getOrgComments(evaluationId: string) {

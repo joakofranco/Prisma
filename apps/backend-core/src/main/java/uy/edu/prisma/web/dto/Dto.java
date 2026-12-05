@@ -832,7 +832,16 @@ public class Dto {
 
   // Comentario por subcategoria de una evaluacion (RF-EVA-06). Un comentario vacio lo elimina.
   public record SubcategoryCommentDto(
-      UUID subcategoryId, String comment, UUID updatedBy, OffsetDateTime updatedAt) {}
+      UUID subcategoryId,
+      String comment,
+      UUID updatedBy,
+      OffsetDateTime updatedAt,
+      String updatedByName) {}
+
+  // Observación cargada en la respuesta de un control, con quién la escribió. Sin autor o fecha
+  // cuando no se puede saber. Solo el nombre: ni correo ni otros datos de la cuenta.
+  public record ResponseObservationDto(
+      UUID controlId, String observations, String authorName, OffsetDateTime writtenAt) {}
 
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
 

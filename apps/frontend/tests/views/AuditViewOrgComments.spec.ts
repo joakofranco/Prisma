@@ -17,6 +17,8 @@ const evaluationsService = vi.hoisted(() => ({
   createOrgComment: vi.fn(),
   updateOrgComment: vi.fn(),
   deleteOrgComment: vi.fn(),
+  getSubcategoryComments: vi.fn(() => Promise.resolve({ data: [] })),
+  getResponseObservations: vi.fn(() => Promise.resolve({ data: [] })),
 }));
 const catalogService = vi.hoisted(() => ({ getByVersion: vi.fn() }));
 

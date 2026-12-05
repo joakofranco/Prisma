@@ -24,6 +24,8 @@ const evaluationsService = vi.hoisted(() => ({
   getById: vi.fn(),
   getFlags: vi.fn(),
   getOrgComments: vi.fn(() => Promise.resolve({ data: [] })),
+  getSubcategoryComments: vi.fn(() => Promise.resolve({ data: [] })),
+  getResponseObservations: vi.fn(() => Promise.resolve({ data: [] })),
 }));
 const catalogService = vi.hoisted(() => ({ getByVersion: vi.fn() }));
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
