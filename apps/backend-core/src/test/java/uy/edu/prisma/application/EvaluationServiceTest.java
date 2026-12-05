@@ -332,7 +332,7 @@ class EvaluationServiceTest {
     CommunityProfile profile =
         CommunityProfile.builder().id(profileId).name("PYME").catalogVersion("5.0").build();
     when(orgRepo.findById(org.getId())).thenReturn(Optional.of(org));
-    when(profileRepo.findById(profileId)).thenReturn(Optional.of(profile));
+    when(profileRepo.findByIdForUse(profileId)).thenReturn(Optional.of(profile));
     when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateEvaluationDto dto = new CreateEvaluationDto("Nueva", org.getId(), "5.0", profileId);
@@ -348,7 +348,7 @@ class EvaluationServiceTest {
     CommunityProfile profile =
         CommunityProfile.builder().id(profileId).name("Otra Version").catalogVersion("4.0").build();
     when(orgRepo.findById(org.getId())).thenReturn(Optional.of(org));
-    when(profileRepo.findById(profileId)).thenReturn(Optional.of(profile));
+    when(profileRepo.findByIdForUse(profileId)).thenReturn(Optional.of(profile));
 
     CreateEvaluationDto dto = new CreateEvaluationDto("Nueva", org.getId(), "5.0", profileId);
 
@@ -512,6 +512,44 @@ class EvaluationServiceTest {
   }
 
   @Test
+  void approvingLocksTheRowOfTheProfileBeforeChangingTheStatus() {
+    CommunityProfile profile = CommunityProfile.builder().id(UUID.randomUUID()).build();
+    eval.setCommunityProfile(profile);
+    eval.setStatus(Evaluation.Status.IN_AUDIT);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(profileRepo.findByIdForUse(profile.getId()))
+        .thenAnswer(
+            inv -> {
+              assertEquals(Evaluation.Status.IN_AUDIT, eval.getStatus());
+              return Optional.of(profile);
+            });
+
+    service.updateStatus(eval.getId(), "APPROVED");
+
+    verify(profileRepo).findByIdForUse(profile.getId());
+  }
+
+  @Test
+  void anApprovedEvaluationCannotBeReopenedNorChangeItsProfile() {
+    eval.setStatus(Evaluation.Status.APPROVED);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+
+    for (Evaluation.Status target : Evaluation.Status.values()) {
+      if (target != Evaluation.Status.ARCHIVED) {
+        assertThrows(
+            uy.edu.prisma.domain.exception.InvalidRequestException.class,
+            () -> service.updateStatus(eval.getId(), target.name()),
+            target.name());
+      }
+    }
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> service.changeProfile(eval.getId(), null));
+    verify(evalRepo, never()).save(any());
+  }
+
+  @Test
   void updateStatusDoesNotSealWhenNotApproving() {
     when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -565,7 +603,7 @@ class EvaluationServiceTest {
     CommunityProfile p = profile(eval.getCatalogVersion());
     when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
     when(evalRepo.countResponses(id)).thenReturn(0L);
-    when(profileRepo.findById(p.getId())).thenReturn(Optional.of(p));
+    when(profileRepo.findByIdForUse(p.getId())).thenReturn(Optional.of(p));
     when(evalRepo.save(eval)).thenReturn(eval);
 
     service.changeProfile(id, p.getId());
@@ -587,7 +625,7 @@ class EvaluationServiceTest {
     service.changeProfile(id, null);
 
     assertNull(eval.getCommunityProfile());
-    verify(profileRepo, never()).findById(any());
+    verify(profileRepo, never()).findByIdForUse(any());
   }
 
   @Test
@@ -620,7 +658,7 @@ class EvaluationServiceTest {
     CommunityProfile other = profile("9.9");
     when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
     when(evalRepo.countResponses(id)).thenReturn(0L);
-    when(profileRepo.findById(other.getId())).thenReturn(Optional.of(other));
+    when(profileRepo.findByIdForUse(other.getId())).thenReturn(Optional.of(other));
 
     assertThrows(
         uy.edu.prisma.domain.exception.InvalidRequestException.class,
@@ -1115,6 +1153,45 @@ class EvaluationServiceTest {
     assertEquals(1, dto.missingControls().size());
     assertEquals(c2.getId(), dto.missingControls().get(0).id());
     assertEquals("UNANSWERED", dto.missingControls().get(0).status());
+  }
+
+  @Test
+  void getResultsUsesTheProfileTarget() {
+    SubGraph graph = buildSubgraph();
+    CatalogControl c1 = controlAtLevel(graph, 1);
+    CatalogControl c2 = controlAtLevel(graph, 2);
+    MaturityResult result =
+        MaturityResult.builder()
+            .id(UUID.randomUUID())
+            .evaluation(eval)
+            .subcategoryId(graph.subcategory().getId())
+            .currentLevel(0)
+            .targetLevel(2)
+            .gap(2)
+            .build();
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(matRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(result));
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of(c1)).build());
+    MaturityResultDto required = service.getResults(eval.getId()).get(0);
+
+    assertEquals(1, required.targetLevel());
+    assertEquals(1, required.gap());
+    assertEquals(1, required.nextLevel());
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of()).build());
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+    MaturityResultDto notRequired = service.getResults(eval.getId()).get(0);
+
+    assertNull(notRequired.targetLevel());
+    assertNull(notRequired.gap());
+    assertNull(notRequired.nextLevel());
+    assertTrue(notRequired.missingControls().isEmpty());
+    // Lo guardado no se reescribe al leer.
+    assertEquals(2, result.getTargetLevel());
   }
 
   @Test

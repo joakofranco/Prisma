@@ -10,13 +10,14 @@
           Brechas por subcategoría
         </h2>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Agrupadas por función, categoría y subcategoría: nivel actual, próximo nivel objetivo y
-          los controles del perfil que faltan para alcanzarlo.
+          Agrupadas por función, categoría y subcategoría: nivel actual, próximo nivel (sin pasar
+          del objetivo) y los controles del perfil que faltan para alcanzarlo.
         </p>
       </div>
       <div class="flex flex-col items-end gap-1 shrink-0">
         <p class="text-xs text-slate-500 dark:text-slate-400" data-test="gap-summary">
           {{ rows.length }} con brecha · {{ noGap }} sin brecha
+          <template v-if="notRequired > 0"> · {{ notRequired }} sin exigir</template>
         </p>
         <button
           v-if="rows.length > 0"
@@ -231,6 +232,7 @@
     gapTree,
     levelPriority,
     missingLabel,
+    notRequiredCount,
     statusLabel,
     suggestedAction,
     withoutGapCount,
@@ -259,6 +261,7 @@
   const rows = computed(() => gapRows(props.results));
   const tree = computed(() => gapTree(rows.value));
   const noGap = computed(() => withoutGapCount(props.results));
+  const notRequired = computed(() => notRequiredCount(props.results));
 
   const expanded = ref<Set<string>>(new Set());
 

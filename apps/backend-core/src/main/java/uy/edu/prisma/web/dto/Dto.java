@@ -663,9 +663,17 @@ public class Dto {
   // ---- Community Profiles ----
   // Subconjunto curado de controles del catálogo para un sector/comunidad (p.ej. "Gobierno",
   // "PYME"). El summary no trae los controlIds (para no pesar en el selector de "Nueva
-  // Evaluación"); el detalle sí, para la pantalla de edición.
+  // Evaluación"); el detalle sí, para la pantalla de edición. `locked`: lo usa una evaluación
+  // aprobada, así que solo admite editar la descripción y no se puede eliminar. `inUse`: lo usa
+  // alguna evaluación, así que no se le puede cambiar la versión de catálogo.
   public record CommunityProfileSummaryDto(
-      UUID id, String name, String description, String catalogVersion, int controlCount) {}
+      UUID id,
+      String name,
+      String description,
+      String catalogVersion,
+      int controlCount,
+      boolean locked,
+      boolean inUse) {}
 
   public record CommunityProfileDto(
       UUID id,
@@ -673,7 +681,9 @@ public class Dto {
       String description,
       String catalogVersion,
       Set<UUID> controlIds,
-      OffsetDateTime createdAt) {
+      OffsetDateTime createdAt,
+      boolean locked,
+      boolean inUse) {
     public CommunityProfileDto {
       controlIds = controlIds == null ? Set.of() : Set.copyOf(controlIds);
     }
@@ -809,6 +819,10 @@ public class Dto {
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
 
   // ---- Maturity Result ----
+  /**
+   * Resultado de una subcategoría. {@code targetLevel} y {@code gap} dependen del perfil de la
+   * evaluación; ambos {@code null} = «No exigido» por el perfil.
+   */
   public record MaturityResultDto(
       UUID functionId,
       String functionName,
@@ -979,7 +993,8 @@ public class Dto {
 
   /**
    * Nivel de una subcategoría en A y en B. {@code levelA} o {@code levelB} null = está en una sola
-   * evaluación (perfiles distintos): sin delta.
+   * evaluación (perfiles distintos): sin delta. {@code targetLevel}: el objetivo según el perfil de
+   * B (el de A si solo está en A); null = «No exigido».
    */
   public record SubcategoryDeltaDto(
       UUID subcategoryId,

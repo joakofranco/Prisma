@@ -209,13 +209,16 @@ class ControllersMockMvcTest {
   void communityProfilesList() throws Exception {
     when(communityProfileService.listByVersion("5.0"))
         .thenReturn(
-            List.of(new CommunityProfileSummaryDto(UUID.randomUUID(), "PYME", "desc", "5.0", 6)));
+            List.of(
+                new CommunityProfileSummaryDto(
+                    UUID.randomUUID(), "PYME", "desc", "5.0", 6, true, true)));
 
     communityProfiles
         .perform(get("/api/community-profiles").param("catalogVersion", "5.0"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].name").value("PYME"))
-        .andExpect(jsonPath("$[0].controlCount").value(6));
+        .andExpect(jsonPath("$[0].controlCount").value(6))
+        .andExpect(jsonPath("$[0].locked").value(true));
   }
 
   @Test
@@ -224,7 +227,14 @@ class ControllersMockMvcTest {
     when(communityProfileService.getById(id))
         .thenReturn(
             new CommunityProfileDto(
-                id, "PYME", "desc", "5.0", java.util.Set.of(UUID.randomUUID()), null));
+                id,
+                "PYME",
+                "desc",
+                "5.0",
+                java.util.Set.of(UUID.randomUUID()),
+                null,
+                false,
+                false));
 
     communityProfiles
         .perform(get("/api/community-profiles/{id}", id))
@@ -238,7 +248,8 @@ class ControllersMockMvcTest {
     UUID controlId = UUID.randomUUID();
     when(communityProfileService.create(any(CreateCommunityProfileDto.class)))
         .thenReturn(
-            new CommunityProfileDto(id, "PYME", "desc", "5.0", java.util.Set.of(controlId), null));
+            new CommunityProfileDto(
+                id, "PYME", "desc", "5.0", java.util.Set.of(controlId), null, false, false));
 
     communityProfiles
         .perform(

@@ -50,8 +50,13 @@ export function gapTree(rows: MaturityResult[]): GapFunctionGroup[] {
   return [...functions.values()];
 }
 
+/** Las exigidas por el perfil que no tienen brecha. */
 export function withoutGapCount(results: MaturityResult[]): number {
-  return results.length - gapRows(results).length;
+  return results.length - notRequiredCount(results) - gapRows(results).length;
+}
+
+export function notRequiredCount(results: MaturityResult[]): number {
+  return results.filter((r) => r.targetLevel === null).length;
 }
 
 export function levelPriority(level: number): ImprovementPlan['priority'] {

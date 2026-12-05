@@ -17,6 +17,7 @@ import org.mockito.quality.Strictness;
 import uy.edu.prisma.domain.entity.AuditControlVerdict;
 import uy.edu.prisma.domain.entity.AuditObservation;
 import uy.edu.prisma.domain.entity.CatalogCategory;
+import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogFunction;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.Evaluation;
@@ -28,6 +29,7 @@ import uy.edu.prisma.domain.exception.ConflictException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.AuditControlVerdictRepository;
 import uy.edu.prisma.domain.repository.AuditObservationRepository;
+import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogSubcategoryRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
@@ -46,6 +48,7 @@ class ReportServiceTest {
   @Mock private AuditControlVerdictRepository verdictRepo;
   @Mock private ImprovementPlanRepository planRepo;
   @Mock private CatalogSubcategoryRepository subcategoryRepo;
+  @Mock private CatalogControlRepository controlRepo;
 
   private ReportService service;
   private Evaluation eval;
@@ -62,7 +65,8 @@ class ReportServiceTest {
             currentUser,
             verdictRepo,
             planRepo,
-            subcategoryRepo);
+            subcategoryRepo,
+            controlRepo);
     eval =
         Evaluation.builder()
             .id(UUID.randomUUID())
@@ -1251,5 +1255,217 @@ class ReportServiceTest {
     assertTrue(text.contains("Ana (antes: Bruno)"));
     assertTrue(text.contains("Cumplimiento contra la fecha original"));
     assertTrue(text.contains("Corrimiento de la fecha límite (días)"));
+  }
+
+  // ---- Objetivo y brecha según el perfil ----
+
+  /**
+   * Tres subcategorías guardadas con el objetivo del marco (4). El perfil pide el nivel 1 de las
+   * dos primeras («Respaldos», sin cumplir; «Accesos», cumplida) y nada de «Bitácoras».
+   */
+  private void withProfileData() {
+    CatalogCategory category =
+        CatalogCategory.builder()
+            .id(UUID.randomUUID())
+            .code("PR.DS")
+            .name("Datos")
+            .function_(CatalogFunction.builder().id(UUID.randomUUID()).name("Proteger").build())
+            .build();
+    List<CatalogControl> controls = new java.util.ArrayList<>();
+    List<MaturityResult> results = new java.util.ArrayList<>();
+    java.util.Set<CatalogControl> inProfile = new java.util.HashSet<>();
+    for (String name : List.of("Respaldos", "Accesos", "Bitácoras")) {
+      CatalogSubcategory sub =
+          CatalogSubcategory.builder().id(UUID.randomUUID()).name(name).category(category).build();
+      CatalogControl low = catalogControl(sub, 1);
+      controls.add(low);
+      controls.add(catalogControl(sub, 4));
+      if (!"Bitácoras".equals(name)) {
+        inProfile.add(low);
+      }
+      int current = "Accesos".equals(name) ? 1 : 0;
+      results.add(
+          MaturityResult.builder()
+              .functionId(category.getFunction_().getId())
+              .functionName("Proteger")
+              .categoryId(category.getId())
+              .categoryName("Datos")
+              .subcategoryId(sub.getId())
+              .subcategoryName(name)
+              .currentLevel(current)
+              .targetLevel(4)
+              .gap(4 - current)
+              .build());
+    }
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder()
+            .id(UUID.randomUUID())
+            .name("Mínimo")
+            .controls(inProfile)
+            .build());
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(controls);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(matRepo.findByEvaluationId(eval.getId())).thenReturn(results);
+  }
+
+  private static CatalogControl catalogControl(CatalogSubcategory sub, int level) {
+    return CatalogControl.builder()
+        .id(UUID.randomUUID())
+        .targetLevel(level)
+        .subcategories(java.util.Set.of(sub))
+        .build();
+  }
+
+  @Test
+  void theExcelUsesTheProfileTargetAndMarksWhatTheProfileDoesNotRequire() throws Exception {
+    withProfileData();
+
+    try (var wb =
+        new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+            new java.io.ByteArrayInputStream(service.generateExcel(eval.getId())))) {
+      var detail = wb.getSheet("Detalle de Madurez");
+      // Respaldos: objetivo 1, brecha 1.
+      assertEquals(1, detail.getRow(1).getCell(4).getNumericCellValue());
+      assertEquals(1, detail.getRow(1).getCell(5).getNumericCellValue());
+      // Accesos: objetivo 1, ya alcanzado.
+      assertEquals(0, detail.getRow(2).getCell(5).getNumericCellValue());
+      // Bitácoras: el perfil no la pide.
+      assertEquals("No exigido", detail.getRow(3).getCell(4).getStringCellValue());
+      assertEquals("—", detail.getRow(3).getCell(5).getStringCellValue());
+
+      // La brecha promedio es sobre las dos exigidas: (1 + 0) / 2.
+      var summary = wb.getSheet("Resumen");
+      assertEquals(String.format("%.1f niveles", 0.5), summaryValue(summary, "Brecha Promedio"));
+      assertEquals("1 de 1", summaryValue(summary, "Funciones con Brecha"));
+      assertEquals("Mínimo", summaryValue(summary, "Objetivo según perfil"));
+      assertEquals("1", summaryValue(summary, "Subcategorías no exigidas"));
+    }
+  }
+
+  private static String summaryValue(org.apache.poi.ss.usermodel.Sheet sheet, String label) {
+    for (org.apache.poi.ss.usermodel.Row row : sheet) {
+      if (row.getCell(0) != null && label.equals(row.getCell(0).getStringCellValue())) {
+        return row.getCell(1).getStringCellValue();
+      }
+    }
+    return null;
+  }
+
+  @Test
+  void theFinalAndExecutivePdfsExplainTheProfileTarget() throws Exception {
+    withProfileData();
+
+    String finalText = allText(service.generatePdf(eval.getId())).replaceAll("\\s+", " ");
+    String executive = allText(service.generateExecutivePdf(eval.getId())).replaceAll("\\s+", " ");
+
+    assertTrue(finalText.contains("No exigido"), finalText);
+    for (String text : List.of(finalText, executive)) {
+      assertTrue(text.contains("Objetivo según el perfil «Mínimo»"), text);
+      assertTrue(text.contains("1 subcategoría no exigida queda fuera"), text);
+      assertTrue(text.contains(String.format("%.1f niveles", 0.5)), text);
+    }
+    String topGaps = executive.substring(executive.indexOf("Principales Brechas"));
+    assertTrue(topGaps.contains("Respaldos"), topGaps);
+    assertFalse(topGaps.contains("Bitácoras"), topGaps);
+  }
+
+  @Test
+  void aSubcategoryTheProfileDoesNotRequireIsNeverMissingEvidence() throws Exception {
+    withProfileData();
+    eval.setStatus(Evaluation.Status.IN_AUDIT);
+
+    try (var wb =
+        new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+            new java.io.ByteArrayInputStream(service.generatePreliminaryExcel(eval.getId())))) {
+      var sheet = wb.getSheet("Evidencias Faltantes");
+      assertEquals(1, sheet.getLastRowNum());
+      assertEquals("Proteger › Respaldos", sheet.getRow(1).getCell(0).getStringCellValue());
+    }
+  }
+
+  /**
+   * Cuatro subcategorías en tres funciones. «Proteger» tiene dos, una con brecha; «Detectar», una
+   * cumplida; «Recuperar», una que el perfil no pide (salvo sin perfil, donde tiene brecha).
+   */
+  private void withThreeFunctions(boolean withProfile) {
+    List<CatalogControl> controls = new java.util.ArrayList<>();
+    List<MaturityResult> results = new java.util.ArrayList<>();
+    java.util.Set<CatalogControl> inProfile = new java.util.HashSet<>();
+    java.util.Map<String, CatalogCategory> categories = new java.util.HashMap<>();
+    for (String[] row :
+        new String[][] {
+          {"Proteger", "Respaldos", "0"},
+          {"Proteger", "Accesos", "1"},
+          {"Detectar", "Monitoreo", "1"},
+          {"Recuperar", "Restauración", "0"}
+        }) {
+      CatalogCategory category =
+          categories.computeIfAbsent(
+              row[0],
+              name ->
+                  CatalogCategory.builder()
+                      .id(UUID.randomUUID())
+                      .code(name)
+                      .name(name)
+                      .function_(CatalogFunction.builder().id(UUID.randomUUID()).name(name).build())
+                      .build());
+      CatalogSubcategory sub =
+          CatalogSubcategory.builder()
+              .id(UUID.randomUUID())
+              .name(row[1])
+              .category(category)
+              .build();
+      CatalogControl control = catalogControl(sub, 1);
+      controls.add(control);
+      if (!"Recuperar".equals(row[0])) {
+        inProfile.add(control);
+      }
+      int current = Integer.parseInt(row[2]);
+      results.add(
+          MaturityResult.builder()
+              .functionId(category.getFunction_().getId())
+              .functionName(row[0])
+              .categoryId(category.getId())
+              .categoryName(row[0])
+              .subcategoryId(sub.getId())
+              .subcategoryName(row[1])
+              .currentLevel(current)
+              .targetLevel(1)
+              .gap(1 - current)
+              .build());
+    }
+    eval.setCommunityProfile(
+        withProfile
+            ? uy.edu.prisma.domain.entity.CommunityProfile.builder()
+                .id(UUID.randomUUID())
+                .name("Mínimo")
+                .controls(inProfile)
+                .build()
+            : null);
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(controls);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(matRepo.findByEvaluationId(eval.getId())).thenReturn(results);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({"true, 1 de 2", "false, 2 de 3"})
+  void functionsWithGapAreCountedOverTheFunctionsThatRequireSomething(
+      boolean withProfile, String expected) throws Exception {
+    withThreeFunctions(withProfile);
+
+    try (var wb =
+        new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+            new java.io.ByteArrayInputStream(service.generateExcel(eval.getId())))) {
+      assertEquals(expected, summaryValue(wb.getSheet("Resumen"), "Funciones con Brecha"));
+    }
+    for (byte[] pdf :
+        List.of(service.generatePdf(eval.getId()), service.generateExecutivePdf(eval.getId()))) {
+      String text = allText(pdf).replaceAll("\\s+", " ");
+      assertTrue(text.contains("FUNCIONES CON BRECHA " + expected), text);
+    }
+    eval.setStatus(Evaluation.Status.IN_AUDIT);
+    String preliminary =
+        allText(service.generatePreliminaryPdf(eval.getId())).replaceAll("\\s+", " ");
+    assertTrue(preliminary.contains("FUNCIONES CON BRECHA " + expected), preliminary);
   }
 }

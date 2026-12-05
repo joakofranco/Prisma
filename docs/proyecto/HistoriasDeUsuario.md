@@ -257,6 +257,16 @@ multi-tenant en cada capa.
   [`mapeo-jpa.md`](../arquitectura/mapeo-jpa.md)). Esto cubre lo que RF-ORG-02 llama «perfil de organización», con
   la diferencia de que la clasificación se decide en cada evaluación.
 
+### HU-PERF-03 — Conservar los perfiles de las evaluaciones aprobadas
+> Como `PRISMA_ADMIN`, quiero que un perfil usado por una evaluación aprobada no se pueda modificar
+> ni eliminar, para que sus reportes sigan mostrando lo que se aprobó.
+
+- **Criterios:** cuentan las evaluaciones aprobadas y las archivadas que lo habían sido. Solo se puede
+  editar la descripción. Para cambiar los controles se crea otro perfil, partiendo de ese.
+- Un perfil usado por cualquier evaluación, aprobada o no, no cambia de versión de catálogo.
+- **Implementado en:** `CommunityProfileService`, `EvaluationService.updateStatus`,
+  `CommunityProfilesView.vue`.
+
 ---
 
 ## 6. Evaluaciones — ciclo de vida y autoevaluación

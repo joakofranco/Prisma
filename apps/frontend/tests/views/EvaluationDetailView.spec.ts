@@ -118,6 +118,34 @@ describe('EvaluationDetailView: filtro por función (RF-VIZ-05)', () => {
     communityProfilesService.getAll.mockResolvedValue({ data: [] });
   });
 
+  it('con perfil muestra «No exigido» sin brecha y explica el objetivo', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: {
+        id: 'eval-1',
+        name: 'E',
+        status: 'IN_PROGRESS',
+        catalogVersion: '5.0',
+        communityProfileId: 'p1',
+        communityProfileName: 'Básico',
+        organizationName: 'Org',
+      },
+    });
+    evaluationsService.getResults.mockResolvedValue({
+      data: [
+        result('gv', 'Gobernar', 's1'),
+        { ...result('gv', 'Gobernar', 's2'), targetLevel: null, gap: null },
+      ],
+    });
+    const wrapper = await mountView();
+
+    await chooseFunction('Gobernar');
+
+    expect(wrapper.text()).toContain('1/4 (Objetivo: 2)');
+    expect(wrapper.text()).toContain('1/4 (No exigido)');
+    expect(wrapper.text().match(/Brecha: /g)).toHaveLength(1);
+    expect(wrapper.get('[data-testid="target-note"]').text()).toContain('no exigidas: 1');
+  });
+
   it('sin filtro muestra todas las funciones', async () => {
     const wrapper = await mountView();
 

@@ -114,11 +114,25 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 
 | Método | Path | Rol | Notas |
 |---|---|---|---|
-| GET | `/` | cualquiera autenticado | catálogo de referencia compartido, no por tenant |
-| GET | `/{id}` | cualquiera autenticado | incluye `controlIds` (el resumen de la lista no) |
+| GET | `/` | cualquiera autenticado | catálogo de referencia compartido, no por tenant. Cada perfil trae `locked` e `inUse` |
+| GET | `/{id}` | cualquiera autenticado | incluye `controlIds` (el resumen de la lista no), `locked` e `inUse` |
 | POST | `/` | `PRISMA_ADMIN` | `controlIds` no puede ser vacío |
-| PUT | `/{id}` | `PRISMA_ADMIN` | — |
-| DELETE | `/{id}` | `PRISMA_ADMIN` | — |
+| PUT | `/{id}` | `PRISMA_ADMIN` | si lo usa alguna evaluación (`inUse`), `catalogVersion` debe venir igual; con el perfil bloqueado solo admite cambiar `description`: `name`, `catalogVersion` y `controlIds` deben venir iguales (409 si no) |
+| DELETE | `/{id}` | `PRISMA_ADMIN` | 409 si está bloqueado; 400 si lo usa cualquier otra evaluación |
+
+**Versión de catálogo de un perfil en uso (`inUse`).** Con cualquier evaluación que lo use, en el estado que sea,
+cambiar `catalogVersion` se rechaza (409, en `details.catalogVersion`): la evaluación conserva su versión y quedaría con
+un perfil de otra. Para otra versión se crea un perfil nuevo. Crear una evaluación con el perfil o asignárselo se
+serializa con la edición. Los desajustes que ya existieran en la base no se corrigen solos.
+
+**Perfil bloqueado (`locked`).** Lo está el perfil que usa al menos una evaluación `APPROVED`, o `ARCHIVED` después de
+haber sido aprobada (el mismo criterio que habilita el reporte final). El objetivo y la brecha se calculan al leer (ver
+«Nivel objetivo y brecha»), así que cambiar sus controles o su nombre cambiaría los reportes de esa evaluación. Una
+evaluación aprobada solo puede pasar a `ARCHIVED` y no admite cambio de perfil, por lo que el bloqueo no se levanta
+desde la aplicación. Para modificarlo se crea otro perfil (en la pantalla, «Nuevo Perfil» y «Partir de un perfil
+existente»). El bloqueo alcanza también a las evaluaciones sin aprobar que usan ese perfil: siguen igual, pero ya no se
+les puede cambiar su definición. La aprobación y la edición o el borrado del perfil se serializan con un bloqueo de
+fila. La regla es de la aplicación: no la imponen restricciones de la base ante SQL ejecutado a mano o migraciones.
 
 ## Evaluaciones — `/api/evaluations`
 
@@ -131,13 +145,26 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | — |
 | GET | `/{id}/responses` | cualquiera autenticado (con acceso a la organización) | — |
 | POST | `/{id}/responses` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{controlId, compliant, observations?}` — **rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` (`Evaluation.isSelfAssessmentEditable()`) |
-| GET | `/{id}/results` | cualquiera autenticado | resultados de madurez ya calculados (vacío si nunca se calculó). Cada fila trae además `nextLevel` (próximo nivel con controles del perfil pendientes, `null` si no hay brecha accionable) y `missingControls` (controles del perfil de nivel ≤ `nextLevel` sin respuesta «cumple», con `status` `NON_COMPLIANT` o `UNANSWERED`), calculados al vuelo con las respuestas actuales (RF-CALC-07) |
+| GET | `/{id}/results` | cualquiera autenticado | resultados de madurez ya calculados (vacío si nunca se calculó). Cada fila trae además `nextLevel` (próximo nivel con controles del perfil pendientes, `null` si no hay brecha accionable) y `missingControls` (controles del perfil de nivel ≤ `nextLevel` sin respuesta «cumple», con `status` `NON_COMPLIANT` o `UNANSWERED`), calculados al vuelo con las respuestas actuales (RF-CALC-07). `targetLevel` y `gap` dependen del perfil de la evaluación (ver «Nivel objetivo y brecha», debajo de esta tabla): `null` en ambos significa «No exigido». `nextLevel` nunca supera el objetivo |
 | GET | `/{id}/overview` | cualquiera autenticado (con acceso a la organización) | RF-EVA-04: estructura de la evaluación (función > categoría > subcategoría) podada al perfil comunitario de la evaluación, con descripción, requisitos MCU, controles por nivel (1-4) y `priority` (`ALTA`/`MEDIA`/`BAJA`, o `null`) de cada subcategoría. La prioridad se deriva de los perfiles oficiales del catálogo: `ALTA` si la subcategoría está en el perfil Básico, `MEDIA` si solo llega al Estándar, `BAJA` si solo llega al Avanzado; `null` si esos perfiles no existen. Sin perfil en la evaluación muestra el catálogo completo |
 | POST | `/{id}/calculate` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | recalcula madurez/brechas — idempotente, pisa el cálculo anterior |
 | PATCH | `/{id}/profile` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` | `{communityProfileId}` — cambia el perfil comunitario mientras la evaluación no comenzó; `null` vuelve al catálogo completo. Mismo límite por organización que `POST /` |
 | GET | `/deletable` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?ids=` — de los ids pedidos, los de las evaluaciones que se pueden eliminar ahora (accesibles y sin datos asociados) |
 | GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación |
 | PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{comment}` (hasta 5000 caracteres); vacío lo elimina |
+
+**Nivel objetivo y brecha.** Sin perfil comunitario, el objetivo de cada subcategoría es el máximo del marco. Con perfil,
+es el nivel más alto alcanzable cumpliendo **solo** los controles del perfil (los niveles son acumulativos; un perfil con
+todo el catálogo da el mismo objetivo que sin perfil). Una subcategoría sin ningún control del perfil es «No exigido»:
+`targetLevel` y `gap` van en `null`, no cuenta en las brechas ni en sus promedios y en los reportes se escribe así. El
+indicador «Funciones con brecha n de X» de los reportes cuenta en X solo las funciones con alguna subcategoría exigida. Si el
+perfil pide controles de la subcategoría pero no completa su primer nivel, el objetivo es `0`. El nivel actual y la
+madurez global no cambian. En los radares y en el objetivo promedio por función se promedia sobre las mismas
+subcategorías que el nivel actual (una no exigida suma 0). La regla se resuelve al leer
+(`maturity_results.target_level` y `gap` guardan los del marco completo), así que alcanza a las evaluaciones ya
+calculadas o aprobadas y a los reportes que se generen desde ahora; los PDF ya descargados no cambian. Se aplica en
+estos resultados, la comparación (objetivo del perfil de la evaluación B) y los reportes final, ejecutivo, técnico y
+preliminar.
 | GET | `/{id}/audit-trail` | cualquiera autenticado (con acceso a la organización) | historial de ciclos de auditoría de la evaluación (RF-AUD-10) |
 | GET | `/{evaluationId}/flags` | cualquiera autenticado (con acceso a la organización) | controles marcados para revisar |
 | PUT, DELETE | `/{evaluationId}/flags/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`, `AUDITOR` | marca o desmarca un control |

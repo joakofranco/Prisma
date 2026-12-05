@@ -183,9 +183,10 @@ public class EvaluationService {
     String catalogVersion = dto.catalogVersion() != null ? dto.catalogVersion() : "5.0";
     CommunityProfile profile = null;
     if (dto.communityProfileId() != null) {
+      // Con bloqueo: la versión que se valida no puede cambiar antes de guardar la evaluación.
       profile =
           profileRepo
-              .findById(dto.communityProfileId())
+              .findByIdForUse(dto.communityProfileId())
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -238,7 +239,7 @@ public class EvaluationService {
     if (profileId != null) {
       profile =
           profileRepo
-              .findById(profileId)
+              .findByIdForUse(profileId)
               .orElseThrow(() -> new ResourceNotFoundException("Perfil comunitario", profileId));
       if (!profile.getCatalogVersion().equals(eval.getCatalogVersion())) {
         throw new InvalidRequestException(
@@ -297,6 +298,12 @@ public class EvaluationService {
           "No se puede pasar de " + current + " a " + target + ": transición no permitida");
     }
     assertRoleCanTransitionTo(target);
+    if (target == Evaluation.Status.APPROVED && eval.getCommunityProfile() != null) {
+      // Desde la aprobación el perfil queda bloqueado (ver CommunityProfileService): se espera a un
+      // cambio en curso del perfil, y los que lleguen después esperan a que esta aprobación
+      // termine.
+      profileRepo.findByIdForUse(eval.getCommunityProfile().getId());
+    }
     eval.setStatus(target);
     if (target == Evaluation.Status.APPROVED) {
       sealApproval(eval);
@@ -604,9 +611,11 @@ public class EvaluationService {
 
     Map<UUID, List<CatalogControl>> controlsBySubcategory = new HashMap<>();
     Map<UUID, EvaluationResponse> responsesByControl = new HashMap<>();
-    Set<UUID> profileControlIds = null;
+    Set<UUID> profileControlIds = MaturityTargets.profileControlIds(eval);
+    List<CatalogControl> versionControls = List.of();
     if (!stored.isEmpty()) {
-      for (CatalogControl control : controlRepo.findByVersionOrdered(eval.getCatalogVersion())) {
+      versionControls = controlRepo.findByVersionOrdered(eval.getCatalogVersion());
+      for (CatalogControl control : versionControls) {
         for (CatalogSubcategory sub : control.effectiveSubcategories()) {
           controlsBySubcategory.computeIfAbsent(sub.getId(), k -> new ArrayList<>()).add(control);
         }
@@ -614,19 +623,16 @@ public class EvaluationService {
       for (EvaluationResponse r : respRepo.findByEvaluationId(evaluationId)) {
         responsesByControl.put(r.getControl().getId(), r);
       }
-      if (eval.getCommunityProfile() != null) {
-        profileControlIds =
-            eval.getCommunityProfile().getControls().stream()
-                .map(CatalogControl::getId)
-                .collect(Collectors.toSet());
-      }
     }
 
+    List<CatalogControl> catalog = versionControls;
     List<MaturityResultDto> results = new ArrayList<>();
-    for (MaturityResult m : stored) {
+    for (MaturityTargets.Result target : MaturityTargets.apply(eval, stored, () -> catalog)) {
+      MaturityResult m = target.stored();
       MaturityGapCalculator.Gap gap =
           MaturityGapCalculator.compute(
               m.getCurrentLevel(),
+              target.targetLevel(),
               controlsBySubcategory.getOrDefault(m.getSubcategoryId(), List.of()),
               responsesByControl,
               profileControlIds);
@@ -639,8 +645,8 @@ public class EvaluationService {
               m.getSubcategoryId(),
               m.getSubcategoryName(),
               m.getCurrentLevel(),
-              m.getTargetLevel(),
-              m.getGap(),
+              target.targetLevel(),
+              target.gap(),
               gap.nextLevel(),
               gap.missingControls()));
     }
