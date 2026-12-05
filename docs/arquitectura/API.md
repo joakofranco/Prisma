@@ -92,7 +92,7 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 |---|---|---|---|
 | PUT | `/profile` | cualquier rol autenticado | `{firstName, lastName}` — corrige el nombre de la cuenta propia (local + Keycloak); no incluye email |
 | PUT | `/password` | cualquier rol autenticado | `{currentPassword, newPassword}` — valida la actual contra Keycloak antes de aceptar la nueva |
-| POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña) y justo antes de desloguear, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
+| POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT`/`SESSION_TIMEOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña), justo antes de desloguear y, con `SESSION_TIMEOUT`, antes de cerrar la sesión por inactividad, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
 
 ## Catálogo MCU 5.0 — `/api/catalog`
 
@@ -142,16 +142,24 @@ fila. La regla es de la aplicación: no la imponen restricciones de la base ante
 | GET | `/{id}` | cualquiera autenticado | 403 fuera de tenant/organizaciones auditadas |
 | POST | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` | `{name, organizationId, catalogVersion, communityProfileId?}` — nace en `DRAFT`. Solo en una organización a la que el usuario accede (403 en otra; el evaluador general, sin organizaciones asignadas, accede a todas) |
 | PATCH | `/{id}/status` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR`, `AUDITOR` | `{status}` — **valida la transición** (tabla de estados válidos) y **qué rol puede dispararla**, no sólo que el rol pueda llamar al endpoint. Ver el ciclo de vida completo en el `README.md` y el detalle de reglas en [`Codigo.md`](Codigo.md) |
-| DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | — |
+| DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | solo evaluaciones sin datos (`409` si tiene). Quien no es administrador ni evaluador interno tampoco puede eliminar una con comentarios que no escribió (del evaluador o de otro responsable); `/deletable` aplica la misma regla |
 | GET | `/{id}/responses` | cualquiera autenticado (con acceso a la organización) | — |
-| POST | `/{id}/responses` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{controlId, compliant, observations?}` — **rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` (`Evaluation.isSelfAssessmentEditable()`) |
+| POST | `/{id}/save` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | guardado por lote de respuestas y comentarios (RF-EVA-07); ver «Guardado de la autoevaluación» abajo. **Rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` |
+| POST | `/{id}/responses` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | `{controlId, compliant, observations?}` — equivale a un guardado manual de una sola respuesta; **rechaza con 400** si la evaluación no está en `DRAFT`/`IN_PROGRESS`/`RETURNED` (`Evaluation.isSelfAssessmentEditable()`) |
 | GET | `/{id}/results` | cualquiera autenticado | resultados de madurez ya calculados (vacío si nunca se calculó). Cada fila trae además `nextLevel` (próximo nivel con controles del perfil pendientes, `null` si no hay brecha accionable) y `missingControls` (controles del perfil de nivel ≤ `nextLevel` sin respuesta «cumple», con `status` `NON_COMPLIANT` o `UNANSWERED`), calculados al vuelo con las respuestas actuales (RF-CALC-07). `targetLevel` y `gap` dependen del perfil de la evaluación (ver «Nivel objetivo y brecha», debajo de esta tabla): `null` en ambos significa «No exigido». `nextLevel` nunca supera el objetivo |
 | GET | `/{id}/overview` | cualquiera autenticado (con acceso a la organización) | RF-EVA-04: estructura de la evaluación (función > categoría > subcategoría) podada al perfil comunitario de la evaluación, con descripción, requisitos MCU, controles por nivel (1-4) y `priority` (`ALTA`/`MEDIA`/`BAJA`, o `null`) de cada subcategoría. La prioridad se deriva de los perfiles oficiales del catálogo: `ALTA` si la subcategoría está en el perfil Básico, `MEDIA` si solo llega al Estándar, `BAJA` si solo llega al Avanzado; `null` si esos perfiles no existen. Sin perfil en la evaluación muestra el catálogo completo |
 | POST | `/{id}/calculate` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | recalcula madurez/brechas — idempotente, pisa el cálculo anterior |
 | PATCH | `/{id}/profile` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` | `{communityProfileId}` — cambia el perfil comunitario mientras la evaluación no comenzó; `null` vuelve al catálogo completo. Mismo límite por organización que `POST /` |
 | GET | `/deletable` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?ids=` — de los ids pedidos, los de las evaluaciones que se pueden eliminar ahora (accesibles y sin datos asociados) |
-| GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación |
-| PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | `{comment}` (hasta 5000 caracteres); vacío lo elimina |
+| GET | `/{id}/subcategory-comments` | cualquiera autenticado (con acceso a la organización) | comentarios por subcategoría de la evaluación: `[{subcategoryId, comment, updatedBy, updatedByName, updatedAt}]` (`updatedByName`: nombre y apellido del autor, `null` si no se conoce) |
+| GET | `/{id}/response-observations` | cualquiera autenticado (con acceso a la organización) | observaciones por control cargadas al responder: `[{controlId, observations, authorName, writtenAt}]`, solo controles con texto; ver «Anotaciones del evaluador» abajo |
+| PUT | `/{id}/subcategory-comments/{subcategoryId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR` | `{comment}` (hasta 5000 caracteres); vacío lo elimina. Equivale a un guardado manual de un solo comentario |
+| GET | `/{id}/org-comments` | cualquiera autenticado (con acceso a la organización) | comentarios propios del Responsable de Organización: `[{id, controlId, subcategoryId, comment, authorName, createdAt, updatedAt, mine}]`; ver «Comentarios del responsable» abajo |
+| POST | `/{id}/org-comments` | `ORG_RESPONSIBLE` | `{controlId | subcategoryId, comment}` (exactamente un destino; texto de 1 a 5000 caracteres). Responde `201` |
+| PUT, DELETE | `/{id}/org-comments/{commentId}` | `ORG_RESPONSIBLE`, solo el autor | `{comment}` en el `PUT`. `403` si el comentario es de otra persona; `404` si no es de esa evaluación |
+| GET | `/{id}/audit-trail` | cualquiera autenticado (con acceso a la organización) | historial de ciclos de auditoría de la evaluación (RF-AUD-10) |
+| GET | `/{evaluationId}/flags` | cualquiera autenticado (con acceso a la organización) | controles marcados para revisar |
+| PUT, DELETE | `/{evaluationId}/flags/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`, `AUDITOR` | marca o desmarca un control |
 
 **Nivel objetivo y brecha.** Sin perfil comunitario, el objetivo de cada subcategoría es el máximo del marco. Con perfil,
 es el nivel más alto alcanzable cumpliendo **solo** los controles del perfil (los niveles son acumulativos; un perfil con
@@ -165,9 +173,85 @@ subcategorías que el nivel actual (una no exigida suma 0). La regla se resuelve
 calculadas o aprobadas y a los reportes que se generen desde ahora; los PDF ya descargados no cambian. Se aplica en
 estos resultados, la comparación (objetivo del perfil de la evaluación B) y los reportes final, ejecutivo, técnico y
 preliminar.
-| GET | `/{id}/audit-trail` | cualquiera autenticado (con acceso a la organización) | historial de ciclos de auditoría de la evaluación (RF-AUD-10) |
-| GET | `/{evaluationId}/flags` | cualquiera autenticado (con acceso a la organización) | controles marcados para revisar |
-| PUT, DELETE | `/{evaluationId}/flags/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`, `AUDITOR` | marca o desmarca un control |
+
+### Guardado de la autoevaluación
+
+`POST /api/evaluations/{id}/save`
+
+```json
+{
+  "mode": "AUTO | MANUAL",
+  "responses": [
+    { "controlId": "uuid", "compliant": true, "observations": "",
+      "expected": [{ "answered": false, "compliant": false, "observations": null }],
+      "noteOnly": false }
+  ],
+  "subcategoryComments": [{ "subcategoryId": "uuid", "comment": "texto", "expected": [""] }]
+}
+```
+
+Respuesta: `{ "changed": 1, "auditEntryRecorded": true, "conflicts": [], "synced": [] }`.
+
+- Admite hasta 2000 respuestas y 500 comentarios, en una sola transacción.
+- Lo que llega igual a lo guardado no se escribe: no cambia autor ni fecha.
+- `expected` son los valores del servidor sobre los que el cliente puede escribir. Si el actual no es
+  ninguno de ellos ni el nuevo, el ítem no se guarda y vuelve en `conflicts` (con el valor actual,
+  quién lo cambió y cuándo); el resto del lote se guarda. Sin `expected` no se controla.
+- Cada cambio queda en la tabla `prisma.evaluation_change_history` (V49), que alimenta la gráfica de
+  avance junto con las entradas `SAVE_RESPONSE` anteriores.
+- `AUTO` (autoguardado) no deja entrada en la bitácora. `MANUAL` deja **una** entrada
+  `SAVE_PROGRESS` con el cambio neto de todo lo que todavía no figuraba en ninguna (incluido lo
+  autoguardado, de cualquier usuario); sin cambios netos no hay entrada. Los cambios pendientes
+  también se registran al cambiar el estado o eliminar la evaluación. El detalle no incluye el texto
+  de observaciones ni comentarios.
+- **Marca automática (RF-EVA-05):** en cada Requisito alcanzado por el lote, los controles de nivel
+  superior al primero con «No cumple» quedan en «No cumple» (`automatic: true`) en la misma
+  transacción; cuando la regla deja de alcanzarlos recuperan la respuesta que había dado una persona,
+  con su autor y fecha, o vuelven a quedar sin respuesta. El cliente envía solo respuestas propias:
+  `expected` se compara contra ellas, no contra la marca. `noteOnly: true` guarda la observación de
+  un control marcado que no tiene respuesta propia. La regla no se aplica si nada cambió, ni en
+  `POST /{id}/responses`, que guarda exactamente lo recibido.
+- `synced` lista los controles que quedaron (o dejaron de estar) marcados:
+  `{controlId, response | null, replacedAnswerOf}`; `replacedAnswerOf` nombra a otra persona cuyo
+  «Cumple» quedó reemplazado.
+- `GET /{id}/responses` agrega `automatic` y `ownCompliant` (`null` = sin respuesta propia);
+  `compliant` sigue siendo el valor que usa el cálculo.
+
+### Anotaciones del evaluador
+
+`GET /api/evaluations/{id}/response-observations` y `GET /api/evaluations/{id}/subcategory-comments`
+son lo que la pantalla de Auditoría muestra, en solo lectura y rotulado «Evaluador». Del autor se
+informa solo el nombre y apellido (aunque la cuenta esté deshabilitada), nunca el correo.
+
+- En `response-observations`, `authorName` y `writtenAt` salen del historial de cambios
+  (`prisma.evaluation_change_history`): quién dejó el texto vigente y cuándo, aunque después otra
+  persona haya cambiado solo el «Cumple».
+- Si el historial no lo registra (datos anteriores a él) se usa el autor de la respuesta, que en esos
+  datos puede ser el de la última vez que se guardó. En un control con marca automática y sin
+  respuesta propia ni historial, ambos van en `null`; también `authorName` si el usuario ya no existe.
+- Limitación con datos anteriores: lo que un Responsable de Organización haya escrito en esos campos
+  cuando todavía podía responder el cuestionario se muestra también bajo el rótulo «Evaluador».
+- Se leen en cualquier estado de la evaluación y con el mismo alcance por organización que las
+  respuestas.
+
+### Comentarios del responsable
+
+El Responsable de Organización no responde controles ni escribe observaciones o comentarios del
+evaluador (`/save`, `/responses` y `/subcategory-comments` le responden `403`). Sus comentarios son
+propios, por control o por subcategoría, y se guardan aparte (`prisma.evaluation_org_comments`, V51),
+con el nombre del autor y la fecha.
+
+- Se crean, editan y eliminan solo en `DRAFT`/`IN_PROGRESS`/`RETURNED` (en otro estado, `400`). Se
+  leen en cualquier estado.
+- Los lee quien tiene la organización de la evaluación entre las suyas, además de `PRISMA_ADMIN` y el
+  evaluador sin organización; fuera de eso, `403`. El `AUDITOR` los ve en la pantalla de Auditoría en
+  solo lectura (por subcategoría y por control, y junto a cada control del dictamen) y no puede
+  crearlos, editarlos ni eliminarlos (`403`). No aparecen en los reportes.
+- El control tiene que ser del catálogo y del perfil de la evaluación; la subcategoría, del catálogo.
+- Cada alta, edición o baja deja una entrada en la bitácora (`ORG_COMMENT_ADDED`,
+  `ORG_COMMENT_UPDATED`, `ORG_COMMENT_DELETED`), sin el texto.
+- No cuentan como respuestas: no entran en `evaluation_change_history`, en la gráfica de avance ni en
+  el cálculo de madurez. Las marcas «para revisar» tampoco.
 
 ### Ciclo de vida — transiciones válidas
 
@@ -196,9 +280,11 @@ importar el rol que normalmente le correspondería.
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/allowed-formats` | cualquiera autenticado | reglas de carga vigentes: `{ allowedExtensions: ["pdf", "zip", ...], maxSizeBytes }`, con las extensiones sin punto. Salen de `prisma.evidence.allowed-extensions` y `prisma.evidence.max-size` (variables `EVIDENCE_ALLOWED_EXTENSIONS` y `EVIDENCE_MAX_SIZE`); la pantalla la usa para el selector y para avisar antes de enviar |
-| GET | `/evaluation/{evaluationId}` | cualquiera autenticado | lista las evidencias; no entrega enlaces de descarga. Cada una trae `canDelete`: si quien consulta puede eliminarla según RF-EVI-08 (no considera el estado de la evaluación) |
-| POST | `/` (multipart) | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | form-data `evaluationId`, `controlId?`, `description?`, `file`; **antes de guardar, el archivo se analiza con ClamAV** (RNF-09): si tiene malware responde **422** con `code=MALWARE_DETECTED` y la firma en `details.signature`, y no se guarda. **Si el antivirus no responde, el archivo se guarda en cuarentena** (`scanStatus=QUARANTINED` en la respuesta y en el listado): no se puede descargar (409) ni reindexar (409) y no se indexa en el asistente de IA hasta que una tarea programada lo reanalice y lo libere (`CLEAN`) o lo rechace y borre (`INFECTED`). Cada resultado queda en la bitácora (`EVIDENCE_SCAN_CLEAN`, `EVIDENCE_SCAN_INFECTED`, `EVIDENCE_QUARANTINED`, `EVIDENCE_QUARANTINE_RELEASED`, `EVIDENCE_QUARANTINE_INFECTED`); **rechaza con 400 si la evaluación no es editable** (mismo criterio que las respuestas) y si la extensión no está en la lista permitida (por defecto `pdf`, `zip`, `docx`, `txt`, `md`, `markdown`, `png`, `jpg`, `jpeg`) o la firma real del archivo no coincide con ella. El mensaje lista las extensiones vigentes. No se admite SVG. **Tamaño máximo por archivo: 100 MB (configurable); si lo supera responde 413 con `El archivo supera el tamaño máximo permitido de 100 MB`** (también cuando lo corta el límite multipart de Spring, antes de llegar al controlador; los Nginx dejan pasar hasta 105 MB para que el rechazo lo dé la aplicación). Los ZIP se revisan solo por los nombres de sus entradas (se rechazan rutas que salen del directorio). **ZIP e imágenes se guardan pero no se mandan a `backend-ai`** (`aiIndexed=false`) |
-| DELETE | `/{id}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | mismo bloqueo por estado. Además (RF-EVI-08) solo puede quien la subió, el responsable de la organización, `PRISMA_ADMIN` o el evaluador general (403 al resto) |
+| GET | `/evaluation/{evaluationId}` | cualquiera autenticado | lista las evidencias; no entrega enlaces de descarga. Cada una trae `controls: [{id, code, description}]` (los controles que respalda, ordenados por código; vacío = sin control asignado). Cada una trae `canDelete`: si quien consulta puede eliminarla según RF-EVI-08 (no considera el estado de la evaluación) |
+| POST | `/` (multipart) | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | form-data `evaluationId`, `controlId?` (primer vínculo; tiene que ser del catálogo de la evaluación y de su perfil comunitario, si lo tiene, y tener la respuesta «Cumple» guardada: si no, `400`; si el archivo queda en cuarentena, el vínculo se guarda como pendiente), `description?`, `file`; **antes de guardar, el archivo se analiza con ClamAV** (RNF-09): si tiene malware responde **422** con `code=MALWARE_DETECTED` y la firma en `details.signature`, y no se guarda. **Si el antivirus no responde, el archivo se guarda en cuarentena** (`scanStatus=QUARANTINED` en la respuesta y en el listado): no se puede descargar (409) ni reindexar (409) y no se indexa en el asistente de IA hasta que una tarea programada lo reanalice y lo libere (`CLEAN`) o lo rechace y borre (`INFECTED`). Cada resultado queda en la bitácora (`EVIDENCE_SCAN_CLEAN`, `EVIDENCE_SCAN_INFECTED`, `EVIDENCE_QUARANTINED`, `EVIDENCE_QUARANTINE_RELEASED`, `EVIDENCE_QUARANTINE_INFECTED`); **rechaza con 400 si la evaluación no es editable** (mismo criterio que las respuestas) y si la extensión no está en la lista permitida (por defecto `pdf`, `zip`, `docx`, `txt`, `md`, `markdown`, `png`, `jpg`, `jpeg`) o la firma real del archivo no coincide con ella. El mensaje lista las extensiones vigentes. No se admite SVG. **Tamaño máximo por archivo: 100 MB (configurable); si lo supera responde 413 con `El archivo supera el tamaño máximo permitido de 100 MB`** (también cuando lo corta el límite multipart de Spring, antes de llegar al controlador; los Nginx dejan pasar hasta 105 MB para que el rechazo lo dé la aplicación). Los ZIP se revisan solo por los nombres de sus entradas (se rechazan rutas que salen del directorio). **ZIP e imágenes se guardan pero no se mandan a `backend-ai`** (`aiIndexed=false`) |
+| PUT | `/{id}/controls/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | vincula una evidencia ya subida a un control (ver «Una evidencia en varios controles»). Sin cuerpo; responde la evidencia (`200`). Idempotente. Mismo bloqueo por estado y control de organización; `400` si el control no es del catálogo o del perfil de la evaluación, o si no tiene la respuesta «Cumple» guardada (no aplica al repetir un vínculo existente; si la respuesta cambia después, el vínculo se conserva); `404` si no existe la evidencia o el control; `409` si la evidencia está en cuarentena o fue rechazada por el antivirus |
+| DELETE | `/{id}/controls/{controlId}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | quita **solo el vínculo**: no borra el archivo ni los otros vínculos. Responde la evidencia (`200`). Idempotente. Mismo bloqueo por estado |
+| DELETE | `/{id}` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | borra el archivo (uno solo), todos sus vínculos y sus fragmentos del índice; mismo bloqueo por estado. Además (RF-EVI-08) solo puede quien la subió, el responsable de la organización, `PRISMA_ADMIN` o el evaluador general (403 al resto) |
 | GET | `/{id}/download` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | sirve el archivo por streaming con el JWT, la organización y el rol validados en cada descarga |
 | POST | `/{id}/index` | `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE` | reintenta la indexación RAG; mismo bloqueo por estado; no hace nada con ZIP e imágenes |
 | GET | `/evaluation/{evaluationId}/control/{controlId}/citations` | `PRISMA_ADMIN`, `AUDITOR` | fragmentos relevantes de la evidencia YA cargada para ese control, vía `backend-ai` (RF-EVI-14). **Solo con la evaluación `IN_AUDIT`**: en otro estado responde `409` con el estado actual. Si `backend-ai` no responde (caído, colgado o con error) responde `503` con `code: AI_UNAVAILABLE`; una lista vacía significa «sin resultados» |
@@ -323,7 +409,8 @@ no existen se omiten y la organización de cada trabajo se verifica. `DELETE /ap
 `{cancelled}`: cancela de un lote lo que **sigue en cola** (lo que ya corre termina). No hay pregeneración
 de guías (D12): el lote se pide a mano.
 
-**Evidencia global (F4).** Una evidencia subida **sin control** se indexa con `control_id = ""`.
+**Evidencia global (F4).** Es la evidencia **sin ningún control vinculado** (subida así, o a la que se le
+quitó el último vínculo).
 1. *Citas:* la búsqueda de citas de un control incluye ahora también los fragmentos de la evidencia global de
    la misma evaluación (D7); cada cita trae `unassigned` (`true` = «sin control asignado») y se guarda con esa
    marca. Aceptarla valida el control como cualquier cita.
@@ -354,6 +441,31 @@ de guías (D12): el lote se pide a mano.
   `calibrated` (`false` mientras `AI_CLASSIFY_MIN_SCORE` no esté definido); la pantalla lo marca.
 - *Reintento:* `POST /api/evidence/{evidenceId}/classification/retry` (`PRISMA_ADMIN`): `202 {queued}`;
   `409` si la evaluación no está en auditoría, la evidencia ya tiene control o no está indexada.
+
+### Una evidencia en varios controles
+
+La relación entre evidencias y controles es de muchos a muchos (tabla `prisma.evidence_controls`, migración
+`V50`, que convierte cada `evidence.control_id` existente en un vínculo y elimina la columna). El archivo se
+guarda y se indexa **una sola vez**.
+
+- **Vínculos:** se agregan al subir (`controlId`) o después (`PUT /api/evidence/{id}/controls/{controlId}`) y se
+  quitan con `DELETE` sobre la misma ruta. Solo mientras la evaluación es editable (`DRAFT`, `IN_PROGRESS`,
+  `RETURNED`). El control tiene que ser del catálogo de la evaluación y de su perfil comunitario. Quedan en la
+  bitácora como `EVIDENCE_LINKED` y `EVIDENCE_UNLINKED`.
+- **Desde un control se quita el vínculo; el archivo solo se borra desde «Evidencias»**, y la pantalla avisa en
+  cuántos controles se usa.
+- **Antivirus:** solo un archivo `CLEAN` se puede vincular. En cuarentena o rechazado, `PUT` responde `409`
+  (quitar un vínculo sí se puede). Si se sube con `controlId` y queda en cuarentena, el vínculo se guarda
+  **pendiente**, igual que los que ya existían sobre archivos en cuarentena o rechazados (incluidos los que
+  copia `V50`): siguen en `controls` del listado (la pantalla los marca según `scanStatus`), pero no respaldan
+  el control en citas, en la lista de la auditoría ni en los reportes. Si el antivirus libera el archivo toman
+  efecto solos; si lo rechaza quedan sin efecto. No se borra ningún dato.
+- **Sin vínculos** la evidencia pasa a ser global: entra en las citas de cualquier control (D7).
+- **Citas:** `backend-ai` no guarda los vínculos. `backend-core` le manda en cada búsqueda la lista
+  `evidence_ids` (las vinculadas al control más las globales) y marca `unassigned` según la base. Por eso
+  vincular o desvincular **no reindexa**, y lo ya indexado antes de `V50` sigue sirviendo sin reindexar.
+- **Citas guardadas:** un cambio de vínculo invalida las del control afectado; si la evidencia pasa de global a
+  asignada o al revés, las de todos los controles de la evaluación.
 
 ### Citas guardadas e indexación con estado (hito 3)
 
@@ -454,7 +566,7 @@ El listado se sirve a cualquier `PRISMA_ADMIN`, desde cualquier red: los enlaces
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/session` | cualquiera autenticado | `{idleTimeoutMinutes, warningSeconds}` — cierre de sesión por inactividad |
-| PUT | `/session` | `PRISMA_ADMIN` | mismo shape |
+| PUT | `/session` | `PRISMA_ADMIN` | mismo shape; `idleTimeoutMinutes` 5–120, `warningSeconds` 15–300 y menor que la inactividad. A cada usuario le llega al recargar o volver a ingresar. Ver [`SECURITY.md`](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06) sobre los tiempos de Keycloak |
 | GET | `/plan-deadlines` | cualquiera autenticado | `{highMonths, mediumMonths, lowMonths}` — plazos por defecto de las acciones del plan de mejora según su prioridad |
 | PUT | `/plan-deadlines` | `PRISMA_ADMIN` | mismo shape |
 
@@ -467,14 +579,22 @@ qué, cuándo, desde qué IP) — ver [`Arquitectura.md`](Arquitectura.md#trazab
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `?search=` (texto libre, sin distinguir mayúsculas ni tildes; ver «Qué busca `?search=`» abajo), `?action=` (exacto, ej. `LOGIN_FAILED`), paginado (`page` 1-indexed). `PRISMA_ADMIN` ve todos los tenants; `ORG_RESPONSIBLE` sólo el propio (mismo criterio de aislamiento que el resto de la API) — **no** acepta filtrar por `tenantId` en el body/query, lo decide el rol del token |
-| GET | `/export` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | exporta la bitácora en CSV con los mismos filtros (`?search=`, `?action=`) |
+| GET | `/export` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | exporta la bitácora en CSV con los mismos filtros (`?search=`, `?action=`); ver «Export CSV» abajo |
 
 Cada fila incluye `resource` (crudo, `"tipo:id"`, ej. `"user:38dab301-..."`) y `resourceName`
 (nombre real resuelto de la entidad — `null` si el tipo no tiene entidad propia o ya no existe).
 Las acciones registradas hoy: `CREATE`/`UPDATE`/`DELETE`/`UPDATE_STATUS` (por cada agregado),
-`UPDATE_PROFILE`/`CHANGE_PASSWORD` (cuenta propia), `SAVE_RESPONSE` (autoevaluación), `LOGIN`/
-`LOGOUT` (ver `POST /account/session-event` arriba) y `LOGIN_FAILED` (traído desde Keycloak por
+`UPDATE_PROFILE`/`CHANGE_PASSWORD` (cuenta propia), `SAVE_PROGRESS` (autoevaluación, una por
+guardado manual; `SAVE_RESPONSE` y `SAVE_SUBCATEGORY_COMMENT` solo en registros anteriores), `LOGIN`/
+`LOGOUT`/`SESSION_TIMEOUT` (ver `POST /account/session-event` arriba) y `LOGIN_FAILED` (traído desde Keycloak por
 `LoginFailureAuditSyncService`, no por un request HTTP — ver [`SECURITY.md`](../SECURITY.md)).
+
+**Export CSV:** columnas `Fecha,Usuario,Email,Organización,Acción,Recurso,IP,Detalle`. `Detalle`
+se completa en las entradas `SAVE_PROGRESS`, en una línea (`Guardado manual | Control X: sin respuesta
+-> Cumple | …`), hasta 32.000 caracteres por celda (se corta en un cambio entero e indica cuántos
+faltan) y 20 millones por archivo (después se reemplaza por un aviso). Los valores que empiezan con
+`=`, `+`, `-`, `@`, tabulador o retorno llevan un apóstrofo delante para que la planilla no los
+ejecute como fórmula.
 
 **Qué busca `?search=`** (PRI-368) — lo que muestra la pantalla **y** los códigos internos, así quien
 administra puede escribir lo que ve o pegar un identificador:
@@ -506,8 +626,8 @@ tipo nuevo, sumarlo en los dos lados.
 | POST | `/rag/remediation-tips` | guía de remediación: `{control_code, control_description, function_name?, category_name?, subcategory_name?, current_level, target_level}` → `{summary, tips[], generated, model, metrics}`. `generated=false` = el LLM no respondió y `tips` es un texto de reemplazo (la cola de backend-core lo trata como falla reintentable). `metrics` trae los tiempos (ns) y tokens que informa Ollama. Si el cliente corta la conexión mientras el LLM genera, se **aborta** la generación (log «Cliente desconectado…»). Con un prompt que no entra en el contexto **efectivo** del modelo (`min(AI_NUM_CTX, contexto de /api/ps)`) responde **`413`** `{code: "PROMPT_TOO_LARGE", detail, estimated_tokens, limit_tokens}` sin llamar a Ollama (Ollama lo recortaría en silencio) |
 | GET | `/runtime` | modelo (con `digest`), versión de Ollama, opciones realmente enviadas (`num_ctx`, `keep_alive`, `num_predict`, `temperature`, `seed`, `num_thread`, límite del prompt), estado de carga de LLM y embedding (`/api/ps`), estado del precalentamiento y `context`: contexto **pedido** vs **efectivo** de cada modelo (`requested_num_ctx`, `llm.effective`, `embedding.effective`, `prompt_max_tokens`, `mismatch`). Nunca falla: con Ollama caído informa `ollama.reachable=false` y no trae `models` |
 | POST | `/evaluate/evidence` | `{control_id?, control_description, evidence_text}` — juicio automático sobre si una evidencia satisface un control |
-| POST | `/evidence/ingest` | indexa una evidencia recién subida (llamado por `EvidenceService.upload`) |
-| POST | `/evidence/citations` | fragmentos relevantes de evidencia ya indexada, acotados a organización/evaluación/control |
+| POST | `/evidence/ingest` | indexa una evidencia (trabajo `EVIDENCE_INDEX` de `backend-core`): `{organization_id, evaluation_id, evidence_id, file_name, file_url}`; no recibe controles |
+| POST | `/evidence/citations` | fragmentos relevantes de evidencia ya indexada: `{organization_id, evaluation_id, evidence_ids, query, top_k?}`; busca solo en esas evidencias (lista vacía = sin resultados) |
 | DELETE | `/evidence/{organization_id}/{evidence_id}` | borra los chunks de una evidencia del índice |
 
 ## Referencias

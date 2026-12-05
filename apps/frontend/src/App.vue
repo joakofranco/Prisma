@@ -1,6 +1,7 @@
 <template>
   <EnvironmentBanner />
   <NotificationToast />
+  <SessionMonitor />
   <AppLayout v-if="!isBlankLayout">
     <router-view />
   </AppLayout>
@@ -13,6 +14,7 @@
   import NotificationToast from '@/components/common/NotificationToast.vue';
   import AppLayout from '@/components/layout/AppLayout.vue';
   import EnvironmentBanner from '@/components/layout/EnvironmentBanner.vue';
+  import SessionMonitor from '@/components/session/SessionMonitor.vue';
   import { useAppInfoStore } from '@/stores/appInfo';
   import { useAuthStore } from '@/stores/auth';
 

@@ -1,5 +1,6 @@
 <template>
-  <div class="space-y-4">
+  <!-- El margen inferior deja lugar al contador de inactividad, fijo en la esquina. -->
+  <div class="space-y-4 pb-10">
     <div class="flex items-center justify-between gap-3">
       <div class="flex items-center gap-3 min-w-0">
         <router-link
@@ -21,23 +22,136 @@
           </p>
         </div>
       </div>
-      <BaseButton
-        variant="secondary"
-        :loading="saving"
-        :disabled="!canEdit"
-        :title="canEdit ? undefined : lockedReason"
-        class="shrink-0"
-        data-testid="save-progress"
-        @click="saveProgress"
-      >
-        Guardar progreso
-      </BaseButton>
+      <div class="flex items-center gap-3 shrink-0">
+        <span
+          v-if="canEdit && !loading"
+          class="text-xs text-right"
+          :class="SAVE_STATUS[autosave.status.value].classes"
+          role="status"
+          data-testid="save-status"
+        >
+          {{ SAVE_STATUS[autosave.status.value].label }}
+          <span v-if="autosave.errorMessage.value" class="block">{{
+            autosave.errorMessage.value
+          }}</span>
+        </span>
+        <BaseButton
+          v-if="!answersReadOnly"
+          variant="secondary"
+          :loading="saving"
+          :disabled="!canEdit"
+          :title="canEdit ? undefined : lockedReason"
+          data-testid="save-progress"
+          @click="saveProgress"
+        >
+          Guardar progreso
+        </BaseButton>
+      </div>
     </div>
+
+    <div
+      v-if="autosave.recovered.value > 0"
+      class="px-4 py-3 rounded-lg bg-blue-50 border border-blue-200 text-sm text-blue-800 dark:bg-blue-950 dark:border-blue-800 dark:text-blue-200"
+      role="status"
+      data-testid="draft-recovered"
+    >
+      Se recuperaron {{ autosave.recovered.value }} cambios guardados en este navegador que el
+      servidor no había confirmado.
+    </div>
+    <div
+      v-if="autosave.localBackupFailed.value"
+      class="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800 dark:bg-amber-950 dark:border-amber-800 dark:text-amber-200"
+      role="alert"
+    >
+      Este navegador no permite guardar un respaldo local. No salgas de la pantalla hasta ver el
+      estado «Guardado».
+    </div>
+    <div
+      v-if="autosave.stranded.value > 0"
+      class="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800 dark:bg-amber-950 dark:border-amber-800 dark:text-amber-200"
+      role="alert"
+      data-testid="draft-stranded"
+    >
+      En este navegador hay {{ autosave.stranded.value }} cambios sin confirmar que no se pueden
+      guardar porque la evaluación ya no admite edición. Se conservan por si vuelve a admitirla.
+      <button type="button" class="ml-2 font-semibold underline" @click="autosave.discardStranded">
+        Descartarlos
+      </button>
+    </div>
+    <div
+      v-if="autosave.replaced.value.length > 0"
+      class="px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800 dark:bg-amber-950 dark:border-amber-800 dark:text-amber-200"
+      role="alert"
+      data-testid="replaced-answers"
+    >
+      <p v-for="r in autosave.replaced.value" :key="r.controlId">
+        El «Cumple» {{ r.author ? `de ${r.author} ` : '' }}en el control
+        {{ controlCode(r.controlId) }} quedó como «No cumple» automático porque su Requisito tiene
+        un nivel inferior incumplido. Se conserva y vuelve si eso se corrige.
+      </p>
+    </div>
+    <section
+      v-if="autosave.conflicts.value.length > 0"
+      class="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 dark:bg-red-950 dark:border-red-800 dark:text-red-200"
+      role="alert"
+      data-testid="save-conflicts"
+    >
+      <h2 class="font-semibold">
+        Hay cambios que no se guardaron porque en el servidor hay uno posterior
+      </h2>
+      <ul class="mt-2 space-y-3">
+        <li v-for="c in autosave.conflicts.value" :key="c.kind + c.id" data-testid="save-conflict">
+          <button type="button" class="font-medium underline" @click="goToConflict(c)">
+            {{ conflictTitle(c) }}
+          </button>
+          <p>
+            En el servidor: {{ describeValue(c, 'theirs') }}
+            <span v-if="c.changedByName || c.changedAt"
+              >({{
+                [c.changedByName, formatDateTime(c.changedAt ?? '')].filter(Boolean).join(', ')
+              }})</span
+            >
+          </p>
+          <p>El tuyo: {{ describeValue(c, 'mine') }}</p>
+          <div class="mt-1 flex gap-3">
+            <button
+              type="button"
+              class="font-semibold underline"
+              data-testid="conflict-mine"
+              @click="autosave.resolveConflict(c, 'mine')"
+            >
+              Usar el mío
+            </button>
+            <button
+              type="button"
+              class="font-semibold underline"
+              data-testid="conflict-theirs"
+              @click="autosave.resolveConflict(c, 'theirs')"
+            >
+              Mantener el del servidor
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
 
     <!-- Si se llega acá (enlace guardado, historial) con la evaluación ya enviada a auditoría,
     aprobada o archivada, las respuestas son de solo lectura: el backend las rechazaría. -->
     <div
-      v-if="!canEdit"
+      v-if="answersReadOnly"
+      class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
+      role="status"
+      data-testid="respond-read-only"
+    >
+      Las respuestas y los comentarios del evaluador están en <strong>solo lectura</strong>.
+      <template v-if="stateEditable">
+        Podés adjuntar evidencia a los controles en «Cumple», marcar controles para revisar y
+        agregar tus propios comentarios.
+      </template>
+      <template v-else>{{ lockedReason }}</template>
+    </div>
+    <div
+      v-else-if="!canEdit"
       class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
       role="status"
       data-testid="respond-locked"
@@ -283,7 +397,7 @@
             <button
               role="radio"
               :aria-checked="currentAnswer === true"
-              :disabled="!canEdit"
+              :disabled="!canAnswer"
               class="flex items-center gap-3 p-4 rounded-xl border-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60"
               :class="
                 currentAnswer === true
@@ -305,7 +419,7 @@
             <button
               role="radio"
               :aria-checked="currentAnswer === false"
-              :disabled="!canEdit"
+              :disabled="!canAnswer"
               class="flex items-center gap-3 p-4 rounded-xl border-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60"
               :class="
                 currentAnswer === false
@@ -325,9 +439,15 @@
           </div>
 
           <div class="mt-4">
+            <p
+              v-if="answersReadOnly && !currentObservations"
+              class="text-xs text-slate-500 dark:text-slate-400"
+            >
+              El evaluador no dejó observaciones en este control.
+            </p>
             <button
-              v-if="!showObservations && !currentObservations"
-              :disabled="!canEdit"
+              v-else-if="!showObservations && !currentObservations"
+              :disabled="!canAnswer"
               class="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400 disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
               @click="showObservations = true"
             >
@@ -336,13 +456,28 @@
             <BaseTextarea
               v-else
               v-model="currentObservations"
-              label="Observaciones (opcional)"
+              :label="answersReadOnly ? 'Observaciones del evaluador' : 'Observaciones (opcional)'"
               placeholder="Notas, evidencia disponible o contexto adicional"
               :rows="2"
-              :disabled="!canEdit"
+              :disabled="!canAnswer"
             />
           </div>
+          <OrgCommentList
+            :model="orgComments"
+            :target="{ controlId: currentQuestion.control.id }"
+            :can-write="canWriteOrgComments"
+            title="Comentarios del responsable sobre el control"
+          />
         </div>
+
+        <ControlEvidencePanel
+          v-if="canManageEvidence"
+          :evaluation-id="evaluationId"
+          :control-id="currentQuestion.control.id"
+          :control-code="currentQuestion.control.code"
+          :compliant="canAttachEvidence"
+          :editable="stateEditable"
+        />
 
         <div
           class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
@@ -353,7 +488,13 @@
             :label="`Comentario de la subcategoría: ${currentQuestion.subcategory.name}`"
             placeholder="Comentario general sobre esta subcategoría (opcional)"
             :rows="3"
-            :disabled="!canEdit"
+            :disabled="!canComment"
+          />
+          <OrgCommentList
+            :model="orgComments"
+            :target="{ subcategoryId: currentQuestion.subcategory.id }"
+            :can-write="canWriteOrgComments"
+            title="Comentarios del responsable sobre la subcategoría"
           />
         </div>
 
@@ -372,18 +513,25 @@
         </div>
       </div>
     </div>
+    <!-- Último hijo: así `space-y` no le agrega margen y queda pegado a la esquina. -->
+    <IdleCountdown />
   </div>
 </template>
 
 <script setup lang="ts">
   import { ref, reactive, computed, onMounted } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
+  import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
   import { useEvaluationsStore } from '@/stores/evaluations';
+  import { useAuthStore } from '@/stores/auth';
+  import { useEvaluationAutosave } from '@/composables/useEvaluationAutosave';
+  import type { PendingConflict, SaveStatus } from '@/composables/useEvaluationAutosave';
+  import type { LocalResponse } from '@/utils/evaluationDraft';
   import { catalogService } from '@/services/resources';
   import { useNotification } from '@/composables/useUtils';
-  import { getErrorMessage } from '@/utils/helpers';
+  import { getErrorMessage, formatDateTime } from '@/utils/helpers';
   import {
     canFlagControls,
+    hasReadOnlyAnswers,
     isSelfAssessmentEditable,
     selfAssessmentLockedReason,
   } from '@/utils/evaluationRules';
@@ -391,6 +539,10 @@
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseTextarea from '@/components/common/BaseTextarea.vue';
   import ControlGuideModal from '@/components/evaluations/ControlGuideModal.vue';
+  import IdleCountdown from '@/components/session/IdleCountdown.vue';
+  import ControlEvidencePanel from '@/components/evaluations/ControlEvidencePanel.vue';
+  import OrgCommentList from '@/components/evaluations/OrgCommentList.vue';
+  import { useOrgComments } from '@/composables/useOrgComments';
   import {
     ArrowLeftIcon,
     ChevronDownIcon,
@@ -409,6 +561,7 @@
     MaturityRequirement,
     MaturityControl,
     MaturityCatalog,
+    ResponseState,
   } from '@/types';
 
   interface FlatQuestion {
@@ -429,6 +582,22 @@
     4: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300',
   };
 
+  const SAVE_STATUS: Record<SaveStatus, { label: string; classes: string }> = {
+    saved: { label: 'Guardado', classes: 'text-emerald-700 dark:text-emerald-400' },
+    pending: { label: 'Cambios sin guardar', classes: 'text-slate-600 dark:text-slate-300' },
+    saving: { label: 'Guardando…', classes: 'text-slate-600 dark:text-slate-300' },
+    offline: {
+      label: 'Sin conexión: los cambios quedan en este navegador',
+      classes: 'text-amber-700 dark:text-amber-400',
+    },
+    error: { label: 'No se pudo guardar', classes: 'text-red-700 dark:text-red-400' },
+    conflict: { label: 'Hay conflictos por resolver', classes: 'text-red-700 dark:text-red-400' },
+    localOnly: {
+      label: 'Hay observaciones sin respuesta, solo en este navegador',
+      classes: 'text-amber-700 dark:text-amber-400',
+    },
+  };
+
   const route = useRoute();
   const router = useRouter();
   const store = useEvaluationsStore();
@@ -446,9 +615,7 @@
   const flagAuthors = reactive<Record<string, string>>({});
   const showObservations = ref(false);
 
-  const responseMap = reactive<
-    Record<string, { compliant: boolean; answered: boolean; observations: string }>
-  >({});
+  const responseMap = reactive<Record<string, LocalResponse>>({});
 
   // Un Requisito (y sus Controles) puede pertenecer a varias Subcategorias -- aparece una vez por
   // cada una en el arbol del catalogo, pero cada Control se pregunta una sola vez en la secuencia
@@ -538,10 +705,8 @@
     flatQuestions.value.filter((q) => flaggedControls.value.has(q.control.id)),
   );
 
-  // Comentario por subcategoria (RF-EVA-06). `savedSubcategoryComments` es lo que ya esta en el
-  // backend: solo se envian los que cambiaron al guardar el progreso.
+  // Comentario por subcategoria (RF-EVA-06).
   const subcategoryComments = reactive<Record<string, string>>({});
-  const savedSubcategoryComments = reactive<Record<string, string>>({});
   const currentSubcategoryComment = computed({
     get: () => subcategoryComments[currentQuestion.value?.subcategory.id] || '',
     set: (value: string) => {
@@ -659,16 +824,79 @@
   // Responder, comentar y guardar solo se admiten mientras se está respondiendo (Borrador, En curso,
   // Devuelta); marcar controles también durante la auditoría. Mismas reglas que el backend. Mientras
   // la evaluación no cargó no se bloquea nada.
-  const canEdit = computed(() => isSelfAssessmentEditable(evaluation.value?.status));
+  const authStore = useAuthStore();
+  const answersReadOnly = computed(() => hasReadOnlyAnswers(authStore.roles));
+  const stateEditable = computed(() => isSelfAssessmentEditable(evaluation.value?.status));
+  // Respuestas y comentarios del evaluador: además del estado, depende del rol.
+  const canEdit = computed(() => !answersReadOnly.value && stateEditable.value);
   const canFlag = computed(() => canFlagControls(evaluation.value?.status));
   const lockedReason = computed(() => selfAssessmentLockedReason(evaluation.value?.status));
+
+  // Guardado: automático y manual, respaldo local y conflictos (ver useEvaluationAutosave).
+  const autosave = useEvaluationAutosave({
+    evaluationId,
+    // Con las respuestas en solo lectura no hay respaldo local ni nada que enviar.
+    userId: () => (answersReadOnly.value ? undefined : authStore.user?.id || undefined),
+    responses: responseMap,
+    comments: subcategoryComments,
+    autoFailedIds: () => flatQuestions.value.filter(isAutoFailed).map((q) => q.control.id),
+    canEdit: () => canEdit.value,
+    send: (request) => store.saveProgress(evaluationId, request),
+  });
+  onBeforeRouteLeave(() => autosave.confirmLeave());
+
+  // Lo que está en conflicto no se edita hasta elegir qué versión queda.
+  const canAnswer = computed(
+    () => canEdit.value && !autosave.hasConflict('response', currentQuestion.value?.control.id),
+  );
+  const canComment = computed(
+    () => canEdit.value && !autosave.hasConflict('comment', currentQuestion.value?.subcategory.id),
+  );
+
+  // Comentarios propios del Responsable de Organización: los ve cualquiera de la evaluación.
+  const orgComments = useOrgComments(evaluationId, () => authStore.user?.id || undefined);
+  const canWriteOrgComments = computed(
+    () => authStore.hasRole('ORG_RESPONSIBLE') && stateEditable.value,
+  );
+
+  // Mismos roles que la carga de evidencias en EvidenceController.
+  const canManageEvidence = computed(() =>
+    authStore.hasAnyRole('PRISMA_ADMIN', 'INTERNAL_EVALUATOR', 'ORG_RESPONSIBLE'),
+  );
+  const canAttachEvidence = computed(
+    () =>
+      currentAnswer.value === true &&
+      !isAutoFailed(currentQuestion.value) &&
+      autosave.isSavedCompliant(currentQuestion.value.control.id),
+  );
+
+  function controlCode(controlId: string): string {
+    return flatQuestions.value.find((x) => x.control.id === controlId)?.control.code ?? '';
+  }
+
+  function conflictTitle(c: PendingConflict): string {
+    if (c.kind === 'response') return `Control ${controlCode(c.id)}`;
+    return `Comentario de la subcategoría ${findSubcategoryById(c.id)?.name ?? ''}`;
+  }
+
+  function describeValue(c: PendingConflict, side: 'mine' | 'theirs'): string {
+    if (c.kind === 'comment') return c[side] || 'sin comentario';
+    const value: ResponseState = c[side];
+    const answer = !value.answered ? 'sin respuesta' : value.compliant ? 'Cumple' : 'No cumple';
+    return value.observations ? `${answer}, con la observación «${value.observations}»` : answer;
+  }
+
+  function goToConflict(c: PendingConflict) {
+    if (c.kind === 'response') goToControl(c.id);
+    else goToSubcategory(c.id);
+  }
 
   function backToEvaluation() {
     router.push(`/evaluations/${evaluationId}`);
   }
 
   function selectCompliant(value: boolean) {
-    if (!canEdit.value) return;
+    if (!canAnswer.value) return;
     const id = currentQuestion.value.control.id;
     if (!responseMap[id]) responseMap[id] = { compliant: false, answered: false, observations: '' };
     responseMap[id].compliant = value;
@@ -731,58 +959,39 @@
     }
   }
 
-  async function persistResponses(): Promise<boolean> {
+  // «Guardar progreso»: envía lo pendiente y deja en la bitácora una entrada con todo lo cambiado
+  // desde el guardado manual anterior. Devuelve true si no quedó nada sin guardar.
+  async function persistProgress(): Promise<boolean> {
     saving.value = true;
     try {
-      // Los controles auto-fallados (ver isAutoFailed) se mandan como "No cumple" SIEMPRE que la
-      // condición se cumpla ahora mismo -- pisa cualquier respuesta manual que hubiera quedado
-      // guardada antes de que su Requisito cayera bajo el modelo acumulativo (no debería poder
-      // pasar en el flujo normal, que va de menor a mayor nivel, pero así no queda una respuesta
-      // vieja "sobreviviendo" invisible, sin forma de llegar a corregirla desde el asistente). Si
-      // más tarde se corrige el control que los capaba, dejan de mandarse acá y su respuesta
-      // guardada queda tal cual hasta que se responda de nuevo.
-      const entries = new Map<string, { compliant: boolean; observations: string }>();
-      for (const [controlId, data] of Object.entries(responseMap)) {
-        if (data.answered) entries.set(controlId, data);
+      const result = await autosave.flush('MANUAL');
+      if (!result.ok) {
+        notification.error(
+          result.offline
+            ? 'Sin conexión: los cambios quedan en este navegador y se envían al volver la conexión'
+            : getErrorMessage(result.error, 'Error al guardar las respuestas'),
+        );
+        return false;
       }
-      for (const q of flatQuestions.value) {
-        if (isAutoFailed(q)) {
-          entries.set(q.control.id, {
-            compliant: false,
-            observations: responseMap[q.control.id]?.observations || '',
-          });
-        }
-      }
-      for (const [controlId, data] of entries) {
-        await store.saveResponse(evaluationId, {
-          controlId,
-          compliant: data.compliant,
-          observations: data.observations,
-        });
-      }
-      for (const [subcategoryId, comment] of Object.entries(subcategoryComments)) {
-        if (comment === (savedSubcategoryComments[subcategoryId] ?? '')) continue;
-        await store.saveSubcategoryComment(evaluationId, subcategoryId, comment);
-        savedSubcategoryComments[subcategoryId] = comment;
+      if (autosave.conflicts.value.length > 0) {
+        notification.error('Quedan cambios sin guardar por conflicto: elegí qué versión conservar');
+        return false;
       }
       return true;
-    } catch (err) {
-      notification.error(getErrorMessage(err, 'Error al guardar las respuestas'));
-      return false;
     } finally {
       saving.value = false;
     }
   }
 
   async function saveProgress() {
-    if (!canEdit.value) return;
-    const ok = await persistResponses();
+    if (!canEdit.value || loading.value) return;
+    const ok = await persistProgress();
     if (ok) notification.success('Progreso guardado correctamente');
   }
 
   async function finish() {
     if (!canEdit.value) return;
-    const ok = await persistResponses();
+    const ok = await persistProgress();
     if (!ok) return;
     try {
       await store.calculateMaturity(evaluationId);
@@ -803,23 +1012,11 @@
         store.fetchFlags(evaluationId),
       ]);
       evaluation.value = ev;
+      void orgComments.load(canWriteOrgComments.value);
 
       flaggedControls.value = new Set(flagsData.map((fl) => fl.controlId));
       flagsData.forEach((fl) => {
         if (fl.flaggedByName) flagAuthors[fl.controlId] = fl.flaggedByName;
-      });
-
-      commentsData.forEach((c) => {
-        subcategoryComments[c.subcategoryId] = c.comment || '';
-        savedSubcategoryComments[c.subcategoryId] = c.comment || '';
-      });
-
-      responsesData.forEach((r) => {
-        responseMap[r.controlId] = {
-          compliant: r.compliant,
-          answered: true,
-          observations: r.observations || '',
-        };
       });
 
       // Antes esto estaba hardcodeado a la versión "5.0" sin importar qué versión tuviera la
@@ -830,14 +1027,23 @@
         ev.communityProfileId,
       );
       catalogFunctions.value = (catalogData as MaturityCatalog).functions || [];
+      // Carga lo del servidor y, encima, lo que había quedado sin confirmar en este navegador.
+      autosave.start(
+        responsesData,
+        commentsData,
+        new Set(flatQuestions.value.map((q) => q.control.id)),
+        new Set(
+          catalogFunctions.value.flatMap((f) =>
+            f.categories.flatMap((c) => c.subcategories.map((s) => s.id)),
+          ),
+        ),
+      );
       if (catalogFunctions.value.length > 0) {
         expandedFunctions.value.add(catalogFunctions.value[0].id);
       }
 
       // Retomar en la primera pregunta sin responder, si existe alguna ya respondida.
-      const firstUnanswered = flatQuestions.value.findIndex(
-        (q) => !responseMap[q.control.id]?.answered,
-      );
+      const firstUnanswered = flatQuestions.value.findIndex((q) => !isEffectivelyAnswered(q));
       if (firstUnanswered > 0) {
         currentIndex.value = firstUnanswered;
         const func = flatQuestions.value[firstUnanswered].func;

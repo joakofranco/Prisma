@@ -8,6 +8,9 @@ import type {
   EvaluationResponse,
   EvaluationAuditCycleEvent,
   SubcategoryComment,
+  ResponseObservation,
+  SaveProgressRequest,
+  SaveProgressResult,
   ControlVerdict,
   ControlFlag,
   AuditVerdict,
@@ -16,6 +19,7 @@ import type {
   CitationFeedbackItem,
   CitationFeedbackResult,
   EvidenceRules,
+  SessionSettings,
   AuditObservation,
   AuditLog,
   ImprovementPlan,
@@ -54,6 +58,8 @@ import type {
   ProgressGranularity,
   ComparisonCandidate,
   EvaluationComparison,
+  OrgComment,
+  OrgCommentTarget,
 } from '@/types';
 
 export const usersService = {
@@ -165,8 +171,9 @@ export const evaluationsService = {
   getResponses(evaluationId: string) {
     return apiClient.get<EvaluationResponse[]>(`/evaluations/${evaluationId}/responses`);
   },
-  saveResponse(evaluationId: string, data: Partial<EvaluationResponse>) {
-    return apiClient.post<EvaluationResponse>(`/evaluations/${evaluationId}/responses`, data);
+  /** Guardado por lote de respuestas y comentarios (autoguardado y «Guardar progreso»). */
+  saveProgress(evaluationId: string, data: SaveProgressRequest) {
+    return apiClient.post<SaveProgressResult>(`/evaluations/${evaluationId}/save`, data);
   },
   getFlags(evaluationId: string) {
     return apiClient.get<ControlFlag[]>(`/evaluations/${evaluationId}/flags`);
@@ -179,11 +186,29 @@ export const evaluationsService = {
   getSubcategoryComments(evaluationId: string) {
     return apiClient.get<SubcategoryComment[]>(`/evaluations/${evaluationId}/subcategory-comments`);
   },
-  saveSubcategoryComment(evaluationId: string, subcategoryId: string, comment: string) {
-    return apiClient.put<SubcategoryComment>(
-      `/evaluations/${evaluationId}/subcategory-comments/${subcategoryId}`,
-      { comment },
+  /** Observaciones por control de quien respondió, con el nombre del autor. */
+  getResponseObservations(evaluationId: string) {
+    return apiClient.get<ResponseObservation[]>(
+      `/evaluations/${evaluationId}/response-observations`,
     );
+  },
+  /** Comentarios propios del Responsable de Organización (no son los del evaluador). */
+  getOrgComments(evaluationId: string) {
+    return apiClient.get<OrgComment[]>(`/evaluations/${evaluationId}/org-comments`);
+  },
+  createOrgComment(evaluationId: string, target: OrgCommentTarget, comment: string) {
+    return apiClient.post<OrgComment>(`/evaluations/${evaluationId}/org-comments`, {
+      ...target,
+      comment,
+    });
+  },
+  updateOrgComment(evaluationId: string, commentId: string, comment: string) {
+    return apiClient.put<OrgComment>(`/evaluations/${evaluationId}/org-comments/${commentId}`, {
+      comment,
+    });
+  },
+  deleteOrgComment(evaluationId: string, commentId: string) {
+    return apiClient.delete<void>(`/evaluations/${evaluationId}/org-comments/${commentId}`);
   },
   getOverview(evaluationId: string) {
     return apiClient.get<EvaluationOverview>(`/evaluations/${evaluationId}/overview`);
@@ -252,8 +277,19 @@ export const accountService = {
   // Keycloak maneja el login/logout en sí (ver services/auth.ts); esto es el aviso que manda el
   // store de auth para que quede una entrada en la bitácora (AuditLog) -- ver el comentario en
   // AccountService.recordSessionEvent del backend.
-  recordSessionEvent(event: 'LOGIN' | 'LOGOUT') {
+  recordSessionEvent(event: 'LOGIN' | 'LOGOUT' | 'SESSION_TIMEOUT') {
     return apiClient.post<void>('/account/session-event', { event });
+  },
+};
+
+// RF-AUTH-06: leerla puede cualquier usuario autenticado (arma su temporizador con estos valores);
+// cambiarla, solo PRISMA_ADMIN.
+export const sessionSettingsService = {
+  get() {
+    return apiClient.get<SessionSettings>('/settings/session');
+  },
+  update(data: SessionSettings) {
+    return apiClient.put<SessionSettings>('/settings/session', data);
   },
 };
 
@@ -298,6 +334,17 @@ export const evidenceService = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
+  /** Vincula un control a una evidencia ya cargada (el archivo no se duplica). Idempotente. */
+  linkControl(id: string, controlId: string) {
+    return apiClient.put<Evidence>(`/evidence/${id}/controls/${controlId}`);
+  },
+
+  /** Quita el vínculo con un control; no borra el archivo. */
+  unlinkControl(id: string, controlId: string) {
+    return apiClient.delete<Evidence>(`/evidence/${id}/controls/${controlId}`);
+  },
+
+  /** Elimina el archivo y todos sus vínculos. */
   delete(id: string) {
     return apiClient.delete(`/evidence/${id}`);
   },

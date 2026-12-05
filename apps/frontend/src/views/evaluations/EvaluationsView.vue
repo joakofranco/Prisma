@@ -102,6 +102,15 @@
           <PencilSquareIcon class="w-4 h-4" />
         </router-link>
         <router-link
+          v-if="canOpenQuestionnaire(row)"
+          :to="`/evaluations/${row.id}/respond`"
+          class="p-1.5 rounded-lg hover:bg-blue-50 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:bg-blue-950 dark:hover:text-blue-300"
+          title="Cuestionario: evidencia y comentarios"
+          data-testid="open-questionnaire"
+        >
+          <ClipboardDocumentListIcon class="w-4 h-4" />
+        </router-link>
+        <router-link
           v-if="canAudit(row)"
           :to="`/audit/${row.id}`"
           class="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 dark:text-slate-400 hover:text-amber-700 dark:hover:bg-amber-950 dark:hover:text-amber-300"
@@ -162,6 +171,7 @@
     PencilSquareIcon,
     MagnifyingGlassCircleIcon,
     TrashIcon,
+    ClipboardDocumentListIcon,
   } from '@heroicons/vue/24/outline';
   import type { Evaluation } from '@/types';
 
@@ -275,6 +285,15 @@
     return (
       authStore.hasAnyRole('PRISMA_ADMIN', 'INTERNAL_EVALUATOR') &&
       ['DRAFT', 'IN_PROGRESS', 'RETURNED'].includes(eval_.status)
+    );
+  }
+
+  // El Responsable no responde: entra al cuestionario a adjuntar evidencia, marcar y comentar.
+  function canOpenQuestionnaire(eval_: Evaluation): boolean {
+    return (
+      authStore.hasAnyRole('ORG_RESPONSIBLE') &&
+      !authStore.hasAnyRole('PRISMA_ADMIN', 'INTERNAL_EVALUATOR') &&
+      eval_.status !== 'ARCHIVED'
     );
   }
 

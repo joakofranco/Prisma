@@ -56,6 +56,7 @@ class PrismaApplicationIT {
   @Autowired private CatalogVersionRepository versionRepo;
   @Autowired private OrganizationRepository orgRepo;
   @Autowired private EvaluationService evaluationService;
+  @Autowired private uy.edu.prisma.application.EvaluationSaveService saveService;
   @Autowired private DashboardService dashboardService;
   @Autowired private uy.edu.prisma.domain.repository.EvaluationRepository evalRepo;
   @Autowired private OrganizationService organizationService;
@@ -241,14 +242,14 @@ class PrismaApplicationIT {
             .toList();
 
     EvaluationResponseDto response =
-        evaluationService.saveResponse(
+        saveService.saveResponse(
             created.id(), new SaveResponseDto(first.getId(), false, "evidencia parcial"));
     assertEquals(false, response.compliant());
 
     // Cumplir TODOS los controles de esta subcategoria -> debe alcanzar su nivel maximo.
     subcatControls.forEach(
         control ->
-            evaluationService.saveResponse(
+            saveService.saveResponse(
                 created.id(), new SaveResponseDto(control.getId(), true, "implementado")));
 
     evaluationService.calculateMaturity(created.id());
@@ -327,9 +328,7 @@ class PrismaApplicationIT {
                         .anyMatch(s -> s.getId().equals(subcategoryId)))
             .toList();
     subcatControls.forEach(
-        c ->
-            evaluationService.saveResponse(
-                created.id(), new SaveResponseDto(c.getId(), true, null)));
+        c -> saveService.saveResponse(created.id(), new SaveResponseDto(c.getId(), true, null)));
 
     evaluationService.calculateMaturity(created.id());
     List<MaturityResultDto> firstRun = evaluationService.getResults(created.id());
@@ -347,7 +346,7 @@ class PrismaApplicationIT {
         subcatControls.stream()
             .max(java.util.Comparator.comparingInt(CatalogControl::getTargetLevel))
             .orElseThrow();
-    evaluationService.saveResponse(created.id(), new SaveResponseDto(highest.getId(), false, null));
+    saveService.saveResponse(created.id(), new SaveResponseDto(highest.getId(), false, null));
     evaluationService.calculateMaturity(created.id());
     List<MaturityResultDto> secondRun = evaluationService.getResults(created.id());
     MaturityResultDto ourSecond =

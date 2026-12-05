@@ -28,6 +28,7 @@ import uy.edu.prisma.domain.entity.CatalogFunction;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.CommunityProfile;
 import uy.edu.prisma.domain.entity.Evaluation;
+import uy.edu.prisma.domain.entity.EvaluationChange;
 import uy.edu.prisma.domain.entity.EvaluationResponse;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Organization;
@@ -35,6 +36,7 @@ import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.AuditLogRepository;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
+import uy.edu.prisma.domain.repository.EvaluationChangeRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
 import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
@@ -51,6 +53,7 @@ class EvaluationProgressServiceTest {
   @Mock private CatalogControlRepository controlRepo;
   @Mock private EvaluationResponseRepository responseRepo;
   @Mock private AuditLogRepository auditRepo;
+  @Mock private EvaluationChangeRepository changeRepo;
   @Mock private EvidenceRepository evidenceRepo;
   @Mock private AuditLogService auditLogService;
   @Mock private UserRepository userRepo;
@@ -77,6 +80,7 @@ class EvaluationProgressServiceTest {
             controlRepo,
             responseRepo,
             auditRepo,
+            changeRepo,
             evidenceRepo,
             auditLogService,
             userRepo,
@@ -188,7 +192,7 @@ class EvaluationProgressServiceTest {
     assertEquals(LocalDate.of(2026, 6, 7), w1.periodEnd());
     assertEquals(1, w1.compliantControls());
     assertEquals(2, w1.answeredControls());
-    assertEquals(3, w1.responseActivity()); // el guardado repetido cuenta como actividad
+    assertEquals(2, w1.responseActivity()); // el guardado repetido no es actividad
     assertEquals(1, w1.evidenceActivity());
     assertEquals(List.of("PR.AA-1"), w1.gained().stream().map(c -> c.code()).toList());
     assertEquals("Proteger", w1.gained().get(0).functionName());
@@ -205,6 +209,67 @@ class EvaluationProgressServiceTest {
     assertEquals(List.of("PR.AA-1"), w3.lost().stream().map(c -> c.code()).toList());
     assertEquals(2, progress.compliantControls());
     assertEquals(3, progress.answeredControls());
+  }
+
+  private EvaluationChange change(
+      CatalogControl c, Boolean previous, boolean compliant, OffsetDateTime at) {
+    return EvaluationChange.builder()
+        .evaluation(eval)
+        .control(c)
+        .previousCompliant(previous)
+        .previousChangedAt(previous == null ? null : MONDAY)
+        .previousChangedBy(previous == null ? null : ana.getId())
+        .compliant(compliant)
+        .changedBy(ana.getId())
+        .changedAt(at)
+        .build();
+  }
+
+  private void changeHistory(EvaluationChange... changes) {
+    when(changeRepo.findByEvaluationIdAndControlIsNotNullOrderByChangedAtAsc(eval.getId()))
+        .thenReturn(List.of(changes));
+  }
+
+  @Test
+  void theOldLogAndTheNewHistoryAreReadWithoutCountingTwice() {
+    history(saved(protect1, true, MONDAY, ""), saved(protect1, true, MONDAY.plusDays(1), ""));
+    changeHistory(
+        // Mismo valor que ya decía la bitácora (por ejemplo, solo cambió la observación).
+        change(protect1, true, true, MONDAY.plusWeeks(1)),
+        change(protect2, null, true, MONDAY.plusWeeks(1)),
+        change(protect2, true, false, MONDAY.plusWeeks(1).plusDays(1)),
+        change(outOfProfile, null, true, MONDAY.plusWeeks(1)));
+
+    EvaluationProgressDto progress = service.progress(eval.getId(), Granularity.WEEK);
+
+    assertEquals(1, progress.periods().get(1).responseActivity());
+    assertEquals(2, progress.periods().get(2).responseActivity());
+    assertEquals(1, progress.compliantControls());
+    assertEquals(2, progress.answeredControls());
+    assertEquals(MONDAY, progress.startedAt());
+  }
+
+  @Test
+  void editingAResponseOlderThanBothRecordsDoesNotRewriteThePast() {
+    history();
+    changeHistory(change(identify1, true, false, MONDAY.plusWeeks(2)));
+    when(responseRepo.findByEvaluationId(eval.getId()))
+        .thenReturn(
+            List.of(
+                EvaluationResponse.builder()
+                    .evaluation(eval)
+                    .control(identify1)
+                    .compliant(false)
+                    .respondedAt(MONDAY.plusWeeks(2))
+                    .build()));
+
+    EvaluationProgressDto progress = service.progress(eval.getId(), Granularity.WEEK);
+
+    assertEquals(MONDAY, progress.startedAt());
+    assertEquals(1, progress.periods().get(1).compliantControls());
+    assertEquals("Ana Pérez", progress.periods().get(1).gained().get(0).changedBy());
+    assertEquals(1, progress.periods().get(3).lost().size());
+    assertEquals(0, progress.compliantControls());
   }
 
   @Test

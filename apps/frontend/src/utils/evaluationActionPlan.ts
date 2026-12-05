@@ -141,6 +141,8 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
   const canRespond = has('PRISMA_ADMIN', 'INTERNAL_EVALUATOR');
   const canAudit = has('PRISMA_ADMIN', 'AUDITOR');
   const canManage = has('PRISMA_ADMIN', 'ORG_RESPONSIBLE');
+  /** Entra al cuestionario sin responder: evidencia, marcas y comentarios propios. */
+  const readsQuestionnaire = has('ORG_RESPONSIBLE') && !canRespond;
 
   // ---- Acciones principales -------------------------------------------------------------------
   const primary: PrimaryAction[] = [];
@@ -289,7 +291,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       } else if (yours) {
         title = 'El evaluador responde; vos enviás a auditoría';
         text =
-          'El evaluador interno carga las respuestas. Cuando estén completas, enviá la evaluación a auditoría. No podés responder controles.';
+          'El evaluador interno carga las respuestas. Cuando estén completas, enviá la evaluación a auditoría. En «Cuestionario» podés adjuntar evidencia, marcar controles y comentar. No podés responder controles.';
       } else {
         title = 'La organización está respondiendo';
         text = 'Todavía no fue enviada a auditoría. No hace falta que hagas nada por ahora.';
@@ -378,6 +380,15 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       to: `/evaluations/${id}/respond`,
       disabled: !RESPONDABLE.includes(status),
       disabledReason: RESPONDABLE.includes(status) ? undefined : selfAssessmentLockedReason(status),
+    });
+  if (readsQuestionnaire)
+    secondary.push({
+      key: 'questionnaire',
+      label: 'Cuestionario',
+      icon: 'pencil',
+      kind: 'route',
+      to: `/evaluations/${id}/respond`,
+      disabled: status === 'ARCHIVED',
     });
   if (canAudit && status !== 'IN_AUDIT')
     secondary.push({

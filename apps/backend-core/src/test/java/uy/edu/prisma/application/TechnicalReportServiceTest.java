@@ -177,7 +177,7 @@ class TechnicalReportServiceTest {
                 Evidence.builder()
                     .id(UUID.randomUUID())
                     .evaluation(eval)
-                    .control(c1)
+                    .controls(new java.util.HashSet<>(List.of(c1, c2)))
                     .fileName("politica-respaldos.pdf")
                     .fileHash("a".repeat(64))
                     .uploadedAt(APPROVED_AT.minusDays(10))
@@ -255,6 +255,28 @@ class TechnicalReportServiceTest {
     } finally {
       reader.close();
     }
+  }
+
+  @Test
+  void anEvidenceLinkedToTwoControlsIsReferencedByBothAndListedOnceInTheAnnex() throws Exception {
+    String text = text(service.generate(eval.getId()));
+
+    assertTrue(text.contains("SO.6-1, SO.6-2"), "el anexo lista los dos controles");
+    // E-02 aparece en la fila de cada uno de los dos controles y una sola vez en el anexo.
+    assertTrue(text.split("E-02", -1).length - 1 >= 3, text);
+  }
+
+  @Test
+  void theLinksOfAQuarantinedEvidenceDoNotSupportTheControlAndSaySo() throws Exception {
+    evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(eval.getId()).stream()
+        .filter(e -> !e.isUnassigned())
+        .forEach(e -> e.setScanStatus(Evidence.ScanStatus.QUARANTINED));
+
+    String text = text(service.generate(eval.getId()));
+
+    assertTrue(text.contains("pendiente de antivirus"), text);
+    // E-02 solo queda en el anexo: ningún control la referencia.
+    assertEquals(1, text.split("E-02", -1).length - 1, text);
   }
 
   @Test

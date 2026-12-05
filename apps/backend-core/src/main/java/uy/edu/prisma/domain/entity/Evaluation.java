@@ -86,7 +86,7 @@ public class Evaluation {
   }
 
   // Única fuente de verdad de "en qué estados se puede seguir tocando la autoevaluación" --
-  // usado tanto por EvaluationService.saveResponse (respuestas de control) como por
+  // usado tanto por EvaluationSaveService (respuestas de control y comentarios) como por
   // EvidenceService (subir/borrar/reindexar evidencia): una vez enviada a auditoría
   // (READY_FOR_AUDIT en adelante), la organización ya no puede seguir cambiando nada de lo que el
   // auditor está revisando -- ni respuestas ni evidencia -- hasta que vuelva a RETURNED.

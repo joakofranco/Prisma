@@ -233,8 +233,8 @@ public class TechnicalReportService {
       Evidence e = evidences.get(i);
       String ref = String.format("E-%02d", i + 1);
       evidenceRows.add(new EvidenceRow(ref, e));
-      if (e.getControl() != null) {
-        refsByControl.computeIfAbsent(e.getControl().getId(), k -> new ArrayList<>()).add(ref);
+      for (CatalogControl control : e.supportedControls()) {
+        refsByControl.computeIfAbsent(control.getId(), k -> new ArrayList<>()).add(ref);
       }
     }
 
@@ -1038,10 +1038,10 @@ public class TechnicalReportService {
         body(table, row.ref(), bg, true);
         body(
             table,
-            e.getFileName() + (e.getControl() == null ? " (general, sin control)" : ""),
+            e.getFileName() + (e.isUnassigned() ? " (general, sin control)" : ""),
             bg,
             false);
-        body(table, e.getControl() != null ? e.getControl().getCode() : "—", bg, false);
+        body(table, controlCodes(e), bg, false);
         body(table, shortHash(e.getFileHash()), bg, false);
         body(table, nameOf(e.getUploadedBy(), "—"), bg, false);
         body(table, e.getUploadedAt() != null ? e.getUploadedAt().format(DATE) : "—", bg, false);
@@ -1383,6 +1383,20 @@ public class TechnicalReportService {
   private static boolean isOpen(AuditObservation o) {
     return o.getStatus() == AuditObservation.ObservationStatus.OPEN
         || o.getStatus() == AuditObservation.ObservationStatus.IN_PROGRESS;
+  }
+
+  /** Códigos de los controles que respalda la evidencia; «—» si no tiene ninguno. */
+  private static String controlCodes(Evidence e) {
+    if (e.isUnassigned()) {
+      return "—";
+    }
+    String codes =
+        e.controlsByCode().stream().map(CatalogControl::getCode).collect(Collectors.joining(", "));
+    return switch (e.getScanStatus()) {
+      case CLEAN -> codes;
+      case QUARANTINED -> codes + " (pendiente de antivirus)";
+      case INFECTED -> codes + " (sin efecto: rechazada)";
+    };
   }
 
   private static String shortHash(String hash) {

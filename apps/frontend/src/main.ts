@@ -7,8 +7,12 @@ import { useThemeStore } from './stores/theme';
 import './assets/styles/main.css';
 import './plugins/chartjs';
 import { initLogRocket } from './plugins/logrocket';
+import { purgeExpiredDrafts } from './utils/evaluationDraft';
 
 initLogRocket();
+
+// Los respaldos de evaluación vencidos no quedan en el navegador, sea de quien sea.
+purgeExpiredDrafts();
 
 const app = createApp(App);
 const pinia = createPinia();

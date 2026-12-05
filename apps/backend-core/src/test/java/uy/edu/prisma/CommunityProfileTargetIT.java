@@ -37,6 +37,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uy.edu.prisma.application.CurrentUserService;
+import uy.edu.prisma.application.EvaluationSaveService;
 import uy.edu.prisma.application.EvaluationService;
 import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CommunityProfile;
@@ -90,6 +91,7 @@ class CommunityProfileTargetIT {
   @Autowired private CommunityProfileRepository profileRepo;
   @Autowired private OrganizationRepository orgRepo;
   @Autowired private EvaluationService evaluationService;
+  @Autowired private EvaluationSaveService saveService;
 
   @MockitoBean private CurrentUserService currentUser;
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
@@ -241,7 +243,7 @@ class CommunityProfileTargetIT {
         evaluationService
             .create(new CreateEvaluationDto("Objetivo", org.getId(), VERSION, profileId))
             .id();
-    compliant.forEach(c -> evaluationService.saveResponse(id, new SaveResponseDto(c, true, null)));
+    compliant.forEach(c -> saveService.saveResponse(id, new SaveResponseDto(c, true, null)));
     evaluationService.calculateMaturity(id);
     return evaluationService.getResults(id);
   }

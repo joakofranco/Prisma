@@ -108,14 +108,23 @@ class CitationPrecomputeAndLifecycleTest {
     when(store.controlsWithResults(eval.getId(), List.of(c1, c2))).thenReturn(List.of(c2));
     List<EvidenceCitationDto> fresh =
         List.of(new EvidenceCitationDto(UUID.randomUUID(), "a.pdf", "p1", "t", 0.8));
-    when(aiClient.citations(eq(orgId), eq(eval.getId()), eq(c1), eq("PR.AA-01: desc PR.AA-01")))
+    UUID linked = UUID.randomUUID();
+    UUID global = UUID.randomUUID();
+    when(evidenceRepo.findIdsLinkedToControl(eval.getId(), c1)).thenReturn(List.of(linked));
+    when(evidenceRepo.findUnassignedIds(eval.getId())).thenReturn(List.of(global));
+    when(aiClient.citations(
+            eq(orgId),
+            eq(eval.getId()),
+            eq(c1),
+            eq("PR.AA-01: desc PR.AA-01"),
+            eq(List.of(linked, global))))
         .thenReturn(fresh);
 
     int processed = service.run(eval.getId());
 
     assertEquals(1, processed);
     verify(store).merge(eval, control1, fresh);
-    verify(aiClient, never()).citations(any(), any(), eq(c2), any());
+    verify(aiClient, never()).citations(any(), any(), eq(c2), any(), any());
   }
 
   @Test
@@ -125,7 +134,7 @@ class CitationPrecomputeAndLifecycleTest {
     when(evidenceRepo.findIndexedControlIds(eval.getId())).thenReturn(List.of(c1));
     when(store.controlsWithResults(any(), any())).thenReturn(List.of(c1));
     when(store.isStale(eval.getId(), c1)).thenReturn(true);
-    when(aiClient.citations(any(), any(), any(), any())).thenReturn(List.of());
+    when(aiClient.citations(any(), any(), any(), any(), any())).thenReturn(List.of());
 
     assertEquals(1, service.run(eval.getId()));
   }
@@ -147,7 +156,7 @@ class CitationPrecomputeAndLifecycleTest {
     eval.setStatus(Evaluation.Status.RETURNED);
 
     assertEquals(0, service.run(eval.getId()));
-    verify(aiClient, never()).citations(any(), any(), any(), any());
+    verify(aiClient, never()).citations(any(), any(), any(), any(), any());
     verify(store, never()).merge(any(), any(), any());
   }
 
@@ -157,7 +166,7 @@ class CitationPrecomputeAndLifecycleTest {
     control(c1, "PR.AA-01");
     when(evidenceRepo.findIndexedControlIds(eval.getId())).thenReturn(List.of(c1));
     when(store.controlsWithResults(any(), any())).thenReturn(List.of());
-    when(aiClient.citations(any(), any(), any(), any()))
+    when(aiClient.citations(any(), any(), any(), any(), any()))
         .thenThrow(new AiUnavailableException("caída", null));
 
     assertThrows(AiUnavailableException.class, () -> service.run(eval.getId()));

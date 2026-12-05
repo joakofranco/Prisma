@@ -318,6 +318,65 @@ export interface SubcategoryComment {
   comment: string | null;
   updatedBy: string | null;
   updatedAt: string | null;
+  updatedByName?: string | null;
+}
+
+/** Observación de un control cargada al responder, con quién la escribió. */
+export interface ResponseObservation {
+  controlId: string;
+  observations: string;
+  /** `null` (igual que la fecha) cuando no se puede saber. */
+  authorName: string | null;
+  writtenAt: string | null;
+}
+
+/** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
+export type SaveMode = 'AUTO' | 'MANUAL';
+
+/** Un valor de una respuesta tal como puede estar en el servidor. */
+export interface ResponseState {
+  answered: boolean;
+  compliant: boolean;
+  observations: string;
+}
+
+export interface SaveProgressRequest {
+  mode: SaveMode;
+  responses: {
+    controlId: string;
+    compliant: boolean;
+    observations: string;
+    /** Valores del servidor sobre los que se puede escribir; otro distinto es un conflicto. */
+    expected: ResponseState[];
+    /** Observación de un control marcado automáticamente que no tiene respuesta propia. */
+    noteOnly?: boolean;
+  }[];
+  subcategoryComments: { subcategoryId: string; comment: string; expected: string[] }[];
+}
+
+/** Algo que no se guardó porque en el servidor hay un cambio posterior. */
+export interface SaveConflict {
+  controlId: string | null;
+  subcategoryId: string | null;
+  response: EvaluationResponse | null;
+  comment: string | null;
+  changedByName: string | null;
+  changedAt: string | null;
+}
+
+export interface SaveProgressResult {
+  changed: number;
+  auditEntryRecorded: boolean;
+  conflicts: SaveConflict[];
+  /** Controles que el guardado dejó (o sacó) de la marca automática. */
+  synced?: SyncedResponse[];
+}
+
+export interface SyncedResponse {
+  controlId: string;
+  response: EvaluationResponse | null;
+  /** Otra persona cuyo «Cumple» quedó reemplazado por la marca. */
+  replacedAnswerOf: string | null;
 }
 
 export interface EvaluationResponse {
@@ -331,6 +390,10 @@ export interface EvaluationResponse {
   observations?: string;
   respondedBy: string;
   respondedAt: string;
+  /** «No cumple» automático por el Requisito (RF-EVA-05). */
+  automatic?: boolean;
+  /** Con `automatic`: lo que había respondido una persona; null = sin respuesta. */
+  ownCompliant?: boolean | null;
 }
 
 export interface MaturityResult {
@@ -366,10 +429,33 @@ export interface EvidenceRules {
   maxSizeBytes: number;
 }
 
+/** Control al que está vinculada una evidencia. */
+export interface EvidenceControl {
+  id: string;
+  code: string;
+  description: string;
+}
+
+/** Comentario propio del Responsable de Organización sobre un control o una subcategoría. */
+export interface OrgComment {
+  id: string;
+  controlId: string | null;
+  subcategoryId: string | null;
+  comment: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt: string | null;
+  /** Lo escribió quien consulta: es el único que puede editarlo o eliminarlo. */
+  mine: boolean;
+}
+
+export type OrgCommentTarget = { controlId: string } | { subcategoryId: string };
+
 export interface Evidence {
   id: string;
   evaluationId: string;
-  controlId?: string;
+  /** Controles que respalda el archivo; vacío = evidencia sin control asignado. */
+  controls?: EvidenceControl[];
   fileName: string;
   fileSize: number;
   fileType: string;
@@ -914,6 +1000,12 @@ export interface PlanDeadlines {
   highMonths: number;
   mediumMonths: number;
   lowMonths: number;
+}
+
+/** RF-AUTH-06: cierre de sesión por inactividad. La configura PRISMA_ADMIN. */
+export interface SessionSettings {
+  idleTimeoutMinutes: number;
+  warningSeconds: number;
 }
 
 /** Servicio de la infraestructura del lanzador «Servicios» (solo PRISMA_ADMIN y solo desde la VPN). */

@@ -4,6 +4,26 @@
 > Cuando agregues uno nuevo: síntoma → causa raíz → cómo se resolvió, en ese orden — es lo que
 > alguien busca a las 2am, no una explicación teórica.
 
+## Despliegue de «una evidencia en varios controles» (migración V50)
+
+- `backend-core` y `backend-ai` se despliegan **juntos**: cambió el contrato de `/api/v1/evidence/citations`
+  (ahora exige `evidence_ids`). Con versiones cruzadas las citas fallan.
+- Los vínculos que `V50` copia sobre archivos en cuarentena o rechazados se conservan sin efecto hasta que
+  el antivirus libere el archivo.
+- **No hay que reindexar.** La migración convierte cada `evidence.control_id` en una fila de
+  `prisma.evidence_controls` y el índice de Chroma no guarda vínculos.
+- La migración **elimina** `evidence.control_id`: para volver a la versión anterior hay que restaurar el
+  respaldo previo de la base. Hacer el respaldo antes de desplegar.
+- Flyway no aplica versiones fuera de orden: `V48` y `V49` tienen que estar integradas antes de aplicar `V50`
+  sobre una base que se vaya a conservar.
+
+```sql
+-- Antes de desplegar: cuántos vínculos tienen que quedar
+SELECT count(*) FROM prisma.evidence WHERE control_id IS NOT NULL;
+-- Después
+SELECT count(*) FROM prisma.evidence_controls;
+```
+
 ## Incidentes reales, con causa raíz
 
 ### El login funciona pero todas las llamadas a la API dan 401 (dashboard cargando infinito)

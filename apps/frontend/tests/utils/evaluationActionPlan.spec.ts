@@ -190,6 +190,17 @@ describe('buildActionPlan: otras acciones', () => {
     }
   });
 
+  it('Cuestionario: la entrada del responsable que no responde; deshabilitado al archivar', () => {
+    for (const status of STATUSES) {
+      const entry = secondary(plan('ORG_RESPONSIBLE', status), 'questionnaire');
+      expect(entry?.to, status).toBe('/evaluations/ev-1/respond');
+      expect(entry?.disabled, status).toBe(status === 'ARCHIVED');
+    }
+    for (const role of ['PRISMA_ADMIN', 'INTERNAL_EVALUATOR', 'AUDITOR', 'VIEWER'] as PlanRole[]) {
+      expect(secondary(plan(role, 'IN_PROGRESS'), 'questionnaire'), role).toBeUndefined();
+    }
+  });
+
   it('Auditoría: solo ADMIN y auditor; deshabilitado al archivar y no se repite en En auditoría', () => {
     expect(secondary(plan('INTERNAL_EVALUATOR', 'READY_FOR_AUDIT'), 'audit')).toBeUndefined();
     expect(secondary(plan('VIEWER', 'READY_FOR_AUDIT'), 'audit')).toBeUndefined();

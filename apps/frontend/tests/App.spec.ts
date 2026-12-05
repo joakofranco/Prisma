@@ -6,7 +6,7 @@ import { createRouter, createMemoryHistory } from 'vue-router';
 
 const http = vi.hoisted(() => ({ get: vi.fn() }));
 const authState = vi.hoisted(() => ({
-  value: null as unknown as { isAuthenticated: boolean; accessToken: string | null },
+  value: null as unknown as { isAuthenticated: boolean; getAccessToken: () => string | null },
 }));
 
 vi.mock('axios', () => ({ default: { get: http.get, isAxiosError: () => false } }));
@@ -29,6 +29,7 @@ async function mountApp() {
       plugins: [createPinia(), router],
       stubs: {
         NotificationToast: true,
+        SessionMonitor: true,
         RouterView: true,
         AppLayout: { template: '<div><slot /></div>' },
       },
@@ -42,7 +43,7 @@ describe('App', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
-    authState.value = reactive({ isAuthenticated: false, accessToken: null });
+    authState.value = reactive({ isAuthenticated: false, getAccessToken: () => null });
     http.get.mockResolvedValue({
       data: {
         application: 'prisma-backend-core',

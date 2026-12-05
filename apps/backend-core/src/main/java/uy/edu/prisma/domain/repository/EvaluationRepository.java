@@ -14,6 +14,14 @@ public interface EvaluationRepository extends JpaRepository<Evaluation, UUID> {
 
   List<Evaluation> findAllByStatus(Evaluation.Status status);
 
+  /**
+   * La evaluación con la fila bloqueada hasta el fin de la transacción: serializa los guardados de
+   * respuestas de una misma evaluación (ver EvaluationSaveService).
+   */
+  @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT e FROM Evaluation e WHERE e.id = :id")
+  java.util.Optional<Evaluation> findByIdForUpdate(@Param("id") UUID id);
+
   /** Solo la organización de la evaluación, sin cargar la entidad ni sus relaciones. */
   @Query("SELECT e.organization.id FROM Evaluation e WHERE e.id = :id")
   java.util.Optional<UUID> findOrganizationId(@Param("id") UUID id);
@@ -48,6 +56,17 @@ public interface EvaluationRepository extends JpaRepository<Evaluation, UUID> {
           + "EXISTS (SELECT 1 FROM ImprovementPlan p WHERE p.evaluation.id = e.id) OR "
           + "EXISTS (SELECT 1 FROM MaturityResult m WHERE m.evaluation.id = e.id))")
   List<UUID> findIdsWithData(@Param("ids") Collection<UUID> ids);
+
+  // De estos ids, los que tienen comentarios que no escribió el usuario: del evaluador (por
+  // subcategoría) o de otra persona como comentario del responsable. Quien no puede modificarlos
+  // tampoco puede llevárselos borrando la evaluación.
+  @Query(
+      "SELECT e.id FROM Evaluation e WHERE e.id IN :ids AND ("
+          + "EXISTS (SELECT 1 FROM EvaluationSubcategoryComment s WHERE s.evaluation.id = e.id) OR "
+          + "EXISTS (SELECT 1 FROM EvaluationOrgComment g WHERE g.evaluation.id = e.id"
+          + " AND (g.author IS NULL OR g.author.id <> :userId)))")
+  List<UUID> findIdsWithCommentsOfOthers(
+      @Param("ids") Collection<UUID> ids, @Param("userId") UUID userId);
 
   // RF-VIZ-07 (PRI-321): evaluaciones de UNA organizacion en ciertos estados (la tendencia usa
   // las aprobadas y archivadas; MaturityTrendService descarta las archivadas sin aprobar).

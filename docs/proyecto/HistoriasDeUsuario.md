@@ -13,7 +13,7 @@ necesita qué, y para qué", con criterios de aceptación verificables.
 | Rol | Alcance |
 |---|---|
 | `PRISMA_ADMIN` | Administrador de la **plataforma**: global, no pertenece a ninguna organización, sin restricciones. |
-| `ORG_RESPONSIBLE` | Administrador/dueño de **su propia** organización: crea evaluaciones, gestiona los usuarios de su organización, arma el plan de mejora. |
+| `ORG_RESPONSIBLE` | Administrador/dueño de **su propia** organización: crea evaluaciones, gestiona los usuarios de su organización, aporta evidencia y comentarios propios (no responde controles) y arma el plan de mejora. |
 | `INTERNAL_EVALUATOR` | Crea evaluaciones, responde la autoevaluación de su organización y calcula madurez, sin las capacidades administrativas de `ORG_RESPONSIBLE`. |
 | `AUDITOR` | Acotado explícitamente a las organizaciones que se le asignaron (`auditedOrganizationIds`) -- no es un rol global. Revisa evaluaciones en auditoría y registra observaciones. |
 | `VIEWER` | Sólo lectura dentro de su organización. |
@@ -88,6 +88,22 @@ multi-tenant en cada capa.
 - **Implementado en:** `PUT /api/users/{id}`, `UserService.update` (usa
   `KeycloakAdminClient.setPermanentPassword`, no `resetPassword`). Ver "Endurecimientos
   recientes" en [`SECURITY.md`](../SECURITY.md).
+
+### HU-AUTH-06 — Cierre de sesión por inactividad (RF-AUTH-06)
+> Como `PRISMA_ADMIN`, quiero que las sesiones sin actividad se cierren solas, con un aviso previo,
+> para que un equipo desatendido no quede con la plataforma abierta y nadie pierda lo que escribió.
+
+- 30 minutos de inactividad y 60 segundos de aviso por defecto; configurables en «Configuración →
+  Sesión».
+- La actividad en pantalla reinicia el contador, también entre pestañas. Al responder una evaluación
+  se ve un contador fijo, destacado en los últimos 5 minutos.
+- El aviso final ofrece «Seguir conectado». Antes de cerrar se envía el autoguardado y queda
+  `SESSION_TIMEOUT` en la bitácora.
+- Si el token no se puede renovar se conserva el respaldo local y se explica el motivo; 15 minutos
+  antes del máximo de sesión de Keycloak (10 horas) se avisa.
+- **Implementado en:** `GET`/`PUT /api/settings/session`, `stores/session.ts`, `SessionMonitor.vue`,
+  `IdleCountdown.vue`, `SessionSettingsPanel.vue`. Límites en
+  [`SECURITY.md`](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06).
 
 ---
 
@@ -284,18 +300,41 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 - **Implementado en:** `POST /api/evaluations`, `PATCH /api/evaluations/{id}/profile`.
 
 ### HU-EVAL-02 — Responder la autoevaluación control por control
-> Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero marcar cada control como cumple/no cumple y
+> Como `INTERNAL_EVALUATOR`, quiero marcar cada control como cumple/no cumple y
 > agregar observaciones, para ir completando la autoevaluación a mi ritmo.
 
 - Sólo se puede seguir respondiendo mientras la evaluación esté en `DRAFT`/`IN_PROGRESS`/
   `RETURNED` (`Evaluation.isSelfAssessmentEditable()`).
-- **Implementado en:** `POST /api/evaluations/{id}/responses`, `EvaluationRespondView.vue`.
+- Los cambios se autoguardan (sin entrada en la bitácora); «Guardar progreso» deja una entrada con
+  el detalle de lo modificado. Lo que el servidor no confirmó se conserva en el navegador y se
+  recupera al volver a entrar; si otra persona cambió lo mismo, se avisa y se elige qué versión queda.
+  El respaldo vence a los 30 días del último cambio escrito en él.
+- Los «No cumple» automáticos por Requisito se guardan junto con la respuesta que los provoca y se
+  deshacen si se corrige; si reemplazan el «Cumple» de otra persona, la pantalla lo avisa.
+- **Implementado en:** `POST /api/evaluations/{id}/save`, `EvaluationRespondView.vue`,
+  `useEvaluationAutosave.ts`.
 
 ### HU-EVAL-03 — Marcar preguntas para revisar después
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero marcar (bookmark) una pregunta para
 > volver a ella más tarde, sin perder el resto del avance.
 
 - **Implementado en:** `EvaluationRespondView.vue` (`toggleFlag`).
+
+### HU-EVAL-11 — Acompañar la autoevaluación como Responsable
+> Como `ORG_RESPONSIBLE`, quiero ver el cuestionario con las respuestas del evaluador, aportar
+> evidencia y dejar mis propios comentarios, sin modificar lo que respondió.
+
+- Las respuestas, observaciones y comentarios del evaluador se muestran en solo lectura; el backend
+  rechaza cualquier intento de escribirlos (`403`). Tampoco puede eliminar una evaluación con
+  comentarios que no escribió.
+- Puede adjuntar evidencia a controles en «Cumple», marcar controles «para revisar» y agregar
+  comentarios por control y por subcategoría, que se muestran con su nombre y fecha junto a los del
+  evaluador. Solo el autor los edita o elimina, y solo con la evaluación editable.
+- Los comentarios no cuentan como respuestas ni aparecen en la gráfica de avance. Lo escrito sin
+  publicar se conserva en el navegador (30 días).
+- Quien además tiene el rol `INTERNAL_EVALUATOR` o `PRISMA_ADMIN` responde normalmente.
+- **Implementado en:** `/api/evaluations/{id}/org-comments`, `EvaluationRespondView.vue`,
+  `OrgCommentList.vue`.
 
 ### HU-EVAL-04 — Calcular la madurez
 > Como `INTERNAL_EVALUATOR`/`ORG_RESPONSIBLE`, quiero recalcular la madurez global y por función/
@@ -360,6 +399,17 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 ## 7. Evidencias
 
+### HU-EVI-10 — Gestionar la evidencia desde el cuestionario
+> Como `INTERNAL_EVALUATOR`/`ORG_RESPONSIBLE`, quiero adjuntar evidencia en el mismo control que
+> estoy mirando, sin ir a la pantalla de Evidencias.
+
+- En un control con «Cumple» guardado se puede subir un archivo o reutilizar uno ya cargado y limpio
+  para el antivirus; se listan los vinculados con su estado de antivirus e indexado y se puede quitar
+  el vínculo. Desde el cuestionario no se borra, descarga ni previsualiza (PRI-286).
+- Un control que no está en «Cumple» no admite evidencia nueva (tampoco desde «Evidencias»). Si deja
+  de estarlo, los vínculos se conservan, se señalan y se pueden quitar.
+- **Implementado en:** `ControlEvidencePanel.vue`, `EvidenceService` (`assertControlCompliant`).
+
 ### HU-EVI-01 — Subir evidencia
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero subir un archivo de evidencia documental
 > para respaldar un control, para que quede disponible durante la auditoría.
@@ -391,7 +441,8 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 ### HU-EVI-04 — Eliminar evidencia
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero eliminar una evidencia que subí por error.
 
-- **Implementado en:** `DELETE /api/evidence/{id}`.
+- Borrar elimina el archivo y todos sus vínculos; antes la pantalla avisa en cuántos controles se usa.
+- **Implementado en:** `DELETE /api/evidence/{id}`, `EvidenceView.vue`.
 
 ### HU-EVI-05 — Evidencia bloqueada durante y después de la auditoría
 > Como sistema, no debo permitir subir, eliminar ni reindexar evidencia mientras la evaluación
@@ -399,8 +450,21 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 > lo que se le entregó.
 
 - `Evaluation.isSelfAssessmentEditable()` es la única fuente de verdad, compartida entre
-  `EvaluationService.saveResponse` y todo `EvidenceService`.
-- **Implementado en:** `EvidenceService` (upload/delete/reindex).
+  `EvaluationSaveService` y todo `EvidenceService`.
+- **Implementado en:** `EvidenceService` (upload/delete/reindex/vínculos).
+
+### HU-EVI-09 — Usar una misma evidencia en varios controles
+> Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero vincular un archivo ya subido a otros
+> controles, para no cargar varias veces el mismo documento.
+
+- El archivo se guarda una sola vez; aparece en cada control vinculado y en las citas de todos.
+- Quitar el vínculo no borra el archivo; borrarlo solo se hace desde «Evidencias».
+- Solo con la evaluación editable y con controles de su catálogo y perfil comunitario que tengan
+  «Cumple» guardado.
+- Un archivo en cuarentena no se puede vincular hasta que el antivirus lo libere; el control elegido al
+  subirlo queda pendiente y toma efecto con la liberación.
+- **Implementado en:** `PUT` y `DELETE /api/evidence/{id}/controls/{controlId}`, `EvidenceView.vue`
+  («Gestionar controles»).
 
 ### HU-EVI-06 — Buscar citas de evidencia por control (asistente de IA)
 > Como `AUDITOR`, quiero que el sistema busque automáticamente en la evidencia cargada los
@@ -475,6 +539,32 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 - Agregado: "Auditoría realizada por &lt;nombre(s)&gt;" -- los autores reales (distinct) de las
   observaciones ya cargadas.
 - **Implementado en:** `AuditObservationDto.createdByName`, banner en `AuditView.vue`.
+
+### HU-AUD-04b — El auditor lee los comentarios del responsable
+> Como `AUDITOR` (o `PRISMA_ADMIN`), quiero ver en la auditoría lo que comentó el Responsable de la
+> Organización, para tenerlo en cuenta al revisar cada control.
+
+- La pantalla de Auditoría los lista por subcategoría y por control, con nombre y fecha, y los repite
+  junto a cada control del dictamen. Se ven en cualquier estado de la evaluación.
+- Solo lectura: el auditor no los crea, edita ni elimina, y solo accede a los de las organizaciones
+  que tiene asignadas. No son respuestas ni cambian el dictamen o los reportes.
+- El nombre se conserva aunque después se elimine al autor. Un comentario sobre un control que quedó
+  fuera del perfil de la evaluación se sigue mostrando, indicado como tal.
+- **Implementado en:** `GET /api/evaluations/{id}/org-comments`, `AuditView.vue`,
+  `AuditOrgComments.vue`.
+
+### HU-AUD-04c — El auditor lee lo anotado por el evaluador
+> Como `AUDITOR` (o `PRISMA_ADMIN`), quiero ver en la auditoría los comentarios y observaciones de
+> quien respondió el cuestionario, para entender cada respuesta al revisarla.
+
+- La pantalla de Auditoría lista los comentarios por subcategoría y las observaciones por control,
+  rotulados «Evaluador», con nombre y fecha, en una sección junto a la de los comentarios del
+  responsable; la observación de cada control se repite junto a su dictamen. Se ven en cualquier
+  estado de la evaluación.
+- Solo lectura. El auditor solo accede a las organizaciones que tiene asignadas; del autor se muestra
+  el nombre, no el correo. Si no se puede saber quién escribió, dice «Autor no identificado».
+- **Implementado en:** `GET /api/evaluations/{id}/subcategory-comments`,
+  `GET /api/evaluations/{id}/response-observations`, `AuditView.vue`, `AuditEvaluatorNotes.vue`.
 
 ### HU-AUD-05 — Aprobar o devolver una evaluación auditada
 > Como `AUDITOR`/`PRISMA_ADMIN`, quiero, al terminar la revisión, aprobar la evaluación o

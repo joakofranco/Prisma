@@ -2,6 +2,11 @@ package uy.edu.prisma.domain.entity;
 
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import lombok.*;
 
@@ -40,9 +45,18 @@ public class Evidence {
   @JoinColumn(name = "evaluation_id", nullable = false)
   private Evaluation evaluation;
 
-  @ManyToOne(fetch = FetchType.LAZY)
-  @JoinColumn(name = "control_id")
-  private CatalogControl control;
+  /**
+   * Controles que respalda el archivo (el archivo se guarda una sola vez). Vacío = evidencia sin
+   * control asignado (global). Los controles se comparan por id: ver {@link #isLinkedTo}.
+   */
+  @ManyToMany(fetch = FetchType.LAZY)
+  @JoinTable(
+      name = "evidence_controls",
+      schema = "prisma",
+      joinColumns = @JoinColumn(name = "evidence_id"),
+      inverseJoinColumns = @JoinColumn(name = "control_id"))
+  @Builder.Default
+  private Set<CatalogControl> controls = new HashSet<>();
 
   @Column(name = "file_name", nullable = false, length = 255)
   private String fileName;
@@ -91,4 +105,30 @@ public class Evidence {
 
   @Column(name = "indexed_at")
   private OffsetDateTime indexedAt;
+
+  /** Sin ningún control asignado: sus fragmentos entran en las citas de cualquier control. */
+  public boolean isUnassigned() {
+    return controls.isEmpty();
+  }
+
+  public boolean isLinkedTo(UUID controlId) {
+    return controls.stream().anyMatch(c -> c.getId().equals(controlId));
+  }
+
+  /**
+   * Controles que el archivo respalda hoy. Los vínculos de una evidencia en cuarentena quedan
+   * pendientes (se guardan y toman efecto si el antivirus la libera) y los de una rechazada no
+   * tienen efecto.
+   */
+  public Set<CatalogControl> supportedControls() {
+    return scanStatus == ScanStatus.CLEAN ? Collections.unmodifiableSet(controls) : Set.of();
+  }
+
+  /** Controles vinculados, ordenados por código (para listados y reportes). */
+  public List<CatalogControl> controlsByCode() {
+    return controls.stream()
+        .sorted(
+            Comparator.comparing(CatalogControl::getCode, Comparator.nullsLast(String::compareTo)))
+        .toList();
+  }
 }

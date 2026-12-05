@@ -46,6 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
 import uy.edu.prisma.domain.entity.AuditControlVerdict;
 import uy.edu.prisma.domain.entity.AuditObservation;
 import uy.edu.prisma.domain.entity.CatalogCategory;
+import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.Evaluation;
 import uy.edu.prisma.domain.entity.Evidence;
@@ -1762,17 +1763,15 @@ public class ReportService {
   private List<MaturityTargets.Result> missingEvidence(
       UUID evaluationId, List<MaturityTargets.Result> results) {
     List<Evidence> evidences = evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(evaluationId);
-    if (evidences.stream().anyMatch(e -> e.getControl() == null)) {
+    if (evidences.stream().anyMatch(Evidence::isUnassigned)) {
       // Hay evidencia general (no atada a un control puntual): no podemos afirmar que falte
       // evidencia en ninguna subcategoría puntual.
       return List.of();
     }
     Set<UUID> subcategoriesWithEvidence = new HashSet<>();
     for (Evidence e : evidences) {
-      if (e.getControl() != null) {
-        e.getControl()
-            .effectiveSubcategories()
-            .forEach(sc -> subcategoriesWithEvidence.add(sc.getId()));
+      for (CatalogControl control : e.supportedControls()) {
+        control.effectiveSubcategories().forEach(sc -> subcategoriesWithEvidence.add(sc.getId()));
       }
     }
     return results.stream()

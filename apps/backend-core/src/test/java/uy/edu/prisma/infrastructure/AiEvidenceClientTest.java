@@ -47,25 +47,11 @@ class AiEvidenceClientTest {
             UUID.randomUUID(),
             UUID.randomUUID(),
             UUID.randomUUID(),
-            UUID.randomUUID(),
             "evidencia.pdf",
             "http://rustfs/evidencia.pdf");
 
     assertTrue(result);
     server.verify();
-  }
-
-  @Test
-  void ingestAcceptsNullControlId() {
-    server
-        .expect(requestTo(BASE_URL + "/api/v1/evidence/ingest"))
-        .andRespond(withSuccess("{\"indexed\":true,\"chunks\":1}", MediaType.APPLICATION_JSON));
-
-    boolean result =
-        client.ingest(
-            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null, "a.pdf", "http://x");
-
-    assertTrue(result);
   }
 
   @Test
@@ -77,7 +63,6 @@ class AiEvidenceClientTest {
             UUID.randomUUID(),
             UUID.randomUUID(),
             UUID.randomUUID(),
-            null,
             "evidencia.pdf",
             "http://rustfs/x");
 
@@ -93,7 +78,11 @@ class AiEvidenceClientTest {
         uy.edu.prisma.domain.exception.AiUnavailableException.class,
         () ->
             client.citations(
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "backup policy"));
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                "backup policy",
+                List.of()));
   }
 
   @Test
@@ -110,7 +99,7 @@ class AiEvidenceClientTest {
                 MediaType.APPLICATION_JSON));
 
     List<EvidenceCitationDto> result =
-        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q");
+        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q", List.of());
 
     assertEquals(1, result.size());
     assertEquals(evidenceId, result.get(0).evidenceId());
@@ -126,7 +115,7 @@ class AiEvidenceClientTest {
         .andRespond(withSuccess("{\"citations\":null}", MediaType.APPLICATION_JSON));
 
     List<EvidenceCitationDto> result =
-        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q");
+        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q", List.of());
 
     assertTrue(result.isEmpty());
   }
@@ -142,7 +131,7 @@ class AiEvidenceClientTest {
                 MediaType.APPLICATION_JSON));
 
     List<EvidenceCitationDto> result =
-        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q");
+        client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q", List.of());
 
     assertNull(result.get(0).evidenceId());
   }
@@ -430,22 +419,25 @@ class AiEvidenceClientTest {
   // ---- evidencia global y preclasificación (hito 4) ----
 
   @Test
-  void aCitationFromGlobalEvidenceIsMarkedUnassigned() {
+  void theCitationRequestCarriesTheEvidencesWhereToSearch() {
+    UUID first = UUID.randomUUID();
+    UUID second = UUID.randomUUID();
     server
         .expect(requestTo(BASE_URL + "/api/v1/evidence/citations"))
-        .andRespond(
-            withSuccess(
-                "{\"citations\":[{\"fragment_id\":\"e::1\",\"unassigned\":true,"
-                    + "\"evidence_id\":null,\"file_name\":\"politica.pdf\",\"location\":\"p1\","
-                    + "\"snippet\":\"t\",\"score\":0.7},{\"fragment_id\":\"e::2\","
-                    + "\"evidence_id\":null,\"file_name\":\"a.pdf\",\"location\":\"p2\","
-                    + "\"snippet\":\"u\",\"score\":0.6}]}",
-                MediaType.APPLICATION_JSON));
+        .andExpect(
+            org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath(
+                    "$.evidence_ids[0]")
+                .value(first.toString()))
+        .andExpect(
+            org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath(
+                    "$.evidence_ids[1]")
+                .value(second.toString()))
+        .andRespond(withSuccess("{\"citations\":[]}", MediaType.APPLICATION_JSON));
 
-    var result = client.citations(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q");
+    client.citations(
+        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "q", List.of(first, second));
 
-    assertTrue(result.get(0).unassigned());
-    assertFalse(result.get(1).unassigned(), "un backend-ai viejo sin el campo no marca nada");
+    server.verify();
   }
 
   @Test

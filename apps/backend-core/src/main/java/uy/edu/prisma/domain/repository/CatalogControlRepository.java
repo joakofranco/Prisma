@@ -1,5 +1,6 @@
 package uy.edu.prisma.domain.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -21,4 +22,6 @@ public interface CatalogControlRepository extends JpaRepository<CatalogControl, 
           + "WHERE v.version = :version "
           + "ORDER BY r.sortOrder, c.sortOrder")
   List<CatalogControl> findByVersionOrdered(@Param("version") String version);
+
+  List<CatalogControl> findByRequirementIdIn(Collection<UUID> requirementIds);
 }

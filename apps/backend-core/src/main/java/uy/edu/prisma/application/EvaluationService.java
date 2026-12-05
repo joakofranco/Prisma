@@ -24,8 +24,6 @@ import uy.edu.prisma.web.dto.Dto.EvaluationDto;
 import uy.edu.prisma.web.dto.Dto.EvaluationResponseDto;
 import uy.edu.prisma.web.dto.Dto.MaturityResultDto;
 import uy.edu.prisma.web.dto.Dto.PaginatedDto;
-import uy.edu.prisma.web.dto.Dto.SaveResponseDto;
-import uy.edu.prisma.web.dto.Dto.SaveSubcategoryCommentDto;
 import uy.edu.prisma.web.dto.Dto.SubcategoryCommentDto;
 
 @Service
@@ -439,6 +437,7 @@ public class EvaluationService {
       return List.of();
     }
     Set<UUID> withData = new HashSet<>(evalRepo.findIdsWithData(accessible));
+    withData.addAll(withCommentsOfOthers(accessible));
     return accessible.stream().filter(id -> !withData.contains(id)).toList();
   }
 
@@ -463,8 +462,26 @@ public class EvaluationService {
               + String.join(", ", dependents)
               + "). Archívela en su lugar para conservar el historial.");
     }
+    if (!withCommentsOfOthers(List.of(id)).isEmpty()) {
+      throw new ConflictException(
+          "No se puede eliminar la evaluación porque tiene comentarios de otras personas. Archívela"
+              + " en su lugar para conservar el historial.");
+    }
+    if (events != null) {
+      events.publishEvent(new EvaluationDeletingEvent(id));
+    }
     evalRepo.deleteById(id);
     auditLog.record("DELETE", "evaluation:" + id, null);
+  }
+
+  // El Responsable de Organización no puede modificar comentarios ajenos, tampoco borrando la
+  // evaluación entera. El administrador y quien además es evaluador conservan la regla general.
+  private List<UUID> withCommentsOfOthers(List<UUID> ids) {
+    if (currentUser.isPrismaAdmin() || currentUser.hasRole(UserRole.INTERNAL_EVALUATOR)) {
+      return List.of();
+    }
+    UUID me = currentUser.currentUserId();
+    return evalRepo.findIdsWithCommentsOfOthers(ids, me == null ? new UUID(0, 0) : me);
   }
 
   private static void addIfAny(List<String> out, long count, String label) {
@@ -480,53 +497,6 @@ public class EvaluationService {
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
     return respRepo.findByEvaluationId(evaluationId).stream().map(this::toRespDto).toList();
-  }
-
-  public EvaluationResponseDto saveResponse(UUID evaluationId, SaveResponseDto dto) {
-    Evaluation eval =
-        evalRepo
-            .findById(evaluationId)
-            .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
-    currentUser.assertOrganizationAccess(eval.getOrganization().getId());
-    if (!eval.isSelfAssessmentEditable()) {
-      // Antes esto no se chequeaba: una evaluación ya ARCHIVED o APPROVED (pensadas como registro
-      // histórico cerrado) seguía aceptando respuestas que sobrescribían las ya cargadas.
-      throw new InvalidRequestException(
-          "No se pueden cargar respuestas: la evaluación está en estado "
-              + eval.getStatus()
-              + ", que ya no admite edición");
-    }
-    CatalogControl control =
-        controlRepo
-            .findById(dto.controlId())
-            .orElseThrow(() -> new ResourceNotFoundException("Control", dto.controlId()));
-    if (eval.getCommunityProfile() != null
-        && eval.getCommunityProfile().getControls().stream()
-            .noneMatch(c -> c.getId().equals(control.getId()))) {
-      throw new InvalidRequestException(
-          "El control "
-              + control.getCode()
-              + " no pertenece al perfil comunitario de esta evaluación");
-    }
-
-    EvaluationResponse resp =
-        respRepo
-            .findByEvaluationIdAndControlId(evaluationId, dto.controlId())
-            .orElse(new EvaluationResponse());
-
-    resp.setEvaluation(eval);
-    resp.setControl(control);
-    resp.setCompliant(Boolean.TRUE.equals(dto.compliant()));
-    resp.setObservations(dto.observations());
-    resp.setRespondedBy(currentUser.currentUser().orElse(null));
-    resp.setRespondedAt(OffsetDateTime.now());
-
-    EvaluationResponseDto result = toRespDto(respRepo.save(resp));
-    auditLog.record(
-        "SAVE_RESPONSE",
-        "evaluation:" + evaluationId,
-        "{\"controlId\":\"" + dto.controlId() + "\",\"compliant\":" + resp.getCompliant() + "}");
-    return result;
   }
 
   // RF-AUD-10: historial de ciclos de auditoría de esta evaluación puntual -- delega en
@@ -546,42 +516,6 @@ public class EvaluationService {
         .toList();
   }
 
-  /** Guarda el comentario de la subcategoria; un texto vacio elimina el comentario existente. */
-  public SubcategoryCommentDto saveSubcategoryComment(
-      UUID evaluationId, UUID subcategoryId, SaveSubcategoryCommentDto dto) {
-    Evaluation eval = findAccessibleEvaluation(evaluationId);
-    if (!eval.isSelfAssessmentEditable()) {
-      throw new InvalidRequestException(
-          "No se pueden cargar comentarios: la evaluación está en estado "
-              + eval.getStatus()
-              + ", que ya no admite edición");
-    }
-    CatalogSubcategory subcategory =
-        subcategoryRepo
-            .findById(subcategoryId)
-            .orElseThrow(() -> new ResourceNotFoundException("Subcategoría", subcategoryId));
-    String text = dto.comment() == null ? "" : dto.comment().strip();
-    Optional<EvaluationSubcategoryComment> existing =
-        subcatCommentRepo.findByEvaluationIdAndSubcategoryId(evaluationId, subcategoryId);
-
-    if (text.isEmpty()) {
-      existing.ifPresent(subcatCommentRepo::delete);
-      return new SubcategoryCommentDto(subcategoryId, null, null, null);
-    }
-    EvaluationSubcategoryComment entity = existing.orElseGet(EvaluationSubcategoryComment::new);
-    entity.setEvaluation(eval);
-    entity.setSubcategory(subcategory);
-    entity.setComment(text);
-    entity.setUpdatedBy(currentUser.currentUser().orElse(null));
-    entity.setUpdatedAt(OffsetDateTime.now());
-    SubcategoryCommentDto result = toSubcatCommentDto(subcatCommentRepo.save(entity));
-    auditLog.record(
-        "SAVE_SUBCATEGORY_COMMENT",
-        "evaluation:" + evaluationId,
-        "{\"subcategoryId\":\"" + subcategoryId + "\"}");
-    return result;
-  }
-
   private Evaluation findAccessibleEvaluation(UUID evaluationId) {
     Evaluation eval =
         evalRepo
@@ -592,11 +526,13 @@ public class EvaluationService {
   }
 
   private SubcategoryCommentDto toSubcatCommentDto(EvaluationSubcategoryComment c) {
+    User author = c.getUpdatedBy();
     return new SubcategoryCommentDto(
         c.getSubcategory().getId(),
         c.getComment(),
-        c.getUpdatedBy() != null ? c.getUpdatedBy().getId() : null,
-        c.getUpdatedAt());
+        author != null ? author.getId() : null,
+        c.getUpdatedAt(),
+        author != null ? (author.getFirstName() + " " + author.getLastName()).trim() : null);
   }
 
   // ---- Maturity Calculation ----
@@ -812,6 +748,8 @@ public class EvaluationService {
         r.getCompliant(),
         r.getObservations(),
         r.getRespondedBy() != null ? r.getRespondedBy().getId() : null,
-        r.getRespondedAt());
+        r.getRespondedAt(),
+        r.isAutomatic(),
+        r.getOwnCompliant());
   }
 }

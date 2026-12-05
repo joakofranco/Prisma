@@ -68,6 +68,7 @@ class MaturityValidationIT {
       UUID.fromString("e1000001-0000-0000-0000-000000000001");
 
   @Autowired private EvaluationService evaluationService;
+  @Autowired private uy.edu.prisma.application.EvaluationSaveService saveService;
   @Autowired private CatalogControlRepository controlRepo;
   @Autowired private CatalogFunctionRepository functionRepo;
   @Autowired private CatalogVersionRepository versionRepo;
@@ -121,7 +122,7 @@ class MaturityValidationIT {
               if (id == null) {
                 missing.add(code);
               } else {
-                evaluationService.saveResponse(
+                saveService.saveResponse(
                     eval.id(), new SaveResponseDto(id, answers.get(code).asBoolean(), null));
               }
             });

@@ -440,26 +440,6 @@ class ControllersMockMvcTest {
   }
 
   @Test
-  void evaluationSaveResponse() throws Exception {
-    UUID id = UUID.randomUUID();
-    UUID controlId = UUID.randomUUID();
-    when(evaluationService.saveResponse(eq(id), any(SaveResponseDto.class)))
-        .thenReturn(
-            new EvaluationResponseDto(UUID.randomUUID(), id, controlId, true, "obs", null, null));
-
-    evaluations
-        .perform(
-            post("/api/evaluations/{id}/responses", id)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"controlId\":\""
-                        + controlId
-                        + "\",\"compliant\":true,\"observations\":\"obs\"}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.compliant").value(true));
-  }
-
-  @Test
   void evaluationGetResults() throws Exception {
     UUID id = UUID.randomUUID();
     when(evaluationService.getResults(id))
@@ -753,6 +733,53 @@ class ControllersMockMvcTest {
 
     evidence.perform(delete("/api/evidence/{id}", id)).andExpect(status().isNoContent());
     verify(evidenceService, times(1)).delete(id);
+  }
+
+  @Test
+  void evidenceLinkAndUnlinkAControl() throws Exception {
+    UUID id = UUID.randomUUID();
+    UUID evalId = UUID.randomUUID();
+    UUID controlId = UUID.randomUUID();
+    var linked =
+        new uy.edu.prisma.web.dto.Dto.EvidenceDto(
+            id,
+            evalId,
+            List.of(
+                new uy.edu.prisma.web.dto.Dto.EvidenceControlDto(controlId, "PR.AA-01", "desc")),
+            "doc.pdf",
+            10L,
+            "application/pdf",
+            null,
+            null,
+            null,
+            null,
+            true,
+            "CLEAN");
+    when(evidenceService.linkControl(id, controlId)).thenReturn(linked);
+    when(evidenceService.unlinkControl(id, controlId)).thenReturn(linked);
+
+    evidence
+        .perform(put("/api/evidence/{id}/controls/{controlId}", id, controlId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.controls[0].id").value(controlId.toString()))
+        .andExpect(jsonPath("$.controls[0].code").value("PR.AA-01"));
+    evidence
+        .perform(delete("/api/evidence/{id}/controls/{controlId}", id, controlId))
+        .andExpect(status().isOk());
+
+    verify(evidenceService).linkControl(id, controlId);
+    verify(evidenceService).unlinkControl(id, controlId);
+    verify(evidenceService, never()).delete(any());
+  }
+
+  @Test
+  void evidenceLinksAreRestrictedToTheRolesThatUpload() throws Exception {
+    var preAuthorize = org.springframework.security.access.prepost.PreAuthorize.class;
+    String expected = "hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')";
+    for (String name : List.of("linkControl", "unlinkControl")) {
+      var method = EvidenceController.class.getMethod(name, UUID.class, UUID.class);
+      assertEquals(expected, method.getAnnotation(preAuthorize).value(), name);
+    }
   }
 
   @Test
