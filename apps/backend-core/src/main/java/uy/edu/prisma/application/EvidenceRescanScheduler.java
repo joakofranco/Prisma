@@ -20,7 +20,8 @@ import uy.edu.prisma.infrastructure.ClamAvClient;
 /**
  * Reanaliza las evidencias en cuarentena. Un archivo que no se puede analizar no frena a los demás:
  * pasa al final de la fila y se reintenta cada vez más espaciado. Si el antivirus no contesta, la
- * pasada se corta.
+ * pasada se corta. El que supera los límites del antivirus se reintenta mucho más espaciado (de 1 h
+ * a 1 día): solo cambia si cambian los límites.
  *
  * <p>El historial de intentos vive en memoria de cada réplica: al reiniciar, o si la pasada la toma
  * otra réplica, se empieza de cero. Solo cambia el orden y la frecuencia de los reintentos, nunca
@@ -36,6 +37,8 @@ public class EvidenceRescanScheduler {
   static final Duration PASS_BUDGET = Duration.ofSeconds(30);
   static final Duration FIRST_BACKOFF = Duration.ofMinutes(1);
   static final Duration MAX_BACKOFF = Duration.ofHours(1);
+  static final Duration FIRST_LIMITS_BACKOFF = Duration.ofHours(1);
+  static final Duration MAX_LIMITS_BACKOFF = Duration.ofDays(1);
   // Errores seguidos ajenos al antivirus (almacenamiento o base) tras los que se deja la pasada.
   static final int MAX_CONSECUTIVE_ERRORS = 3;
 
@@ -97,12 +100,20 @@ public class EvidenceRescanScheduler {
         return;
       }
       try {
-        if (evidenceService.rescanQuarantined(id) != ClamAvClient.Status.ERROR) {
+        ClamAvClient.Status status = evidenceService.rescanQuarantined(id);
+        if (status == ClamAvClient.Status.NOT_ANALYZABLE) {
+          // clamd contestó: no está caído. El archivo supera sus límites.
+          backOff(
+              id,
+              EvidenceScanMetrics.Reason.LIMITS_EXCEEDED,
+              FIRST_LIMITS_BACKOFF,
+              MAX_LIMITS_BACKOFF);
+        } else if (status != ClamAvClient.Status.ERROR) {
           attempts.remove(id);
         } else {
           // También se espacia si el antivirus dejó de contestar: contestaba justo antes, así que
           // puede ser este archivo el que lo tira abajo.
-          backOff(id, EvidenceScanMetrics.Reason.SCAN_ERROR);
+          backOff(id, EvidenceScanMetrics.Reason.SCAN_ERROR, FIRST_BACKOFF, MAX_BACKOFF);
           if (!clamAv.isAlive()) {
             metrics.recordFailure(EvidenceScanMetrics.Reason.ANTIVIRUS_UNAVAILABLE);
             log.warn("ClamAV dejó de responder: se interrumpe el reanálisis hasta que vuelva");
@@ -112,7 +123,7 @@ public class EvidenceRescanScheduler {
         consecutiveErrors = 0;
       } catch (EvidenceService.StoredObjectMissingException e) {
         log.error("La evidencia {} no se puede reanalizar: {}", id, e.getMessage());
-        backOff(id, EvidenceScanMetrics.Reason.MISSING_OBJECT);
+        backOff(id, EvidenceScanMetrics.Reason.MISSING_OBJECT, FIRST_BACKOFF, MAX_BACKOFF);
         consecutiveErrors = 0;
       } catch (Exception e) {
         // Puede ser una caída pasajera del almacenamiento o de la base: pasa al final de la fila,
@@ -132,9 +143,9 @@ public class EvidenceRescanScheduler {
     return attempts.getOrDefault(id, Attempt.NONE);
   }
 
-  private void backOff(UUID id, EvidenceScanMetrics.Reason reason) {
+  private void backOff(UUID id, EvidenceScanMetrics.Reason reason, Duration first, Duration max) {
     int failures = attemptOf(id).failures() + 1;
-    Duration wait = backoffFor(failures);
+    Duration wait = backoffFor(failures, first, max);
     Instant now = clock.instant();
     attempts.put(id, new Attempt(failures, now, now.plus(wait)));
     metrics.recordFailure(reason);
@@ -146,8 +157,12 @@ public class EvidenceRescanScheduler {
   }
 
   static Duration backoffFor(int failures) {
+    return backoffFor(failures, FIRST_BACKOFF, MAX_BACKOFF);
+  }
+
+  static Duration backoffFor(int failures, Duration first, Duration max) {
     // El desplazamiento se acota para que no desborde con miles de intentos.
-    Duration wait = FIRST_BACKOFF.multipliedBy(1L << Math.min(failures - 1, 20));
-    return wait.compareTo(MAX_BACKOFF) < 0 ? wait : MAX_BACKOFF;
+    Duration wait = first.multipliedBy(1L << Math.min(failures - 1, 20));
+    return wait.compareTo(max) < 0 ? wait : max;
   }
 }

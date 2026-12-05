@@ -12,15 +12,17 @@ import java.util.function.DoubleSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Evidence.ScanStatus;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
 
 /**
- * Métricas de la cuarentena del antivirus, expuestas por /actuator/prometheus. Los dos indicadores
- * se leen de la base, así que valen lo mismo en todas las réplicas.
+ * Métricas de la cuarentena del antivirus, expuestas por /actuator/prometheus. Los indicadores se
+ * leen de la base, así que valen lo mismo en todas las réplicas.
  *
  * <p>Nombres (Prometheus): {@code prisma_evidence_quarantined}, {@code
- * prisma_evidence_quarantine_oldest_age_seconds} y {@code
+ * prisma_evidence_quarantine_not_analyzable} (de las anteriores, las que superan los límites del
+ * antivirus), {@code prisma_evidence_quarantine_oldest_age_seconds} y {@code
  * prisma_evidence_rescan_failures_total{reason}}.
  */
 @Component
@@ -30,6 +32,7 @@ public class EvidenceScanMetrics {
 
   public enum Reason {
     SCAN_ERROR,
+    LIMITS_EXCEEDED,
     ANTIVIRUS_UNAVAILABLE,
     MISSING_OBJECT,
     OTHER
@@ -42,6 +45,15 @@ public class EvidenceScanMetrics {
             "prisma.evidence.quarantined",
             () -> read(() -> repo.countByScanStatus(ScanStatus.QUARANTINED)))
         .description("Evidencias en cuarentena, a la espera del antivirus")
+        .register(registry);
+    Gauge.builder(
+            "prisma.evidence.quarantine.not.analyzable",
+            () ->
+                read(
+                    () ->
+                        repo.countByScanStatusAndIndexErrorStartingWith(
+                            ScanStatus.QUARANTINED, Evidence.NOT_ANALYZABLE_REASON)))
+        .description("Evidencias en cuarentena que superan los límites del antivirus")
         .register(registry);
     Gauge.builder("prisma.evidence.quarantine.oldest.age", () -> read(() -> oldestAge(repo)))
         .description("Antigüedad de la evidencia más vieja en cuarentena")

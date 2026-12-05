@@ -16,6 +16,8 @@ public interface EvidenceRepository extends JpaRepository<Evidence, UUID> {
 
   long countByScanStatus(Evidence.ScanStatus scanStatus);
 
+  long countByScanStatusAndIndexErrorStartingWith(Evidence.ScanStatus scanStatus, String reason);
+
   Optional<Evidence> findFirstByScanStatusOrderByUploadedAtAsc(Evidence.ScanStatus scanStatus);
 
   void deleteByEvaluationId(UUID evaluationId);

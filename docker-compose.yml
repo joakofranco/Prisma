@@ -512,6 +512,12 @@ services:
   # clamd van un poco por encima de EVIDENCE_MAX_SIZE (100 MB) para que nunca sea clamd quien
   # rechace un archivo permitido. La primera vez descarga las firmas (varios minutos): mientras
   # tanto las subidas piden confirmación al usuario, igual que si el servicio estuviera caído.
+  #
+  # AlertExceedsMax: sin la alerta, clamd contesta OK aunque haya dejado de mirar parte del archivo.
+  # Con ella contesta «Heuristics.Limits.Exceeded.*» y backend-core deja la evidencia en cuarentena.
+  # MaxFileSize va POR ENCIMA de MaxScanSize a propósito: una entrada comprimida de un ZIP que
+  # supera MaxFileSize se recorta sin alerta; así, antes de recortarse ya superó MaxScanSize.
+  # No actualizar este servicio sin actualizar backend-core (ver docs/operacion/RUNBOOK.md).
   clamav:
     image: clamav/clamav:1.4
     container_name: prisma-clamav
@@ -519,8 +525,9 @@ services:
     profiles: [app, full]
     environment:
       CLAMD_CONF_StreamMaxLength: 105M
-      CLAMD_CONF_MaxFileSize: 105M
       CLAMD_CONF_MaxScanSize: 210M
+      CLAMD_CONF_MaxFileSize: 220M
+      CLAMD_CONF_AlertExceedsMax: "yes"
     volumes:
       - clamav-data:/var/lib/clamav
     healthcheck:

@@ -1063,7 +1063,9 @@ public class Dto {
       String scanStatus,
       // QUEUED / INDEXING / INDEXED / ERROR / NOT_INDEXABLE y, si corresponde, el motivo.
       String indexStatus,
-      String indexError) {
+      String indexError,
+      // En cuarentena porque supera los límites del antivirus; indexError dice cuál.
+      boolean notAnalyzable) {
 
     public EvidenceDto {
       controls = controls == null ? List.of() : List.copyOf(controls);
@@ -1101,7 +1103,8 @@ public class Dto {
           aiIndexed,
           scanStatus,
           aiIndexed ? "INDEXED" : "NOT_INDEXABLE",
-          null);
+          null,
+          false);
     }
   }
 
@@ -1113,7 +1116,7 @@ public class Dto {
   }
 
   public record UploadEvidenceResponseDto(
-      UUID id, String fileName, Long fileSize, String scanStatus) {}
+      UUID id, String fileName, Long fileSize, String scanStatus, boolean notAnalyzable) {}
 
   // ---- Evidence RAG (citas para el auditor) ----
   // Recuperación pura: ningún campo acá representa un veredicto. location es "Página N"

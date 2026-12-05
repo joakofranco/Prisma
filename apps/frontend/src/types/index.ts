@@ -381,6 +381,8 @@ export interface Evidence {
   aiIndexed: boolean;
   /** Resultado del antivirus (RNF-09): CLEAN, QUARANTINED (a la espera del análisis) o INFECTED. */
   scanStatus?: 'CLEAN' | 'QUARANTINED' | 'INFECTED';
+  /** En cuarentena porque supera los límites del antivirus; `indexError` dice cuál. */
+  notAnalyzable?: boolean;
   /** Estado de la indexación para el asistente de IA (C7). */
   indexStatus?: IndexStatus;
   /** Por qué falló o por qué no se indexa (para mostrarlo). */

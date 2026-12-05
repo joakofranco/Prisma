@@ -28,9 +28,14 @@ class EvidenceScanMetricsTest {
         .thenReturn(
             Optional.of(Evidence.builder().uploadedAt(OffsetDateTime.now().minusHours(2)).build()));
 
+    when(repo.countByScanStatusAndIndexErrorStartingWith(
+            Evidence.ScanStatus.QUARANTINED, Evidence.NOT_ANALYZABLE_REASON))
+        .thenReturn(1L);
+
     new EvidenceScanMetrics(registry, repo);
 
     assertEquals(2, gauge("prisma.evidence.quarantined"));
+    assertEquals(1, gauge("prisma.evidence.quarantine.not.analyzable"));
     assertTrue(gauge("prisma.evidence.quarantine.oldest.age") >= 7200);
   }
 

@@ -121,6 +121,17 @@ class EvidenceIndexAndRunnerTest {
   }
 
   @Test
+  void queuingAgainKeepsTheReasonOfAFileOverTheAntivirusLimits() {
+    evidence.setScanStatus(Evidence.ScanStatus.QUARANTINED);
+    evidence.markNotAnalyzable("MaxScanSize");
+
+    index.enqueue(evidence);
+
+    assertTrue(evidence.isNotAnalyzable());
+    verify(jobRepo, never()).save(any());
+  }
+
+  @Test
   void aQuarantinedEvidenceWaitsForTheScanAndSaysSo() {
     evidence.setScanStatus(Evidence.ScanStatus.QUARANTINED);
 

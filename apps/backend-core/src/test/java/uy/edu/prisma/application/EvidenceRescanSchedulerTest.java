@@ -81,7 +81,7 @@ class EvidenceRescanSchedulerTest {
               scanned.add(id);
               clock.advance(scanTime.getOrDefault(id, Duration.ZERO));
               Status status = quarantine.get(id).get();
-              if (status != Status.ERROR) {
+              if (status != Status.ERROR && status != Status.NOT_ANALYZABLE) {
                 quarantine.remove(id);
               }
               return status;
@@ -262,6 +262,46 @@ class EvidenceRescanSchedulerTest {
     pass();
 
     assertEquals(List.of(bad), scanned);
+  }
+
+  @Test
+  void aFileOverTheLimitsDoesNotStopTheLaterOnesAndIsNotTreatedAsAnAntivirusFailure() {
+    UUID tooBig = file(() -> Status.NOT_ANALYZABLE);
+    UUID healthy = clean();
+
+    pass();
+
+    assertEquals(List.of(tooBig, healthy), scanned);
+    assertEquals(List.of(tooBig), List.copyOf(quarantine.keySet()));
+    assertEquals(1, failures("limits_exceeded"));
+    assertEquals(0, failures("scan_error"));
+    assertEquals(0, failures("antivirus_unavailable"));
+    // Un solo PING, el del comienzo: clamd contestó el análisis.
+    verify(clamAv, times(1)).isAlive();
+  }
+
+  @Test
+  void aFileOverTheLimitsIsRetriedFromOneHourUpToOneDay() {
+    UUID tooBig = file(() -> Status.NOT_ANALYZABLE);
+
+    pass();
+    clock.advance(Duration.ofMinutes(59));
+    pass();
+    assertEquals(List.of(), scanned);
+    nextPass();
+    assertEquals(List.of(tooBig), scanned);
+    clock.advance(Duration.ofMinutes(119));
+    pass();
+    assertEquals(List.of(), scanned);
+    nextPass();
+    assertEquals(List.of(tooBig), scanned);
+
+    assertEquals(
+        Duration.ofDays(1),
+        EvidenceRescanScheduler.backoffFor(
+            10_000,
+            EvidenceRescanScheduler.FIRST_LIMITS_BACKOFF,
+            EvidenceRescanScheduler.MAX_LIMITS_BACKOFF));
   }
 
   @Test

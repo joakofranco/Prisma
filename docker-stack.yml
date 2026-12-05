@@ -391,8 +391,10 @@ services:
     image: clamav/clamav:1.4
     environment:
       CLAMD_CONF_StreamMaxLength: 105M
-      CLAMD_CONF_MaxFileSize: 105M
       CLAMD_CONF_MaxScanSize: 210M
+      # Por encima de MaxScanSize y con la alerta activada: ver el comentario en docker-compose.yml.
+      CLAMD_CONF_MaxFileSize: 220M
+      CLAMD_CONF_AlertExceedsMax: "yes"
     volumes:
       - clamav-data:/var/lib/clamav
     healthcheck:

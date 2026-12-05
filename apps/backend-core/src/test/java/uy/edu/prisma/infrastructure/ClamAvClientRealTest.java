@@ -82,4 +82,27 @@ class ClamAvClientRealTest {
 
     assertEquals(ClamAvClient.Status.INFECTED, result.status(), result.detail());
   }
+
+  /**
+   * Con la configuración de docker-compose.yml: un ZIP chico cuya única entrada se expande a 230 MB
+   * supera {@code MaxScanSize}. Con {@code MaxFileSize} por debajo de {@code MaxScanSize}, clamd
+   * recorta la entrada y contesta {@code OK}.
+   */
+  @Test
+  void aZipThatExpandsBeyondTheScanLimitIsNotReportedAsClean() throws Exception {
+    byte[] filler = new byte[1024 * 1024];
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+      zip.putNextEntry(new ZipEntry("relleno.bin"));
+      for (int i = 0; i < 230; i++) {
+        zip.write(filler);
+      }
+      zip.closeEntry();
+    }
+
+    ClamAvClient.ScanResult result = client().scan(bytes.toByteArray());
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, result.status(), result.toString());
+    assertEquals("MaxScanSize", result.detail());
+  }
 }

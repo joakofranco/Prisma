@@ -79,7 +79,10 @@ public class EvidenceIndexService {
   @Transactional
   public void enqueue(Evidence evidence) {
     if (evidence.getScanStatus() == Evidence.ScanStatus.QUARANTINED) {
-      markNotIndexable(evidence, "En cuarentena: se indexa cuando el análisis la libere.");
+      // Si ya se sabe que el antivirus no puede con el archivo, no se pisa ese motivo.
+      if (!evidence.isNotAnalyzable()) {
+        markNotIndexable(evidence, "En cuarentena: se indexa cuando el análisis la libere.");
+      }
       return;
     }
     if (evidence.getScanStatus() == Evidence.ScanStatus.INFECTED) {

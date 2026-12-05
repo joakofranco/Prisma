@@ -16,6 +16,8 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uy.edu.prisma.config.ClamAvConfig.ClamAvProperties;
 
 class ClamAvClientTest {
@@ -84,6 +86,50 @@ class ClamAvClientTest {
 
     assertEquals(ClamAvClient.Status.INFECTED, result.status());
     assertEquals("Win.Test.EICAR_HDB-1", result.signature());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "MaxScanSize",
+        "MaxFileSize",
+        "MaxFiles",
+        "MaxRecursion",
+        "MaxScanTime",
+        "EmailHeaderBytes",
+        "EmailHeaders",
+        "EmailLineFoldCnt",
+        "EmailMIMEArguments",
+        "EmailMIMEPartsPerMessage"
+      })
+  void aLimitsAlertMeansTheFileCouldNotBeAnalyzed(String limit) throws Exception {
+    ClamAvClient client = startFakeClamd("stream: Heuristics.Limits.Exceeded." + limit + " FOUND");
+
+    ClamAvClient.ScanResult result = client.scan(new byte[] {1});
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, result.status());
+    assertEquals("Heuristics.Limits.Exceeded." + limit, result.signature());
+    assertEquals(limit, result.detail());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Eicar-Test-Signature",
+        "Heuristics.Encrypted.Zip",
+        "Heuristics.Broken.Executable",
+        "Heuristics.Limits.Exceeded.MaxScanSize.UNOFFICIAL",
+        "Win.Trojan.Heuristics.Limits.Exceeded.MaxScanSize",
+        "Heuristics.Limits.ExceededX.MaxScanSize",
+        "Heuristics.Limits.Exceeded.Max-Dropper",
+        "heuristics.limits.exceeded.maxscansize",
+        "Win.Test.Limits.Exceeded-1"
+      })
+  void anyOtherSignatureIsStillAnInfection(String signature) {
+    ClamAvClient.ScanResult result = ClamAvClient.parse("stream: " + signature + " FOUND");
+
+    assertEquals(ClamAvClient.Status.INFECTED, result.status());
+    assertEquals(signature, result.signature());
   }
 
   @Test

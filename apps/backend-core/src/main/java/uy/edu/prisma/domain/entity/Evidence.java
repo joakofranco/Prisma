@@ -37,6 +37,10 @@ public class Evidence {
     NOT_INDEXABLE
   }
 
+  /** Comienzo del motivo guardado cuando el antivirus no puede revisar el archivo entero. */
+  public static final String NOT_ANALYZABLE_REASON =
+      "En cuarentena: el antivirus no puede analizar el archivo entero";
+
   @Id
   @GeneratedValue(strategy = GenerationType.UUID)
   private UUID id;
@@ -105,6 +109,27 @@ public class Evidence {
 
   @Column(name = "indexed_at")
   private OffsetDateTime indexedAt;
+
+  /**
+   * En cuarentena porque supera los límites del antivirus (y no porque falte analizarla). Se
+   * reconoce por el motivo guardado en {@code indexError}.
+   */
+  public boolean isNotAnalyzable() {
+    return scanStatus == ScanStatus.QUARANTINED
+        && indexError != null
+        && indexError.startsWith(NOT_ANALYZABLE_REASON);
+  }
+
+  /** Deja registrado qué límite del antivirus supera el archivo. No cambia {@code scanStatus}. */
+  public void markNotAnalyzable(String limit) {
+    indexStatus = IndexStatus.NOT_INDEXABLE;
+    aiIndexed = false;
+    indexError =
+        NOT_ANALYZABLE_REASON
+            + " (supera el límite "
+            + limit
+            + "). No se puede usar: elimínela y suba un archivo más chico o dividido en partes.";
+  }
 
   /** Sin ningún control asignado: sus fragmentos entran en las citas de cualquier control. */
   public boolean isUnassigned() {
