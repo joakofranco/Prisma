@@ -18,7 +18,8 @@ Sin la alerta, clamd contestaba `OK` aunque hubiera dejado de mirar parte del ar
   Swarm), volver atrás `clamav` en el momento (quitar `CLAMD_CONF_AlertExceedsMax` y recrearlo).
 - **Hay que recrear el contenedor `clamav`.** `docker compose up -d` y `make swarm-deploy` lo recrean al ver
   el entorno cambiado; actualizar solo `backend-core` (o reiniciar `clamav` sin recrearlo) no alcanza. Si no
-  se recrea, la aplicación arranca igual, **no lo detecta** y el problema sigue.
+  se recrea, la aplicación arranca igual y el problema sigue: `backend-core` lo avisa (ver
+  [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)), pero no bloquea las subidas.
 - Con un clamd externo, poner en su `clamd.conf` `AlertExceedsMax yes` y `MaxFileSize` mayor que `MaxScanSize`.
 
 Comprobarlo después de cada despliegue (en Swarm, reemplazar `prisma-clamav` por el contenedor del servicio):
@@ -445,6 +446,41 @@ que no está sujeto a esta política.
 
 **Para apagar la MFA por rol** (p. ej. un ambiente de demo): `make mfa-disable`.
 
+### ClamAV sin la alerta de límites
+
+**Síntoma:** alerta `AntivirusLimitsAlertMissing` o `AntivirusLimitsAlertUnchecked`, o en
+`docker logs prisma-backend-core` un mensaje que empieza con `Antivirus:`.
+
+`backend-core` comprueba por comportamiento que clamd avise cuando no revisa algo entero, porque el
+protocolo de clamd no permite leer su configuración. Le manda un correo de prueba inofensivo (unos 10 kB,
+generado en memoria) con un encabezado MIME de 1.000 argumentos: el motor procesa 256 y ese tope no es
+configurable. Con `AlertExceedsMax yes` contesta `Heuristics.Limits.Exceeded.EmailMIMEArguments` (u otro
+límite); sin la alerta, `OK`.
+
+- **Cuándo:** a los 30 s de arrancar y después, mientras la alerta está activa, cada 5 minutos o en cuanto
+  clamd deja de contestar el `PING` (se revisa cada minuto; un reinicio más corto se detecta en la
+  comprobación de los 5 minutos). Si falta o no se pudo comprobar, cada minuto. No demora ni impide el
+  arranque y no bloquea subidas.
+- **Métrica:** `prisma_evidence_antivirus_limits_alert{state}`, con `active`, `missing` y `unknown`; vale 1
+  la del estado actual de cada réplica. Antes de la primera comprobación vale `unknown`.
+- **En el log de clamd** cada comprobación con la alerta activa deja una línea
+  `instream(...): Heuristics.Limits.Exceeded.EmailMIMEArguments FOUND` (unas 290 por día y por réplica de
+  `backend-core`). **No es una detección** ni un archivo de un usuario.
+- **Qué prueba y qué no:** prueba que el clamd que contesta tiene `AlertExceedsMax` activo y analiza
+  correo. **No** prueba los valores de los límites, que `MaxFileSize` esté por encima de `MaxScanSize`, ni
+  que se detecte lo que clamd no sabe abrir (contenido cifrado). Esos valores se siguen comprobando en cada
+  despliegue (ver [«Despliegue de la alerta de límites del antivirus»](#despliegue-de-la-alerta-de-límites-del-antivirus)).
+
+| Estado | Mensaje en el log | Qué hacer |
+|---|---|---|
+| `missing` | `clamd dio por limpia una muestra que supera sus límites` | **recrear** `clamav` con la configuración vigente (`docker compose up -d clamav`; en Swarm, `make swarm-deploy`). Con un clamd externo, `AlertExceedsMax yes` en su `clamd.conf` y no desactivar `ScanMail`. Lo subido mientras faltaba la alerta se revisa como en [«Evidencias ya marcadas como limpias»](#evidencias-ya-marcadas-como-limpias), acotando por `uploaded_at` |
+| `unknown` | `no se pudo comprobar la alerta de límites de clamd: …` | clamd caído, arrancando, sin firmas o muy ocupado: revisar el contenedor `clamav`. No indica que la alerta esté ni que falte |
+
+Al actualizar la versión de ClamAV, confirmar que el estado vuelve a `active`: si el motor dejara de emitir
+esa alerta, se informaría `missing`. Prueba contra un clamd real:
+`CLAMAV_HOST=<host> mvn test -Dtest='ClamAvClientRealTest#theLimitsAlert*'` (con
+`CLAMAV_LIMITS_ALERT=missing` si ese clamd no tiene la alerta).
+
 ### Evidencias que siguen en cuarentena
 
 **Síntoma:** la pantalla Evidencias avisa que un archivo lleva más de una hora sin analizarse, o
@@ -694,7 +730,9 @@ Las alertas activas se ven en Grafana → carpeta PRISMA → **«PRISMA · Estad
 CPU, memoria, disco, conexiones de PostgreSQL, heap de la JVM y Redis, errores 5xx y latencia de la
 API, y seguridad: DoS (`DosRateLimit*`, `RequestFloodSpike`, `TcpConnectionsFlood`,
 `SynFloodSuspected`) y fuerza bruta (`LoginFailuresHigh`, `BruteForceInProgress`,
-`LoginRateLimitHit`, `ApiUnauthorizedSpike`). Los umbrales están en cada regla.
+`LoginRateLimitHit`, `ApiUnauthorizedSpike`). Del antivirus: `AntivirusLimitsAlertMissing` y
+`AntivirusLimitsAlertUnchecked` (ver [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)).
+Los umbrales están en cada regla.
 
 **Correo:** por defecto las alertas llegan a Mailpit (buzón de pruebas, <http://localhost:8025>).
 Para producción se definen en `.env` `ALERT_EMAIL_TO`, `ALERT_SMTP_FROM`, `ALERT_SMTP_SMARTHOST`,

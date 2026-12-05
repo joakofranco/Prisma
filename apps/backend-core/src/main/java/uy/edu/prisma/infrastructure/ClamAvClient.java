@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,12 @@ public class ClamAvClient {
   private static final int CHUNK_SIZE = 64 * 1024;
   private static final int CONNECT_TIMEOUT_MS = 5_000;
   private static final int PING_TIMEOUT_MS = 5_000;
+  // La muestra de la comprobación pesa unos 10 kB y clamd la resuelve en milisegundos. La espera es
+  // corta porque las tareas programadas comparten un solo hilo.
+  private static final int CHECK_TIMEOUT_MS = 10_000;
+  // El motor admite 256 argumentos en un encabezado MIME. Es un valor fijo del código de ClamAV: no
+  // se cambia en clamd.conf.
+  private static final int CHECK_SAMPLE_ARGUMENTS = 1_000;
 
   // Alerta de AlertExceedsMax: clamd dejó de mirar parte del archivo porque supera uno de sus
   // límites (MaxScanSize, MaxFileSize, MaxFiles, MaxRecursion, MaxScanTime, Email*). La llama
@@ -56,6 +63,19 @@ public class ClamAvClient {
     }
   }
 
+  /** Estado de {@code AlertExceedsMax} en el clamd que contesta. */
+  public enum LimitsAlert {
+    /** clamd avisó que la muestra supera un límite. */
+    ACTIVE,
+    /** clamd dio por limpia una muestra que supera un límite. */
+    MISSING,
+    /** No hubo una respuesta de la que se pueda concluir algo. */
+    UNKNOWN
+  }
+
+  /** {@code detail} explica un {@link LimitsAlert#UNKNOWN}. */
+  public record LimitsAlertCheck(LimitsAlert state, String detail) {}
+
   private final ClamAvProperties properties;
 
   public ClamAvClient(ClamAvProperties properties) {
@@ -63,10 +83,63 @@ public class ClamAvClient {
   }
 
   public ScanResult scan(byte[] content) {
+    try {
+      return instream(content, (int) properties.timeout().toMillis());
+    } catch (IOException e) {
+      log.warn("No se pudo analizar el archivo con ClamAV: {}", e.getMessage());
+      return ScanResult.error(e.getMessage());
+    }
+  }
+
+  /**
+   * Comprueba por comportamiento que clamd avise cuando un contenido supera sus límites: el
+   * protocolo no permite leer su configuración. Le manda un correo inofensivo con un encabezado de
+   * más argumentos de los que el motor procesa. Con {@code AlertExceedsMax yes} contesta {@code
+   * Heuristics.Limits.Exceeded.*}; sin la alerta, {@code OK}.
+   *
+   * <p>No comprueba los valores de los límites ni que {@code MaxFileSize} quede por encima de
+   * {@code MaxScanSize}. Con {@code ScanMail no} informaría que falta la alerta aunque esté.
+   */
+  public LimitsAlertCheck checkLimitsAlert() {
+    try {
+      ScanResult result =
+          instream(
+              limitsAlertSample(),
+              (int) Math.min(CHECK_TIMEOUT_MS, properties.timeout().toMillis()));
+      return switch (result.status()) {
+        case NOT_ANALYZABLE -> new LimitsAlertCheck(LimitsAlert.ACTIVE, null);
+        case CLEAN -> new LimitsAlertCheck(LimitsAlert.MISSING, null);
+        case INFECTED ->
+            new LimitsAlertCheck(
+                LimitsAlert.UNKNOWN, "firma inesperada para la muestra: " + result.signature());
+        case ERROR -> new LimitsAlertCheck(LimitsAlert.UNKNOWN, result.detail());
+      };
+    } catch (IOException e) {
+      return new LimitsAlertCheck(LimitsAlert.UNKNOWN, e.getMessage());
+    }
+  }
+
+  // El identificador al azar hace que cada muestra sea distinta: clamd recuerda lo que ya dio por
+  // limpio y no debe contestar de memoria.
+  static byte[] limitsAlertSample() {
+    StringBuilder mail =
+        new StringBuilder("From: autochequeo@prisma.invalid\r\n")
+            .append("To: autochequeo@prisma.invalid\r\n")
+            .append("Subject: PRISMA autochequeo del antivirus ")
+            .append(UUID.randomUUID())
+            .append("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain");
+    for (int i = 0; i < CHECK_SAMPLE_ARGUMENTS; i++) {
+      mail.append(";\r\n a").append(i).append("=x");
+    }
+    mail.append("\r\n\r\nMensaje de prueba sin contenido.\r\n");
+    return mail.toString().getBytes(StandardCharsets.US_ASCII);
+  }
+
+  private ScanResult instream(byte[] content, int readTimeoutMs) throws IOException {
     try (Socket socket = new Socket()) {
       socket.connect(
           new InetSocketAddress(properties.host(), properties.port()), CONNECT_TIMEOUT_MS);
-      socket.setSoTimeout((int) properties.timeout().toMillis());
+      socket.setSoTimeout(readTimeoutMs);
       DataOutputStream out = new DataOutputStream(socket.getOutputStream());
       out.write("zINSTREAM\0".getBytes(StandardCharsets.US_ASCII));
       for (int offset = 0; offset < content.length; offset += CHUNK_SIZE) {
@@ -77,9 +150,6 @@ public class ClamAvClient {
       out.writeInt(0);
       out.flush();
       return parse(readReply(socket.getInputStream()));
-    } catch (IOException e) {
-      log.warn("No se pudo analizar el archivo con ClamAV: {}", e.getMessage());
-      return ScanResult.error(e.getMessage());
     }
   }
 

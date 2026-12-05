@@ -52,7 +52,8 @@ uy.edu.prisma
 | `CitationPrecomputeService` / `CitationLifecycleListener` | `CITATIONS_PRECOMPUTE` al entrar a auditoría y descarte de las citas guardadas al salir (evento `EvaluationStatusChangedEvent`, después de confirmar la transacción). |
 | `AuditVerdictService` (`applyCitation`) | Dictamen por control con origen `MANUAL`/`CITATION`; aplica la regla de «aceptar una cita» y deja el origen y la cita en la bitácora (`SET_CONTROL_VERDICT`). |
 | `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. Un archivo que no se puede analizar no frena a los demás: se reintenta cada vez más espaciado (hasta 1 h; hasta 1 día si supera los límites del antivirus, y ese nunca se libera ni se borra). |
-| `EvidenceScanMetrics` | Métricas Prometheus de la cuarentena: cantidad, cuántas superan los límites del antivirus, antigüedad de la más vieja y reanálisis fallidos por motivo. |
+| `EvidenceScanMetrics` | Métricas Prometheus del antivirus de evidencias: cantidad en cuarentena, cuántas superan los límites del antivirus, antigüedad de la más vieja, reanálisis fallidos por motivo y estado de la alerta de límites. |
+| `AntivirusLimitsAlertCheck` | Tarea programada que comprueba con una muestra inofensiva que clamd avise cuando se superan sus límites (`AlertExceedsMax`); avisa por log y métrica, sin bloquear subidas. |
 | `EmailSettingsService` | Configuración del servidor SMTP de Keycloak (recuperación de contraseña, invitaciones) y envío de un correo de prueba. |
 | `AlertSettingsService` | Configuración del correo de alertas de Alertmanager: valida, guarda en `alert_settings`, reescribe la configuración de Alertmanager y envía una alerta de prueba. |
 | `SessionSettingsService` | Tiempo de inactividad y aviso previo al cierre de sesión. |

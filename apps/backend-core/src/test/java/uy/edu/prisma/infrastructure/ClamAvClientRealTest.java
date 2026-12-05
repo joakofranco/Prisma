@@ -34,6 +34,20 @@ class ClamAvClientRealTest {
     assertTrue(result.signature().toUpperCase().contains("EICAR"), result.signature());
   }
 
+  // CLAMAV_LIMITS_ALERT=missing para probar contra un clamd sin AlertExceedsMax.
+  @Test
+  void theLimitsAlertIsRecognizedOnTheRealAntivirus() {
+    ClamAvClient.LimitsAlert expected =
+        "missing".equals(System.getenv("CLAMAV_LIMITS_ALERT"))
+            ? ClamAvClient.LimitsAlert.MISSING
+            : ClamAvClient.LimitsAlert.ACTIVE;
+
+    for (int i = 0; i < 2; i++) {
+      ClamAvClient.LimitsAlertCheck check = client().checkLimitsAlert();
+      assertEquals(expected, check.state(), check.detail());
+    }
+  }
+
   @Test
   void aHarmlessFileIsCleanWithTheRealAntivirus() {
     ClamAvClient.ScanResult result =
