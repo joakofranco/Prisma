@@ -529,6 +529,20 @@ y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
   observaciones ya cargadas.
 - **Implementado en:** `AuditObservationDto.createdByName`, banner en `AuditView.vue`.
 
+### HU-AUD-04b — El auditor lee los comentarios del responsable
+> Como `AUDITOR` (o `PRISMA_ADMIN`), quiero ver en la auditoría lo que comentó el Responsable de la
+> Organización, para tenerlo en cuenta al revisar cada control.
+
+- La pantalla de Auditoría los lista por subcategoría y por control, con nombre y fecha, y los repite
+  junto a cada control del dictamen. Se ven en cualquier estado de la evaluación.
+- Solo lectura: el auditor no los crea, edita ni elimina, y solo accede a los de las organizaciones
+  que tiene asignadas. No son respuestas ni cambian el dictamen o los reportes.
+- El nombre se conserva aunque después se elimine al autor. Un comentario sobre un control que quedó
+  fuera del perfil de la evaluación se sigue mostrando, indicado como tal.
+- Los comentarios por subcategoría y las observaciones del evaluador no se muestran en esta pantalla.
+- **Implementado en:** `GET /api/evaluations/{id}/org-comments`, `AuditView.vue`,
+  `AuditOrgComments.vue`.
+
 ### HU-AUD-05 — Aprobar o devolver una evaluación auditada
 > Como `AUDITOR`/`PRISMA_ADMIN`, quiero, al terminar la revisión, aprobar la evaluación o
 > devolverla a la organización para que corrija.

@@ -17,6 +17,8 @@ export function useOrgComments(evaluationId: string, userId: () => string | unde
   const notification = useNotification();
   const comments = ref<OrgComment[]>([]);
   const loadFailed = ref(false);
+  /** Ya llegó la lista del servidor: recién ahí «no hay comentarios» es cierto. */
+  const loaded = ref(false);
   const busy = ref(false);
   /** Texto sin publicar, por control o subcategoría. */
   const drafts = reactive<Record<string, string>>({});
@@ -69,6 +71,7 @@ export function useOrgComments(evaluationId: string, userId: () => string | unde
     try {
       const { data } = await evaluationsService.getOrgComments(evaluationId);
       comments.value = data;
+      loaded.value = true;
       loadFailed.value = false;
     } catch (err) {
       console.error(err);
@@ -137,6 +140,7 @@ export function useOrgComments(evaluationId: string, userId: () => string | unde
   return {
     comments,
     loadFailed,
+    loaded,
     busy,
     drafts,
     edits,

@@ -38,6 +38,17 @@ export function flattenControls(catalog: MaturityCatalog): VerdictControl[] {
   return out;
 }
 
+/** Subcategorías del catálogo, en su orden. */
+export function flattenSubcategories(
+  catalog: MaturityCatalog,
+): { id: string; code: string; name: string }[] {
+  return (catalog.functions ?? []).flatMap((fn) =>
+    (fn.categories ?? []).flatMap((category) =>
+      (category.subcategories ?? []).map((s) => ({ id: s.id, code: s.code ?? '', name: s.name })),
+    ),
+  );
+}
+
 /** Filtra por texto (código o descripción) y por dictamen: 'ALL', 'NONE' (sin dictamen) o un valor. */
 export function filterControls(
   controls: VerdictControl[],

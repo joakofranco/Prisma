@@ -1,11 +1,16 @@
 <template>
   <section
     v-if="canWrite || items.length > 0 || model.loadFailed.value"
-    class="mt-4 border-t border-slate-100 pt-4 dark:border-slate-700"
-    :aria-label="title"
+    :class="embedded ? 'min-w-0' : 'mt-4 border-t border-slate-100 pt-4 dark:border-slate-700'"
+    :aria-label="embedded ? undefined : title"
     data-testid="org-comments"
   >
-    <h4 class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ title }}</h4>
+    <h4 v-if="title" class="break-words text-sm font-semibold text-slate-800 dark:text-slate-100">
+      {{ title }}
+    </h4>
+    <p v-if="description" class="mt-0.5 break-words text-xs text-slate-500 dark:text-slate-400">
+      {{ description }}
+    </p>
     <p v-if="model.loadFailed.value" class="mt-1 text-xs text-red-700 dark:text-red-400">
       No se pudieron cargar los comentarios del responsable. Recargá la página para verlos.
     </p>
@@ -105,8 +110,12 @@
   const props = defineProps<{
     model: OrgComments;
     target: OrgCommentTarget;
+    /** Vacío = sin encabezado (lo pone quien la contiene). */
     title: string;
+    description?: string;
     canWrite: boolean;
+    /** Dentro de otro bloque: sin separador propio ni región con nombre. */
+    embedded?: boolean;
   }>();
 
   const items = computed(() => props.model.of(props.target));

@@ -76,6 +76,7 @@ class OrgResponsibleAccessIT {
 
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
 
+  private Organization ownOrganization;
   private User evaluator;
   private User responsible;
   private User colleague;
@@ -87,6 +88,7 @@ class OrgResponsibleAccessIT {
   @BeforeEach
   void seed() throws Exception {
     Organization org = organization("Propia");
+    ownOrganization = org;
     evaluator = user(UserRole.INTERNAL_EVALUATOR, org);
     responsible = user(UserRole.ORG_RESPONSIBLE, org);
     colleague = user(UserRole.ORG_RESPONSIBLE, org);
@@ -119,14 +121,14 @@ class OrgResponsibleAccessIT {
     return orgRepo.save(Organization.builder().name(unique).build());
   }
 
-  private User user(UserRole role, Organization org) {
+  private User user(UserRole role, Organization... orgs) {
     return userRepo.save(
         User.builder()
             .email(UUID.randomUUID() + "@prisma.uy")
             .firstName("Persona")
             .lastName(role.name())
             .roles(new java.util.HashSet<>(Set.of(role)))
-            .organizations(new java.util.HashSet<>(Set.of(org)))
+            .organizations(new java.util.HashSet<>(List.of(orgs)))
             .build());
   }
 
@@ -300,6 +302,101 @@ class OrgResponsibleAccessIT {
         one("SELECT comment FROM prisma.evaluation_org_comments WHERE evaluation_id = ?"));
     assertNull(
         one("SELECT updated_at::text FROM prisma.evaluation_org_comments WHERE evaluation_id = ?"));
+  }
+
+  private void assertComments(User reader, int expected) throws Exception {
+    perform(reader, get("/api/evaluations/{id}/org-comments", evaluationId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(expected));
+  }
+
+  private void assertCannotRead(User reader) throws Exception {
+    perform(reader, get("/api/evaluations/{id}/org-comments", evaluationId))
+        .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void theAssignedAuditorReadsTheCommentsDuringAndAfterTheAudit() throws Exception {
+    User auditor = user(UserRole.AUDITOR, ownOrganization);
+    createOwnComment();
+    perform(responsible, newComment("subcategoryId", subcategoryId, "Sobre la subcategoría"))
+        .andExpect(status().isCreated());
+
+    for (String state : List.of("IN_AUDIT", "RETURNED", "APPROVED", "ARCHIVED")) {
+      jdbc.update("UPDATE prisma.evaluations SET status = ? WHERE id = ?", state, evaluationId);
+      perform(auditor, get("/api/evaluations/{id}/org-comments", evaluationId))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.length()").value(2))
+          .andExpect(jsonPath("$[0].controlId").value(controlId.toString()))
+          .andExpect(jsonPath("$[0].comment").value("Nota del responsable"))
+          .andExpect(jsonPath("$[0].authorName").value("Persona ORG_RESPONSIBLE"))
+          .andExpect(jsonPath("$[0].createdAt").isNotEmpty())
+          .andExpect(jsonPath("$[0].mine").value(false))
+          .andExpect(jsonPath("$[1].subcategoryId").value(subcategoryId.toString()));
+    }
+    assertComments(user(UserRole.PRISMA_ADMIN), 2);
+  }
+
+  @Test
+  void theCommentsAreOnlyReadWithinTheReadersOrganizations() throws Exception {
+    createOwnComment();
+
+    assertCannotRead(user(UserRole.AUDITOR, organization("Auditada por otro")));
+    assertCannotRead(user(UserRole.AUDITOR));
+    assertCannotRead(user(UserRole.VIEWER, organization("De otro lector")));
+    assertCannotRead(outsider);
+    // Un token sin ficha en la base no pertenece a ninguna organización.
+    mvc.perform(
+            get("/api/evaluations/{id}/org-comments", evaluationId)
+                .with(
+                    jwt()
+                        .jwt(token -> token.claim("email", "sin-ficha@prisma.uy"))
+                        .authorities(new SimpleGrantedAuthority("ROLE_AUDITOR"))))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/api/evaluations/{id}/org-comments", evaluationId))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void theAuditorCannotCreateEditOrDeleteComments() throws Exception {
+    User auditor = user(UserRole.AUDITOR, ownOrganization);
+    UUID commentId = createOwnComment();
+
+    // En auditoría, que es cuando trabaja, y con la evaluación editable: nunca por su rol.
+    for (String state : List.of("IN_PROGRESS", "IN_AUDIT", "RETURNED")) {
+      jdbc.update("UPDATE prisma.evaluations SET status = ? WHERE id = ?", state, evaluationId);
+      perform(auditor, newComment("controlId", controlId, "no")).andExpect(status().isForbidden());
+      perform(auditor, newComment("subcategoryId", subcategoryId, "no"))
+          .andExpect(status().isForbidden());
+      perform(
+              auditor,
+              body(
+                  put("/api/evaluations/{id}/org-comments/{c}", evaluationId, commentId),
+                  Map.of("comment", "pisado")))
+          .andExpect(status().isForbidden());
+      perform(auditor, delete("/api/evaluations/{id}/org-comments/{c}", evaluationId, commentId))
+          .andExpect(status().isForbidden());
+    }
+
+    assertEquals(1, count("evaluation_org_comments"));
+    assertEquals(
+        "Nota del responsable",
+        one("SELECT comment FROM prisma.evaluation_org_comments WHERE evaluation_id = ?"));
+  }
+
+  @Test
+  void aCommentOutlivesItsDeletedAuthorWithTheName() throws Exception {
+    User auditor = user(UserRole.AUDITOR, ownOrganization);
+    createOwnComment();
+
+    userRepo.delete(responsible);
+
+    assertNull(
+        one("SELECT author_id::text FROM prisma.evaluation_org_comments WHERE evaluation_id = ?"));
+    perform(auditor, get("/api/evaluations/{id}/org-comments", evaluationId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].authorName").value("Persona ORG_RESPONSIBLE"))
+        .andExpect(jsonPath("$[0].mine").value(false));
   }
 
   @Test

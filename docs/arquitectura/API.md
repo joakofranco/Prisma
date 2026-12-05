@@ -198,6 +198,10 @@ con el nombre del autor y la fecha.
 
 - Se crean, editan y eliminan solo en `DRAFT`/`IN_PROGRESS`/`RETURNED` (en otro estado, `400`). Se
   leen en cualquier estado.
+- Los lee quien tiene la organización de la evaluación entre las suyas, además de `PRISMA_ADMIN` y el
+  evaluador sin organización; fuera de eso, `403`. El `AUDITOR` los ve en la pantalla de Auditoría en
+  solo lectura (por subcategoría y por control, y junto a cada control del dictamen) y no puede
+  crearlos, editarlos ni eliminarlos (`403`). No aparecen en los reportes.
 - El control tiene que ser del catálogo y del perfil de la evaluación; la subcategoría, del catálogo.
 - Cada alta, edición o baja deja una entrada en la bitácora (`ORG_COMMENT_ADDED`,
   `ORG_COMMENT_UPDATED`, `ORG_COMMENT_DELETED`), sin el texto.

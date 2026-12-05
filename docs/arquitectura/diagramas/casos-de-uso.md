@@ -199,6 +199,8 @@ graph LR
   (`GET /api/audit/verdicts/{evaluationId}`, `PUT /api/audit/verdicts/{evaluationId}/controls/{controlId}`).
   La organización ve las observaciones recién cuando la evaluación vuelve (`RETURNED`, `APPROVED` o
   `ARCHIVED`).
+  La pantalla muestra además, en solo lectura, los comentarios del Responsable de Organización
+  (`GET /api/evaluations/{id}/org-comments`), por subcategoría y por control.
 
 ### UC12 — Registrar observación / no conformidad
 - **Actores:** `PRISMA_ADMIN`, `AUDITOR`.
