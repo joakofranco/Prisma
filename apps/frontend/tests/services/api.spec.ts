@@ -4,8 +4,8 @@ import { AxiosError } from 'axios';
 
 const authStore = {
   isAuthenticated: true,
-  accessToken: 'token',
-  refreshToken: vi.fn<() => Promise<boolean>>(),
+  getAccessToken: () => 'token',
+  refreshToken: vi.fn<(minValidity?: number) => Promise<boolean>>(),
   logout: vi.fn<() => Promise<void>>(),
 };
 
@@ -21,12 +21,13 @@ function respond(config: InternalAxiosRequestConfig, status: number): Promise<Ax
   return Promise.resolve(response);
 }
 
-describe('apiClient: respuesta 401', () => {
+describe('apiClient: plazos y respuesta 401', () => {
   let adapter: ReturnType<typeof vi.fn<AxiosAdapter>>;
 
   beforeEach(() => {
     authStore.isAuthenticated = true;
     authStore.refreshToken.mockReset();
+    authStore.refreshToken.mockResolvedValue(false);
     authStore.logout.mockReset();
     authStore.logout.mockResolvedValue();
     adapter = vi.fn<AxiosAdapter>();
@@ -38,7 +39,7 @@ describe('apiClient: respuesta 401', () => {
 
     await expect(apiClient.post('/account/session-event', { event: 'LOGOUT' })).rejects.toThrow();
 
-    expect(authStore.refreshToken).not.toHaveBeenCalled();
+    expect(authStore.refreshToken).not.toHaveBeenCalledWith(-1);
     expect(authStore.logout).not.toHaveBeenCalled();
     expect(adapter).toHaveBeenCalledTimes(1);
   });
@@ -49,9 +50,47 @@ describe('apiClient: respuesta 401', () => {
 
     await expect(apiClient.get('/users')).rejects.toThrow();
 
-    expect(authStore.refreshToken).toHaveBeenCalledTimes(1);
+    expect(authStore.refreshToken.mock.calls).toEqual([[30], [-1]]);
     expect(authStore.logout).toHaveBeenCalledTimes(1);
     expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  const fileForm = () => {
+    const form = new FormData();
+    form.append('file', new Blob(['x'.repeat(125_000)]), 'acta.pdf');
+    return form;
+  };
+  const upload = () =>
+    apiClient.post('/evidence', fileForm(), { headers: { 'Content-Type': 'multipart/form-data' } });
+
+  it('una subida espera según el peso del archivo y arranca con un token recién emitido', async () => {
+    adapter.mockImplementation((config) => respond(config, 200));
+
+    await upload();
+
+    // 150 s de servidor más 1 s para transferir 125.000 bytes.
+    expect(adapter.mock.calls[0][0].timeout).toBe(151_000);
+    expect(authStore.refreshToken.mock.calls).toEqual([[-1]]);
+  });
+
+  it('el reintento de una subida tras un 401 conserva su espera', async () => {
+    adapter.mockImplementationOnce((config) => respond(config, 401));
+    adapter.mockImplementationOnce((config) => respond(config, 200));
+    authStore.refreshToken.mockResolvedValue(true);
+
+    await upload();
+
+    expect(adapter.mock.calls[1][0].timeout).toBe(151_000);
+    expect(adapter.mock.calls[1][0].data).toBeInstanceOf(FormData);
+  });
+
+  it('las demás peticiones conservan los 30 s', async () => {
+    adapter.mockImplementation((config) => respond(config, 200));
+
+    await apiClient.post('/evaluations', { name: 'x' });
+
+    expect(adapter.mock.calls[0][0].timeout).toBe(30_000);
+    expect(authStore.refreshToken.mock.calls).toEqual([[30]]);
   });
 
   it('reintenta una sola vez cuando el refresco del token funciona', async () => {

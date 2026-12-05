@@ -673,3 +673,10 @@ html.prisma-dark .prisma-input {
 .prisma-links:not(.prisma-links-divided) {
   justify-content: center;
 }
+
+/* Enlace permanente a los términos de uso y la política de privacidad. */
+.prisma-terms {
+  margin: 1.5rem 0 0;
+  text-align: center;
+  font-size: 0.85rem;
+}

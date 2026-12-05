@@ -6,6 +6,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +22,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import uy.edu.prisma.application.CurrentUserService;
+import uy.edu.prisma.application.DashboardService;
 import uy.edu.prisma.application.EvaluationService;
 import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.Organization;
@@ -65,10 +68,12 @@ class MaturityValidationIT {
       UUID.fromString("e1000001-0000-0000-0000-000000000001");
 
   @Autowired private EvaluationService evaluationService;
+  @Autowired private uy.edu.prisma.application.EvaluationSaveService saveService;
   @Autowired private CatalogControlRepository controlRepo;
   @Autowired private CatalogFunctionRepository functionRepo;
   @Autowired private CatalogVersionRepository versionRepo;
   @Autowired private OrganizationRepository orgRepo;
+  @Autowired private DashboardService dashboardService;
 
   @MockitoBean private CurrentUserService currentUser;
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
@@ -85,6 +90,7 @@ class MaturityValidationIT {
   void mockGlobalUser() {
     when(currentUser.isPrismaAdmin()).thenReturn(true);
     when(currentUser.isGlobalRole()).thenReturn(true);
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(true);
   }
 
   @Test
@@ -116,13 +122,37 @@ class MaturityValidationIT {
               if (id == null) {
                 missing.add(code);
               } else {
-                evaluationService.saveResponse(
+                saveService.saveResponse(
                     eval.id(), new SaveResponseDto(id, answers.get(code).asBoolean(), null));
               }
             });
     assertTrue(missing.isEmpty(), "controles del perfil ausentes en el catálogo 5.0: " + missing);
 
     evaluationService.calculateMaturity(eval.id());
+
+    // ---- tarjeta «Madurez por Función» del panel: los valores de la planilla, a un decimal ----
+    // La planilla llama "RE" a la función RESPONDER, que en PRISMA es "RS".
+    Map<String, Double> expectedCard = new TreeMap<>();
+    expected
+        .get("function")
+        .fields()
+        .forEachRemaining(
+            f ->
+                expectedCard.put(
+                    f.getKey().equals("RE") ? "RS" : f.getKey(),
+                    BigDecimal.valueOf(f.getValue().asDouble())
+                        .setScale(1, RoundingMode.HALF_UP)
+                        .doubleValue()));
+    Map<String, Double> card =
+        dashboardService.getMaturityByFunction(org.getId(), eval.id()).functions().stream()
+            .collect(
+                Collectors.toMap(
+                    MaturityByFunctionDto::code,
+                    MaturityByFunctionDto::level,
+                    (a, b) -> a,
+                    TreeMap::new));
+    assertEquals(6, expectedCard.size());
+    assertEquals(expectedCard, card);
 
     // ---- nivel por subcategoría ----
     Map<String, Integer> actualBySubcat = new HashMap<>();

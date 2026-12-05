@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 
-const authStore = vi.hoisted(() => ({ isAdmin: true }));
+const authStore = vi.hoisted(() => ({ isAdmin: true, hasAnyRole: () => true }));
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 const organizationsService = vi.hoisted(() => ({ getById: vi.fn(), setResearchMode: vi.fn() }));
 const evaluationsService = vi.hoisted(() => ({ getAll: vi.fn() }));

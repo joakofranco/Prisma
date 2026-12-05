@@ -4,6 +4,7 @@ import {
   gapTree,
   levelPriority,
   missingLabel,
+  notRequiredCount,
   statusLabel,
   suggestedAction,
   withoutGapCount,
@@ -33,6 +34,14 @@ describe('maturityGaps', () => {
 
   it('withoutGapCount cuenta las que no tienen brecha', () => {
     expect(withoutGapCount([result(2, 1), result(null, 0), result(null, 0)])).toBe(2);
+  });
+
+  it('lo que el perfil no exige no cuenta como «sin brecha»', () => {
+    const notRequired = { ...result(null, 0), targetLevel: null };
+    const results = [result(2, 1), result(null, 0), notRequired];
+
+    expect(withoutGapCount(results)).toBe(1);
+    expect(notRequiredCount(results)).toBe(1);
   });
 
   it('gapRows tolera resultados sin missingControls', () => {

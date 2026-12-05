@@ -47,7 +47,8 @@ erDiagram
   CATALOG_SUBCATEGORIES ||--o{ EVALUATION_SUBCATEGORY_COMMENTS : "subcategory_id"
 
   CATALOG_CONTROLS ||--o{ EVALUATION_RESPONSES : "control_id"
-  CATALOG_CONTROLS |o--o{ EVIDENCE : "control_id"
+  EVIDENCE ||--o{ EVIDENCE_CONTROLS : "evidence_id (CASCADE)"
+  CATALOG_CONTROLS ||--o{ EVIDENCE_CONTROLS : "control_id"
   CATALOG_CONTROLS |o--o{ IMPROVEMENT_PLANS : "control_id"
   CATALOG_CONTROLS |o--o{ AUDIT_OBSERVATIONS : "control_id"
   CATALOG_CONTROLS ||--o{ AUDIT_CONTROL_VERDICTS : "control_id"
@@ -206,7 +207,6 @@ erDiagram
   EVIDENCE {
     uuid id PK
     uuid evaluation_id FK
-    uuid control_id FK "nullable"
     varchar_255 file_name
     bigint file_size
     varchar_100 file_type
@@ -217,6 +217,12 @@ erDiagram
     boolean ai_indexed "V5"
     varchar_64 file_hash "nullable"
     varchar_20 scan_status "CLEAN por defecto"
+  }
+
+  EVIDENCE_CONTROLS {
+    uuid evidence_id PK,FK
+    uuid control_id PK,FK
+    timestamptz linked_at "V50"
   }
 
   IMPROVEMENT_PLANS {
@@ -342,6 +348,12 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `alert_settings` | V39 | Configuración del correo de alertas de Alertmanager (destinatarios, servidor SMTP, TLS). Fila única (`id = 1`). La contraseña SMTP no se guarda en la base: solo `password_set`. |
 | `shedlock` | V40 | Bloqueos de las tareas programadas, para que con varias réplicas de `backend-core` cada tarea corra una sola vez. Está en el schema por defecto, no en `prisma`. |
 
+## Aceptación de los términos (V54)
+
+`agreement_acceptances` guarda una fila por usuario y versión de los términos de uso y privacidad aceptada:
+`id`, `user_id`, `version`, `content_sha256` y `accepted_at`, con `UNIQUE (user_id, version)`. `user_id`
+no tiene clave foránea, como en `audit_logs`: la constancia se conserva si se elimina el usuario.
+
 ## Cardinalidades — resumen
 
 | Relación | Cardinalidad | `ON DELETE` |
@@ -349,6 +361,9 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `users` ↔ `organizations` (membresía y organizaciones que audita un `AUDITOR`) | N:M (`user_organizations`, desde V20: reemplaza a `users.tenant_id` y a `user_audited_organizations`) | `CASCADE` en ambos lados |
 | `catalog_controls` ↔ `catalog_subcategories` | N:M (`catalog_control_subcategories`, desde V18) | `CASCADE` en ambos lados |
 | `evaluations` → `evaluation_subcategory_comments` / `audit_control_verdicts` / `evaluation_control_flags` | 1:N | `CASCADE` |
+| `evaluations` → `evaluation_change_history` (V49) | 1:N | `CASCADE` |
+| `evaluations` → `evaluation_org_comments` (V51: comentarios propios del Responsable, por control o subcategoría) | 1:N | `CASCADE` |
+| `users` → `evaluation_org_comments` (autor; el nombre queda en `author_name`) | 1:N | `SET NULL` |
 | `evidence` → `audit_observations` | 1:N (opcional) | `SET NULL` |
 | `users` → `organizations` (responsible) | 1:N | (sin acción) |
 | `users` → `user_roles` | 1:N | `CASCADE` |
@@ -359,7 +374,8 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `community_profiles` ↔ `catalog_controls` | N:M (`community_profile_controls`) | `CASCADE` en ambos lados |
 | `community_profiles` → `evaluations` | 1:N (opcional) | `SET NULL` |
 | `evaluations` → `evaluation_responses` / `maturity_results` / `evidence` / `improvement_plans` / `audit_observations` | 1:N | `CASCADE` |
-| `catalog_controls` → `evaluation_responses` / `evidence` / `improvement_plans` / `audit_observations` | 1:N | (sin acción) |
+| `catalog_controls` → `evaluation_responses` / `improvement_plans` / `audit_observations` | 1:N | (sin acción) |
+| `evidence` ↔ `catalog_controls` | N:M (`evidence_controls`, desde V50: reemplaza a `evidence.control_id`) | `CASCADE` al borrar la evidencia; sin acción del lado del control |
 
 ## Referencias
 

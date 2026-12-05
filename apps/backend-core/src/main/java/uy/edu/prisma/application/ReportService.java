@@ -46,6 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
 import uy.edu.prisma.domain.entity.AuditControlVerdict;
 import uy.edu.prisma.domain.entity.AuditObservation;
 import uy.edu.prisma.domain.entity.CatalogCategory;
+import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.Evaluation;
 import uy.edu.prisma.domain.entity.Evidence;
@@ -57,6 +58,7 @@ import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.AuditControlVerdictRepository;
 import uy.edu.prisma.domain.repository.AuditObservationRepository;
+import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogSubcategoryRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
@@ -99,6 +101,7 @@ public class ReportService {
   private final AuditControlVerdictRepository verdictRepo;
   private final ImprovementPlanRepository planRepo;
   private final CatalogSubcategoryRepository subcategoryRepo;
+  private final CatalogControlRepository controlRepo;
 
   public ReportService(
       EvaluationRepository evalRepo,
@@ -108,7 +111,8 @@ public class ReportService {
       CurrentUserService currentUser,
       AuditControlVerdictRepository verdictRepo,
       ImprovementPlanRepository planRepo,
-      CatalogSubcategoryRepository subcategoryRepo) {
+      CatalogSubcategoryRepository subcategoryRepo,
+      CatalogControlRepository controlRepo) {
     this.evalRepo = evalRepo;
     this.matRepo = matRepo;
     this.obsRepo = obsRepo;
@@ -117,6 +121,7 @@ public class ReportService {
     this.verdictRepo = verdictRepo;
     this.planRepo = planRepo;
     this.subcategoryRepo = subcategoryRepo;
+    this.controlRepo = controlRepo;
   }
 
   // =====================================================================================
@@ -125,7 +130,7 @@ public class ReportService {
 
   public byte[] generatePdf(UUID evaluationId) {
     Evaluation eval = loadApproved(evaluationId);
-    List<MaturityResult> results = results(evaluationId);
+    List<MaturityTargets.Result> results = results(eval);
     Summary summary = summarize(results);
     List<AuditObservation> observations =
         obsRepo.findByEvaluationIdOrderByCreatedAtDesc(evaluationId);
@@ -239,9 +244,10 @@ public class ReportService {
 
   private void addPdfKpiRow(Document document, Evaluation eval, Summary summary)
       throws DocumentException {
+    String targetNote = targetNote(eval, summary);
     PdfPTable kpis = new PdfPTable(3);
     kpis.setWidthPercentage(100);
-    kpis.setSpacingAfter(16);
+    kpis.setSpacingAfter(targetNote == null ? 16 : 5);
     kpis.addCell(
         kpiCard(
             "NIVEL DE MADUREZ GLOBAL",
@@ -256,9 +262,33 @@ public class ReportService {
     kpis.addCell(
         kpiCard(
             "FUNCIONES CON BRECHA",
-            summary.functionsWithGap() + " de " + summary.totalItems(),
+            summary.functionsWithGapText(),
             summary.functionsWithGap() > 0 ? DANGER : SLATE_900));
     document.add(kpis);
+    if (targetNote != null) {
+      Paragraph note = new Paragraph(targetNote, PdfA.font(false, 8, SLATE_500));
+      note.setSpacingAfter(12);
+      document.add(note);
+    }
+  }
+
+  /** Cómo se lee el objetivo cuando la evaluación tiene perfil; {@code null} sin perfil. */
+  private static String targetNote(Evaluation eval, Summary summary) {
+    if (eval.getCommunityProfile() == null) {
+      return null;
+    }
+    String note =
+        "Objetivo según el perfil «"
+            + eval.getCommunityProfile().getName()
+            + "»: el nivel más alto alcanzable cumpliendo solo sus controles.";
+    int excluded = summary.notRequired();
+    if (excluded == 0) {
+      return note;
+    }
+    return note
+        + (excluded == 1
+            ? " 1 subcategoría no exigida queda fuera de las brechas."
+            : " " + excluded + " subcategorías no exigidas quedan fuera de las brechas.");
   }
 
   private PdfPCell kpiCard(String label, String value, Color valueColor) {
@@ -276,7 +306,7 @@ public class ReportService {
     return cell;
   }
 
-  private void addPdfTopGaps(Document document, List<MaturityResult> topGaps)
+  private void addPdfTopGaps(Document document, List<MaturityTargets.Result> topGaps)
       throws DocumentException {
     Paragraph heading = new Paragraph("Principales Brechas", PdfA.font(true, 12, SLATE_900));
     heading.setSpacingAfter(6);
@@ -288,17 +318,13 @@ public class ReportService {
     table.setSpacingAfter(16);
     addTableHeader(table, "Subcategoría", "Actual", "Objetivo", "Brecha");
     boolean shaded = false;
-    for (MaturityResult r : topGaps) {
+    for (MaturityTargets.Result r : topGaps) {
       Color bg = shaded ? SLATE_50 : Color.WHITE;
       addBodyCell(
-          table,
-          r.getFunctionName() + " › " + r.getSubcategoryName(),
-          bg,
-          Element.ALIGN_LEFT,
-          SLATE_900);
-      addLevelCell(table, r.getCurrentLevel(), bg);
-      addBodyCell(table, String.valueOf(r.getTargetLevel()), bg, Element.ALIGN_CENTER, SLATE_900);
-      addBodyCell(table, String.valueOf(r.getGap()), bg, Element.ALIGN_CENTER, DANGER);
+          table, r.functionName() + " › " + r.subcategoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
+      addLevelCell(table, r.currentLevel(), bg);
+      addBodyCell(table, String.valueOf(r.targetLevel()), bg, Element.ALIGN_CENTER, SLATE_900);
+      addBodyCell(table, String.valueOf(r.gap()), bg, Element.ALIGN_CENTER, DANGER);
       shaded = !shaded;
     }
     document.add(table);
@@ -309,12 +335,13 @@ public class ReportService {
    * promedios» del detalle de la evaluación. Va antes del detalle por subcategoría.
    */
   private void addCategoryMaturity(
-      Document document, PdfWriter writer, List<MaturityResult> results)
+      Document document, PdfWriter writer, List<MaturityTargets.Result> results)
       throws DocumentException, IOException {
     Paragraph heading = new Paragraph("Madurez por Categoría", PdfA.font(true, 12, SLATE_900));
     heading.setSpacingAfter(4);
 
-    List<CategoryMaturityChart.Point> points = categoryPoints(results);
+    List<CategoryMaturityChart.Point> points =
+        categoryPoints(results.stream().map(MaturityTargets.Result::stored).toList());
     if (points.isEmpty()) {
       document.add(heading);
       Paragraph none =
@@ -437,7 +464,7 @@ public class ReportService {
     return entries.stream().map(Entry::point).toList();
   }
 
-  private void addPdfResultsTable(Document document, List<MaturityResult> results)
+  private void addPdfResultsTable(Document document, List<MaturityTargets.Result> results)
       throws DocumentException {
     Paragraph heading =
         new Paragraph("Detalle de Resultados por Subcategoría", PdfA.font(true, 12, SLATE_900));
@@ -446,26 +473,29 @@ public class ReportService {
 
     PdfPTable table = new PdfPTable(5);
     table.setWidthPercentage(100);
-    table.setWidths(new float[] {2f, 2f, 2.4f, 1f, 1f});
+    table.setWidths(new float[] {2f, 2f, 2.3f, 0.9f, 1.2f});
     table.setHeaderRows(1);
     addTableHeader(table, "Función", "Categoría", "Subcategoría", "Nivel", "Brecha");
 
     boolean shaded = false;
-    for (MaturityResult r : results) {
+    for (MaturityTargets.Result r : results) {
       Color bg = shaded ? SLATE_50 : Color.WHITE;
-      addBodyCell(table, r.getFunctionName(), bg, Element.ALIGN_LEFT, SLATE_900);
-      addBodyCell(table, r.getCategoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
-      addBodyCell(table, r.getSubcategoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
-      addLevelCell(table, r.getCurrentLevel(), bg);
-      addBodyCell(
-          table,
-          r.getGap() > 0 ? String.valueOf(r.getGap()) : "—",
-          bg,
-          Element.ALIGN_CENTER,
-          r.getGap() > 0 ? DANGER : SLATE_500);
+      addBodyCell(table, r.functionName(), bg, Element.ALIGN_LEFT, SLATE_900);
+      addBodyCell(table, r.categoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
+      addBodyCell(table, r.subcategoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
+      addLevelCell(table, r.currentLevel(), bg);
+      addBodyCell(table, gapText(r), bg, Element.ALIGN_CENTER, r.hasGap() ? DANGER : SLATE_500);
       shaded = !shaded;
     }
     document.add(table);
+  }
+
+  /** La brecha, «—» si no hay, o «No exigido» si el perfil no pide la subcategoría. */
+  private static String gapText(MaturityTargets.Result r) {
+    if (!r.required()) {
+      return MaturityTargets.NOT_REQUIRED;
+    }
+    return r.hasGap() ? String.valueOf(r.gap()) : "—";
   }
 
   private void addTableHeader(PdfPTable table, String... labels) {
@@ -592,7 +622,7 @@ public class ReportService {
 
   public byte[] generateExcel(UUID evaluationId) {
     Evaluation eval = loadApproved(evaluationId);
-    List<MaturityResult> results = results(evaluationId);
+    List<MaturityTargets.Result> results = results(eval);
     Summary summary = summarize(results);
     List<AuditObservation> observations =
         obsRepo.findByEvaluationIdOrderByCreatedAtDesc(evaluationId);
@@ -689,9 +719,27 @@ public class ReportService {
             sheet,
             r,
             "Funciones con Brecha",
-            summary.functionsWithGap() + " de " + summary.totalItems(),
+            summary.functionsWithGapText(),
             kpiLabelStyle,
             kpiValueStyle);
+    if (eval.getCommunityProfile() != null) {
+      r =
+          summaryRow(
+              sheet,
+              r,
+              "Objetivo según perfil",
+              eval.getCommunityProfile().getName(),
+              labelStyle,
+              valueStyle);
+      r =
+          summaryRow(
+              sheet,
+              r,
+              "Subcategorías no exigidas",
+              String.valueOf(summary.notRequired()),
+              labelStyle,
+              valueStyle);
+    }
     r++;
 
     if (!summary.topGaps().isEmpty()) {
@@ -707,21 +755,21 @@ public class ReportService {
         setCell(head, i, cols[i], headStyle);
       }
       boolean shaded = false;
-      for (MaturityResult g : summary.topGaps()) {
+      for (MaturityTargets.Result g : summary.topGaps()) {
         Row row = sheet.createRow(r++);
         Color bg = shaded ? SLATE_50 : Color.WHITE;
         setCell(
             row,
             0,
-            g.getFunctionName() + " › " + g.getSubcategoryName(),
+            g.functionName() + " › " + g.subcategoryName(),
             xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.LEFT));
         setCell(
             row,
             1,
-            g.getCurrentLevel(),
+            g.currentLevel(),
             xlStyle(
                 workbook,
-                maturityColor(g.getCurrentLevel()),
+                maturityColor(g.currentLevel()),
                 Color.WHITE,
                 true,
                 10,
@@ -729,13 +777,10 @@ public class ReportService {
         setCell(
             row,
             2,
-            g.getTargetLevel(),
+            g.targetLevel(),
             xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.CENTER));
         setCell(
-            row,
-            3,
-            g.getGap(),
-            xlStyle(workbook, bg, DANGER, true, 10, HorizontalAlignment.CENTER));
+            row, 3, g.gap(), xlStyle(workbook, bg, DANGER, true, 10, HorizontalAlignment.CENTER));
         shaded = !shaded;
       }
     }
@@ -754,7 +799,7 @@ public class ReportService {
     return rowIdx + 1;
   }
 
-  private void addDetailSheet(XSSFWorkbook workbook, List<MaturityResult> results) {
+  private void addDetailSheet(XSSFWorkbook workbook, List<MaturityTargets.Result> results) {
     Sheet sheet = workbook.createSheet("Detalle de Madurez");
     XSSFCellStyle headerStyle =
         xlStyle(workbook, BRAND, Color.WHITE, true, 10, HorizontalAlignment.CENTER);
@@ -768,39 +813,42 @@ public class ReportService {
 
     boolean shaded = false;
     int rowIdx = 1;
-    for (MaturityResult r : results) {
+    for (MaturityTargets.Result r : results) {
       Row row = sheet.createRow(rowIdx++);
       Color bg = shaded ? SLATE_50 : Color.WHITE;
       XSSFCellStyle textStyle =
           xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.LEFT);
       XSSFCellStyle centerStyle =
           xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.CENTER);
-      setCell(row, 0, r.getFunctionName(), textStyle);
-      setCell(row, 1, r.getCategoryName(), textStyle);
-      setCell(row, 2, r.getSubcategoryName(), textStyle);
+      setCell(row, 0, r.functionName(), textStyle);
+      setCell(row, 1, r.categoryName(), textStyle);
+      setCell(row, 2, r.subcategoryName(), textStyle);
       setCell(
           row,
           3,
-          r.getCurrentLevel(),
+          r.currentLevel(),
           xlStyle(
               workbook,
-              maturityColor(r.getCurrentLevel()),
+              maturityColor(r.currentLevel()),
               Color.WHITE,
               true,
               10,
               HorizontalAlignment.CENTER));
-      setCell(row, 4, r.getTargetLevel(), centerStyle);
-      setCell(
-          row,
-          5,
-          r.getGap(),
+      XSSFCellStyle gapStyle =
           xlStyle(
               workbook,
               bg,
-              r.getGap() > 0 ? DANGER : SLATE_500,
-              r.getGap() > 0,
+              r.hasGap() ? DANGER : SLATE_500,
+              r.hasGap(),
               10,
-              HorizontalAlignment.CENTER));
+              HorizontalAlignment.CENTER);
+      if (r.required()) {
+        setCell(row, 4, r.targetLevel(), centerStyle);
+        setCell(row, 5, r.gap(), gapStyle);
+      } else {
+        setCell(row, 4, MaturityTargets.NOT_REQUIRED, centerStyle);
+        setCell(row, 5, "—", gapStyle);
+      }
       shaded = !shaded;
     }
 
@@ -866,7 +914,7 @@ public class ReportService {
    */
   public byte[] generateExecutivePdf(UUID evaluationId) {
     Evaluation eval = loadApproved(evaluationId);
-    List<MaturityResult> results = results(evaluationId);
+    List<MaturityTargets.Result> results = results(eval);
     Summary summary = summarize(results);
     List<String> auditors = auditorNames(evaluationId);
     List<ImprovementPlan> actions = topActions(evaluationId);
@@ -947,14 +995,17 @@ public class ReportService {
     }
   }
 
-  /** Nivel actual y objetivo medios de cada función, en el orden en que aparecen los resultados. */
-  private static List<RadarChart.Axis> functionAxes(List<MaturityResult> results) {
-    Map<String, List<MaturityResult>> byFunction = new LinkedHashMap<>();
-    for (MaturityResult r : results) {
+  /**
+   * Nivel actual y objetivo medios de cada función, en el orden en que aparecen los resultados. Los
+   * dos promedios usan la misma base (todas las subcategorías de la función; una no exigida suma 0
+   * al objetivo): así, cumplir exactamente el perfil iguala ambos valores.
+   */
+  private static List<RadarChart.Axis> functionAxes(List<MaturityTargets.Result> results) {
+    Map<String, List<MaturityTargets.Result>> byFunction = new LinkedHashMap<>();
+    for (MaturityTargets.Result r : results) {
       byFunction
           .computeIfAbsent(
-              r.getFunctionName() != null ? r.getFunctionName() : "Sin función",
-              k -> new ArrayList<>())
+              r.functionName() != null ? r.functionName() : "Sin función", k -> new ArrayList<>())
           .add(r);
     }
     List<RadarChart.Axis> axes = new ArrayList<>();
@@ -963,13 +1014,23 @@ public class ReportService {
             axes.add(
                 new RadarChart.Axis(
                     name,
-                    items.stream().mapToInt(MaturityResult::getCurrentLevel).average().orElse(0),
-                    items.stream().mapToInt(MaturityResult::getTargetLevel).average().orElse(0))));
+                    items.stream()
+                        .mapToInt(MaturityTargets.Result::currentLevel)
+                        .average()
+                        .orElse(0),
+                    averageTarget(items))));
     return axes;
   }
 
+  private static Double averageTarget(List<MaturityTargets.Result> items) {
+    if (items.stream().noneMatch(MaturityTargets.Result::required)) {
+      return null;
+    }
+    return items.stream().mapToInt(r -> r.required() ? r.targetLevel() : 0).average().orElse(0);
+  }
+
   private void addFunctionMaturity(
-      Document document, PdfWriter writer, List<MaturityResult> results)
+      Document document, PdfWriter writer, List<MaturityTargets.Result> results)
       throws DocumentException, IOException {
     Paragraph heading = new Paragraph("Madurez por Función", PdfA.font(true, 12, SLATE_900));
     heading.setSpacingAfter(6);
@@ -999,7 +1060,9 @@ public class ReportService {
             SLATE_900);
         addBodyCell(
             table,
-            String.format("%.1f", axis.target()),
+            axis.target() == null
+                ? MaturityTargets.NOT_REQUIRED
+                : String.format("%.1f", axis.target()),
             Color.WHITE,
             Element.ALIGN_CENTER,
             SLATE_900);
@@ -1582,11 +1645,11 @@ public class ReportService {
 
   public byte[] generatePreliminaryPdf(UUID evaluationId) {
     Evaluation eval = loadForAudit(evaluationId);
-    List<MaturityResult> results = results(evaluationId);
+    List<MaturityTargets.Result> results = results(eval);
     Summary summary = summarize(results);
     List<AuditObservation> observations =
         obsRepo.findByEvaluationIdOrderByCreatedAtDesc(evaluationId);
-    List<MaturityResult> missingEvidence = missingEvidence(evaluationId, results);
+    List<MaturityTargets.Result> missingEvidence = missingEvidence(evaluationId, results);
     List<String> auditors = auditorNames(evaluationId);
 
     try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -1617,11 +1680,11 @@ public class ReportService {
 
   public byte[] generatePreliminaryExcel(UUID evaluationId) {
     Evaluation eval = loadForAudit(evaluationId);
-    List<MaturityResult> results = results(evaluationId);
+    List<MaturityTargets.Result> results = results(eval);
     Summary summary = summarize(results);
     List<AuditObservation> observations =
         obsRepo.findByEvaluationIdOrderByCreatedAtDesc(evaluationId);
-    List<MaturityResult> missingEvidence = missingEvidence(evaluationId, results);
+    List<MaturityTargets.Result> missingEvidence = missingEvidence(evaluationId, results);
     List<String> auditors = auditorNames(evaluationId);
 
     try (XSSFWorkbook workbook = new XSSFWorkbook();
@@ -1670,13 +1733,19 @@ public class ReportService {
 
   // Package-private: TechnicalReportService (PRI-310) aplica el mismo criterio.
   static boolean isReportable(Evaluation eval) {
-    return eval.getStatus() == Evaluation.Status.APPROVED
-        || (eval.getStatus() == Evaluation.Status.ARCHIVED && eval.getApprovedAt() != null);
+    return isReportable(eval.getStatus(), eval.getApprovedAt());
+  }
+
+  /** El mismo criterio para quien no tiene la entidad cargada. */
+  static boolean isReportable(Evaluation.Status status, OffsetDateTime approvedAt) {
+    return status == Evaluation.Status.APPROVED
+        || (status == Evaluation.Status.ARCHIVED && approvedAt != null);
   }
 
   /** Igual que {@link #load(UUID)}, pero exige que la evaluación esté "En Auditoría". */
   private Evaluation loadForAudit(UUID evaluationId) {
     Evaluation eval = load(evaluationId);
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     if (eval.getStatus() != Evaluation.Status.IN_AUDIT) {
       throw new ConflictException(
           "El informe preliminar sólo puede exportarse con la evaluación en estado 'En"
@@ -1692,24 +1761,23 @@ public class ReportService {
    * general (sin control asociado) ni evidencia de un control que pertenezca a esa subcategoría
    * (ver CatalogControl.effectiveSubcategories).
    */
-  private List<MaturityResult> missingEvidence(UUID evaluationId, List<MaturityResult> results) {
+  private List<MaturityTargets.Result> missingEvidence(
+      UUID evaluationId, List<MaturityTargets.Result> results) {
     List<Evidence> evidences = evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(evaluationId);
-    if (evidences.stream().anyMatch(e -> e.getControl() == null)) {
+    if (evidences.stream().anyMatch(Evidence::isUnassigned)) {
       // Hay evidencia general (no atada a un control puntual): no podemos afirmar que falte
       // evidencia en ninguna subcategoría puntual.
       return List.of();
     }
     Set<UUID> subcategoriesWithEvidence = new HashSet<>();
     for (Evidence e : evidences) {
-      if (e.getControl() != null) {
-        e.getControl()
-            .effectiveSubcategories()
-            .forEach(sc -> subcategoriesWithEvidence.add(sc.getId()));
+      for (CatalogControl control : e.supportedControls()) {
+        control.effectiveSubcategories().forEach(sc -> subcategoriesWithEvidence.add(sc.getId()));
       }
     }
     return results.stream()
-        .filter(r -> r.getGap() > 0)
-        .filter(r -> !subcategoriesWithEvidence.contains(r.getSubcategoryId()))
+        .filter(MaturityTargets.Result::hasGap)
+        .filter(r -> !subcategoriesWithEvidence.contains(r.subcategoryId()))
         .toList();
   }
 
@@ -1749,8 +1817,8 @@ public class ReportService {
     document.add(table);
   }
 
-  private void addPdfMissingEvidence(Document document, List<MaturityResult> missingEvidence)
-      throws DocumentException {
+  private void addPdfMissingEvidence(
+      Document document, List<MaturityTargets.Result> missingEvidence) throws DocumentException {
     Paragraph heading = new Paragraph("Evidencias Faltantes", PdfA.font(true, 12, SLATE_900));
     heading.setSpacingAfter(6);
     document.add(heading);
@@ -1771,17 +1839,13 @@ public class ReportService {
     table.setSpacingAfter(16);
     addTableHeader(table, "Subcategoría", "Actual", "Objetivo", "Brecha");
     boolean shaded = false;
-    for (MaturityResult r : missingEvidence) {
+    for (MaturityTargets.Result r : missingEvidence) {
       Color bg = shaded ? SLATE_50 : Color.WHITE;
       addBodyCell(
-          table,
-          r.getFunctionName() + " › " + r.getSubcategoryName(),
-          bg,
-          Element.ALIGN_LEFT,
-          SLATE_900);
-      addLevelCell(table, r.getCurrentLevel(), bg);
-      addBodyCell(table, String.valueOf(r.getTargetLevel()), bg, Element.ALIGN_CENTER, SLATE_900);
-      addBodyCell(table, String.valueOf(r.getGap()), bg, Element.ALIGN_CENTER, DANGER);
+          table, r.functionName() + " › " + r.subcategoryName(), bg, Element.ALIGN_LEFT, SLATE_900);
+      addLevelCell(table, r.currentLevel(), bg);
+      addBodyCell(table, String.valueOf(r.targetLevel()), bg, Element.ALIGN_CENTER, SLATE_900);
+      addBodyCell(table, String.valueOf(r.gap()), bg, Element.ALIGN_CENTER, DANGER);
       shaded = !shaded;
     }
     document.add(table);
@@ -1816,7 +1880,7 @@ public class ReportService {
   }
 
   private void addMissingEvidenceSheet(
-      XSSFWorkbook workbook, List<MaturityResult> missingEvidence) {
+      XSSFWorkbook workbook, List<MaturityTargets.Result> missingEvidence) {
     Sheet sheet = workbook.createSheet("Evidencias Faltantes");
     XSSFCellStyle headerStyle =
         xlStyle(workbook, BRAND, Color.WHITE, true, 10, HorizontalAlignment.CENTER);
@@ -1827,26 +1891,25 @@ public class ReportService {
     }
     boolean shaded = false;
     int rowIdx = 1;
-    for (MaturityResult r : missingEvidence) {
+    for (MaturityTargets.Result r : missingEvidence) {
       Row row = sheet.createRow(rowIdx++);
       Color bg = shaded ? SLATE_50 : Color.WHITE;
       setCell(
           row,
           0,
-          r.getFunctionName() + " › " + r.getSubcategoryName(),
+          r.functionName() + " › " + r.subcategoryName(),
           xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.LEFT));
       setCell(
           row,
           1,
-          r.getCurrentLevel(),
+          r.currentLevel(),
           xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.CENTER));
       setCell(
           row,
           2,
-          r.getTargetLevel(),
+          r.targetLevel(),
           xlStyle(workbook, bg, SLATE_900, false, 10, HorizontalAlignment.CENTER));
-      setCell(
-          row, 3, r.getGap(), xlStyle(workbook, bg, DANGER, true, 10, HorizontalAlignment.CENTER));
+      setCell(row, 3, r.gap(), xlStyle(workbook, bg, DANGER, true, 10, HorizontalAlignment.CENTER));
       shaded = !shaded;
     }
     for (int i = 0; i < cols.length; i++) {
@@ -1934,45 +1997,76 @@ public class ReportService {
     return eval;
   }
 
-  private List<MaturityResult> results(UUID evaluationId) {
-    return matRepo.findByEvaluationId(evaluationId);
+  /** Los resultados con el objetivo y la brecha que corresponden al perfil de la evaluación. */
+  private List<MaturityTargets.Result> results(Evaluation eval) {
+    return MaturityTargets.apply(
+        eval,
+        matRepo.findByEvaluationId(eval.getId()),
+        () -> controlRepo.findByVersionOrdered(eval.getCatalogVersion()));
   }
 
-  private Summary summarize(List<MaturityResult> results) {
-    int totalItems = results.size();
+  private Summary summarize(List<MaturityTargets.Result> results) {
     double avgCurrent =
-        results.stream().mapToInt(MaturityResult::getCurrentLevel).average().orElse(0);
-    double avgGap = results.stream().mapToInt(MaturityResult::getGap).average().orElse(0);
+        results.stream().mapToInt(MaturityTargets.Result::currentLevel).average().orElse(0);
+    // El promedio de brecha es sobre las subcategorías exigidas.
+    double avgGap =
+        results.stream()
+            .filter(MaturityTargets.Result::required)
+            .mapToInt(MaturityTargets.Result::gap)
+            .average()
+            .orElse(0);
     long functionsWithGap =
         results.stream()
-            .filter(r -> r.getGap() > 0)
-            .map(MaturityResult::getFunctionId)
+            .filter(MaturityTargets.Result::hasGap)
+            .map(MaturityTargets.Result::functionId)
             .distinct()
             .count();
-    List<MaturityResult> topGaps =
+    // Se cuentan sobre las funciones que podrían tener brecha: una sin ninguna subcategoría
+    // exigida queda fuera, igual que sus subcategorías.
+    long requiredFunctions =
         results.stream()
-            .filter(r -> r.getGap() > 0)
-            .sorted(Comparator.comparingInt(MaturityResult::getGap).reversed())
+            .filter(MaturityTargets.Result::required)
+            .map(MaturityTargets.Result::functionId)
+            .distinct()
+            .count();
+    List<MaturityTargets.Result> topGaps =
+        results.stream()
+            .filter(MaturityTargets.Result::hasGap)
+            .sorted(Comparator.comparingInt((MaturityTargets.Result r) -> r.gap()).reversed())
             .limit(TOP_GAPS)
             .toList();
-    return new Summary(totalItems, (int) Math.round(avgCurrent), avgGap, functionsWithGap, topGaps);
+    int notRequired = (int) results.stream().filter(r -> !r.required()).count();
+    return new Summary(
+        (int) Math.round(avgCurrent),
+        avgGap,
+        functionsWithGap,
+        requiredFunctions,
+        topGaps,
+        notRequired);
   }
 
   private record Summary(
-      int totalItems,
       int avgCurrent,
       double avgGap,
       long functionsWithGap,
-      List<MaturityResult> topGaps) {}
+      long requiredFunctions,
+      List<MaturityTargets.Result> topGaps,
+      int notRequired) {
 
-  private static Color maturityColor(int level) {
+    /** «n de X»: las funciones con brecha sobre las que tienen alguna subcategoría exigida. */
+    String functionsWithGapText() {
+      return functionsWithGap + " de " + requiredFunctions;
+    }
+  }
+
+  /** Color de la escala de madurez 0 a 4; el 0 y cualquier valor fuera de escala van en gris. */
+  static Color maturityColor(int level) {
     return switch (level) {
       case 1 -> new Color(239, 68, 68); // red-500
       case 2 -> new Color(249, 115, 22); // orange-500
       case 3 -> new Color(234, 179, 8); // amber-500
       case 4 -> new Color(34, 197, 94); // green-500
-      case 5 -> new Color(59, 130, 246); // blue-500
-      default -> new Color(148, 163, 184); // slate-400 (sin evaluar)
+      default -> new Color(148, 163, 184); // slate-400
     };
   }
 

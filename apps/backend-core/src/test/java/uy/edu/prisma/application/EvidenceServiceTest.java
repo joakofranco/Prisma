@@ -8,8 +8,10 @@ import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -35,23 +37,30 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
 import uy.edu.prisma.config.ObjectStorageConfig.StorageProperties;
 import uy.edu.prisma.domain.entity.CatalogControl;
+import uy.edu.prisma.domain.entity.CatalogRequirement;
+import uy.edu.prisma.domain.entity.CatalogVersion;
+import uy.edu.prisma.domain.entity.CommunityProfile;
 import uy.edu.prisma.domain.entity.Evaluation;
+import uy.edu.prisma.domain.entity.EvaluationResponse;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.entity.UserRole;
 import uy.edu.prisma.domain.exception.ConflictException;
+import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.MalwareDetectedException;
 import uy.edu.prisma.domain.exception.PayloadTooLargeException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
+import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
 import uy.edu.prisma.infrastructure.AiEvidenceClient;
 import uy.edu.prisma.infrastructure.ClamAvClient;
@@ -74,6 +83,7 @@ class EvidenceServiceTest {
   @Mock private AuditLogService auditLog;
   @Mock private EvidenceIndexService indexService;
   @Mock private EvidenceCitationStore citationStore;
+  @Mock private EvaluationResponseRepository responseRepo;
 
   private final StorageProperties properties =
       new StorageProperties(
@@ -105,7 +115,11 @@ class EvidenceServiceTest {
             clamAv,
             auditLog,
             indexService,
-            citationStore);
+            citationStore,
+            responseRepo);
+    // Por defecto el control consultado está en «Cumple», que es lo que exige adjuntar.
+    when(responseRepo.findByEvaluationIdAndControlId(any(), any()))
+        .thenReturn(Optional.of(answer(true)));
     eval =
         Evaluation.builder()
             .id(UUID.randomUUID())
@@ -123,6 +137,12 @@ class EvidenceServiceTest {
             .description("d")
             .uploadedAt(OffsetDateTime.now())
             .build();
+  }
+
+  private static EvaluationResponse answer(boolean compliant) {
+    EvaluationResponse response = new EvaluationResponse();
+    response.setCompliant(compliant);
+    return response;
   }
 
   /** Respuesta de firma con la URL indicada (el presigner real firma offline, sin red). */
@@ -220,7 +240,7 @@ class EvidenceServiceTest {
 
     ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
     verify(evidenceRepo).save(captor.capture());
-    assertNull(captor.getValue().getControl());
+    assertTrue(captor.getValue().isUnassigned());
     verify(controlRepo, never()).findById(any());
   }
 
@@ -241,7 +261,7 @@ class EvidenceServiceTest {
   @Test
   void uploadResolvesAssociatedControl() throws Exception {
     UUID controlId = UUID.randomUUID();
-    CatalogControl control = CatalogControl.builder().id(controlId).code("PR.AA-01").build();
+    CatalogControl control = scopedControl(controlId, "PR.AA-01", "5.0");
     MockMultipartFile file = new MockMultipartFile("file", "f.txt", "text/plain", new byte[] {9});
     when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(controlRepo.findById(controlId)).thenReturn(Optional.of(control));
@@ -252,7 +272,7 @@ class EvidenceServiceTest {
 
     ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
     verify(evidenceRepo, atLeastOnce()).save(captor.capture());
-    assertEquals(controlId, captor.getAllValues().get(0).getControl().getId());
+    assertTrue(captor.getAllValues().get(0).isLinkedTo(controlId));
   }
 
   @Test
@@ -273,12 +293,12 @@ class EvidenceServiceTest {
     when(s3Client.headBucket(any(HeadBucketRequest.class))).thenReturn(null);
     when(evidenceRepo.save(any(Evidence.class))).thenAnswer(EvidenceServiceTest::simulatePersist);
     // Aunque backend-ai estuviera caído, la subida no lo llama: indexar es un trabajo de la cola.
-    when(aiClient.ingest(any(), any(), any(), any(), any(), any())).thenReturn(false);
+    when(aiClient.ingest(any(), any(), any(), any(), any())).thenReturn(false);
 
     UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
 
     assertNotNull(result.id());
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
     ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
     verify(evidenceRepo, times(1)).save(captor.capture());
     verify(indexService).enqueue(captor.getValue());
@@ -366,7 +386,7 @@ class EvidenceServiceTest {
 
     assertNotNull(dto);
     verify(indexService).enqueue(evidence);
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
   }
 
   // ---- PRI-281: ZIP e imágenes se guardan pero no se mandan a backend-ai ----
@@ -393,7 +413,7 @@ class EvidenceServiceTest {
     service.upload(eval.getId(), null, null, file);
 
     verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
     ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
     verify(evidenceRepo).save(captor.capture());
     assertEquals("application/zip", captor.getValue().getFileType());
@@ -411,7 +431,7 @@ class EvidenceServiceTest {
 
     service.upload(eval.getId(), null, null, file);
 
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
     ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
     verify(evidenceRepo).save(captor.capture());
     // Se guarda el tipo detectado por la firma, no el Content-Type que declaró el cliente.
@@ -440,7 +460,7 @@ class EvidenceServiceTest {
     EvidenceDto dto = service.reindex(evidence.getId());
 
     assertFalse(dto.aiIndexed());
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
   }
 
   // ---- RNF-09: antivirus ----
@@ -504,7 +524,7 @@ class EvidenceServiceTest {
     assertEquals(Evidence.ScanStatus.QUARANTINED, saved.getValue().getScanStatus());
     assertFalse(saved.getValue().isAiIndexed());
     verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
     verify(auditLog).recordIndependently(eq("EVIDENCE_QUARANTINED"), any(), contains("caído"));
   }
 
@@ -560,7 +580,7 @@ class EvidenceServiceTest {
 
     assertThrows(ConflictException.class, () -> service.reindex(e.getId()));
 
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -630,6 +650,21 @@ class EvidenceServiceTest {
   }
 
   @Test
+  void rescanReportsAMissingStoredObjectAndKeepsTheQuarantine() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    when(s3Client.getObject(any(GetObjectRequest.class)))
+        .thenThrow(NoSuchKeyException.builder().message("no existe").build());
+
+    assertThrows(
+        EvidenceService.StoredObjectMissingException.class,
+        () -> service.rescanQuarantined(e.getId()));
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    verify(clamAv, never()).scan(any());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+  }
+
+  @Test
   void rescanIgnoresEvidenceThatIsNotInQuarantine() {
     Evidence e = storedEvidence(Evidence.ScanStatus.CLEAN);
 
@@ -637,6 +672,190 @@ class EvidenceServiceTest {
     assertNull(service.rescanQuarantined(UUID.randomUUID()));
 
     verify(clamAv, never()).scan(any());
+  }
+
+  private static ClamAvClient.ScanResult overLimits() {
+    return new ClamAvClient.ScanResult(
+        ClamAvClient.Status.NOT_ANALYZABLE,
+        "Heuristics.Limits.Exceeded.MaxScanSize",
+        "MaxScanSize");
+  }
+
+  @Test
+  void anUploadOverTheAntivirusLimitsIsStoredInQuarantineWithTheReason() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any())).thenReturn(overLimits());
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, pdfFile());
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertTrue(result.notAnalyzable());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertEquals(Evidence.ScanStatus.QUARANTINED, saved.getValue().getScanStatus());
+    assertTrue(saved.getValue().getIndexError().contains("MaxScanSize"));
+    verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+    verify(auditLog).recordIndependently(eq("EVIDENCE_QUARANTINED"), any(), payload.capture());
+    assertTrue(payload.getValue().contains("Heuristics.Limits.Exceeded.MaxScanSize"));
+    // En la bitácora no se presenta como una detección.
+    assertFalse(payload.getValue().contains("\"signature\""));
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_INFECTED"), any(), any());
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
+  void anUploadQuarantinedBecauseTheAntivirusFailedIsNotReportedAsOverTheLimits() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.ERROR, null));
+
+    assertFalse(service.upload(eval.getId(), null, null, pdfFile()).notAnalyzable());
+  }
+
+  @Test
+  void rescanKeepsAFileOverTheLimitsInQuarantineAndNeverDeletesIt() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    when(clamAv.scan(any())).thenReturn(overLimits());
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, service.rescanQuarantined(e.getId()));
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    service.rescanQuarantined(e.getId());
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    assertTrue(e.isNotAnalyzable());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    verify(indexService, never()).enqueue(any());
+    // Una sola entrada en la bitácora, no una por reintento.
+    verify(auditLog, times(1))
+        .recordSystemEvent(
+            eq("EVIDENCE_QUARANTINED"),
+            any(),
+            contains("Heuristics.Limits.Exceeded.MaxScanSize"),
+            any(),
+            any());
+  }
+
+  @Test
+  void aFileOverTheLimitsIsReleasedWhenALaterScanCoversItWhole() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    e.markNotAnalyzable(Evidence.NotAnalyzableCause.LIMITS, "MaxScanSize");
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.CLEAN, null));
+
+    service.rescanQuarantined(e.getId());
+
+    assertEquals(Evidence.ScanStatus.CLEAN, e.getScanStatus());
+    assertFalse(e.isNotAnalyzable());
+    verify(indexService).enqueue(e);
+  }
+
+  @Test
+  void aFileOverTheLimitsCannotBeUsedAndTheMessageSaysWhy() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    e.markNotAnalyzable(Evidence.NotAnalyzableCause.LIMITS, "MaxFiles");
+
+    ConflictException download =
+        assertThrows(ConflictException.class, () -> service.download(e.getId()));
+    ConflictException link =
+        assertThrows(
+            ConflictException.class, () -> service.linkControl(e.getId(), UUID.randomUUID()));
+
+    assertTrue(download.getMessage().contains("MaxFiles"));
+    assertEquals(download.getMessage(), link.getMessage());
+    verify(s3Client, never()).getObject(any(GetObjectRequest.class));
+  }
+
+  // ---- Contenido cifrado o que el antivirus no abre ----
+
+  private static byte[] zipWithAnUnsupportedNestedEntry() throws Exception {
+    byte[] inner =
+        UnscannableContentInspectorTest.withMethod(
+            UnscannableContentInspectorTest.zip("a.txt", "contenido".getBytes()), 14, 14);
+    return UnscannableContentInspectorTest.zip("dentro.zip", inner);
+  }
+
+  @Test
+  void anUploadTheAntivirusCalledCleanButCannotOpenIsStoredInQuarantine() throws Exception {
+    readyToUpload();
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file", "respaldo.zip", "application/zip", zipWithAnUnsupportedNestedEntry());
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertTrue(result.notAnalyzable());
+    assertEquals("UNREADABLE", result.notAnalyzableCause());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertTrue(saved.getValue().getIndexError().contains("ZipMethod14"));
+    assertTrue(saved.getValue().getIndexError().contains("Deflate"));
+    verify(auditLog)
+        .recordIndependently(
+            eq("EVIDENCE_QUARANTINED"), any(), contains("PRISMA.Unreadable.ZipMethod14"));
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
+  void anUploadWithEncryptedContentGetsItsOwnAdvice() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any()))
+        .thenReturn(ClamAvClient.ScanResult.notAnalyzable("Heuristics.Encrypted.PDF"));
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, pdfFile());
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertEquals("ENCRYPTED", result.notAnalyzableCause());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertTrue(saved.getValue().getIndexError().contains("sin contraseña"));
+    assertFalse(saved.getValue().getIndexError().contains("más chico"));
+    verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+  }
+
+  @Test
+  void anInfectionIsNotDowngradedByWhatCannotBeOpened() throws Exception {
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.INFECTED, "Eicar-Test-Signature"));
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file", "respaldo.zip", "application/zip", zipWithAnUnsupportedNestedEntry());
+
+    assertThrows(
+        MalwareDetectedException.class, () -> service.upload(eval.getId(), null, null, file));
+
+    verify(evidenceRepo, never()).save(any(Evidence.class));
+  }
+
+  @Test
+  void rescanNeverReleasesNorDeletesWhatCannotBeOpened() throws Exception {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    stubObject(zipWithAnUnsupportedNestedEntry());
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, service.rescanQuarantined(e.getId()));
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    assertEquals(Evidence.NotAnalyzableCause.UNREADABLE, e.notAnalyzableCause());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    verify(indexService, never()).enqueue(any());
+  }
+
+  @Test
+  void theCauseIsReadBackFromTheStoredReason() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    assertNull(e.notAnalyzableCause());
+    for (Evidence.NotAnalyzableCause cause : Evidence.NotAnalyzableCause.values()) {
+      e.markNotAnalyzable(cause, "x");
+
+      assertEquals(cause, e.notAnalyzableCause());
+    }
+    // El motivo que ya está guardado en la base para los límites.
+    e.setIndexError(
+        Evidence.NOT_ANALYZABLE_REASON
+            + " (supera el límite MaxScanSize). No se puede usar: elimínela y suba un archivo más"
+            + " chico o dividido en partes.");
+    assertEquals(Evidence.NotAnalyzableCause.LIMITS, e.notAnalyzableCause());
   }
 
   @Test
@@ -671,7 +890,8 @@ class EvidenceServiceTest {
         clamAv,
         auditLog,
         indexService,
-        citationStore);
+        citationStore,
+        responseRepo);
   }
 
   @Test
@@ -726,7 +946,7 @@ class EvidenceServiceTest {
     assertThrows(
         uy.edu.prisma.domain.exception.InvalidRequestException.class,
         () -> service.reindex(evidence.getId()));
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
   }
 
   private CatalogControl auditControl(UUID controlId) {
@@ -764,7 +984,7 @@ class EvidenceServiceTest {
         List.of(new EvidenceCitationDto(UUID.randomUUID(), "a.pdf", "Página 2", "texto", 0.9));
     when(citationStore.saved(eval.getId(), controlId)).thenReturn(List.of());
     when(aiClient.citations(
-            eq(eval.getOrganization().getId()), eq(eval.getId()), eq(controlId), any()))
+            eq(eval.getOrganization().getId()), eq(eval.getId()), eq(controlId), any(), any()))
         .thenReturn(fresh);
     when(citationStore.merge(eval, control, fresh))
         .thenReturn(List.of(saved(control, "PENDING", false)));
@@ -775,7 +995,7 @@ class EvidenceServiceTest {
     assertEquals("PENDING", result.get(0).status());
     assertNotNull(result.get(0).citationId());
     assertEquals(controlId, result.get(0).controlId());
-    verify(aiClient).citations(any(), any(), eq(controlId), eq("PR.AA-01: Control X"));
+    verify(aiClient).citations(any(), any(), eq(controlId), eq("PR.AA-01: Control X"), any());
   }
 
   @Test
@@ -788,7 +1008,7 @@ class EvidenceServiceTest {
     List<EvidenceCitationDto> result = service.getCitations(eval.getId(), controlId);
 
     assertEquals("ACCEPTED", result.get(0).status());
-    verify(aiClient, never()).citations(any(), any(), any(), any());
+    verify(aiClient, never()).citations(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -799,14 +1019,14 @@ class EvidenceServiceTest {
         .thenReturn(List.of(saved(control, "REJECTED", true)));
     List<EvidenceCitationDto> fresh =
         List.of(new EvidenceCitationDto(UUID.randomUUID(), "a.pdf", "Página 2", "texto", 0.9));
-    when(aiClient.citations(any(), any(), any(), any())).thenReturn(fresh);
+    when(aiClient.citations(any(), any(), any(), any(), any())).thenReturn(fresh);
     when(citationStore.merge(eval, control, fresh))
         .thenReturn(List.of(saved(control, "REJECTED", false)));
 
     List<EvidenceCitationDto> result = service.getCitations(eval.getId(), controlId);
 
     assertEquals("REJECTED", result.get(0).status());
-    verify(aiClient).citations(any(), any(), any(), any());
+    verify(aiClient).citations(any(), any(), any(), any(), any());
     verify(citationStore).merge(eval, control, fresh);
   }
 
@@ -816,7 +1036,7 @@ class EvidenceServiceTest {
     CatalogControl control = auditControl(controlId);
     when(citationStore.saved(eval.getId(), controlId))
         .thenReturn(List.of(saved(control, "ACCEPTED", true)));
-    when(aiClient.citations(any(), any(), any(), any()))
+    when(aiClient.citations(any(), any(), any(), any(), any()))
         .thenThrow(new uy.edu.prisma.domain.exception.AiUnavailableException("IA caída", null));
 
     List<EvidenceCitationDto> result = service.getCitations(eval.getId(), controlId);
@@ -831,13 +1051,13 @@ class EvidenceServiceTest {
     CatalogControl control = auditControl(controlId);
     List<EvidenceCitationDto> fresh =
         List.of(new EvidenceCitationDto(UUID.randomUUID(), "b.pdf", "Página 1", "otro", 0.7));
-    when(aiClient.citations(any(), any(), any(), any())).thenReturn(fresh);
+    when(aiClient.citations(any(), any(), any(), any(), any())).thenReturn(fresh);
     when(citationStore.merge(eval, control, fresh))
         .thenReturn(List.of(saved(control, "PENDING", false)));
 
     service.refreshCitations(eval.getId(), controlId);
 
-    verify(aiClient).citations(any(), any(), eq(controlId), any());
+    verify(aiClient).citations(any(), any(), eq(controlId), any(), any());
     verify(citationStore, never()).saved(any(), any());
   }
 
@@ -860,7 +1080,7 @@ class EvidenceServiceTest {
     List<EvidenceCitationDto> result = service.savedCitations(eval.getId());
 
     assertEquals(1, result.size());
-    verify(aiClient, never()).citations(any(), any(), any(), any());
+    verify(aiClient, never()).citations(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -880,7 +1100,7 @@ class EvidenceServiceTest {
               status.name());
       assertTrue(ex.getMessage().contains(status.name()), "el mensaje trae el estado actual");
     }
-    verify(aiClient, never()).citations(any(), any(), any(), any());
+    verify(aiClient, never()).citations(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -891,7 +1111,7 @@ class EvidenceServiceTest {
         CatalogControl.builder().id(controlId).code("PR.AA-01").description("Control X").build();
     when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(controlRepo.findById(controlId)).thenReturn(Optional.of(control));
-    when(aiClient.citations(any(), any(), any(), any()))
+    when(aiClient.citations(any(), any(), any(), any(), any()))
         .thenThrow(new uy.edu.prisma.domain.exception.AiUnavailableException("IA caída", null));
 
     assertThrows(
@@ -946,6 +1166,31 @@ class EvidenceServiceTest {
     service.delete(evidence.getId());
 
     verify(evidenceRepo, times(1)).delete(evidence);
+  }
+
+  @Test
+  void theListSaysWhichEvidencesTheCurrentUserCanDelete() {
+    // El front no conoce el id del usuario en la base ni si es evaluador general: lo resuelve acá.
+    User uploader = User.builder().id(UUID.randomUUID()).build();
+    evidence.setUploadedBy(uploader);
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(evidenceRepo.findByEvaluationIdOrderByUploadedAtDesc(eval.getId()))
+        .thenReturn(List.of(evidence));
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(false);
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(false);
+
+    when(currentUser.currentUserId()).thenReturn(uploader.getId());
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "quien la subió");
+
+    when(currentUser.currentUserId()).thenReturn(UUID.randomUUID());
+    assertFalse(service.listByEvaluation(eval.getId()).get(0).canDelete(), "otro evaluador");
+
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(true);
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "responsable");
+
+    when(currentUser.hasRole(UserRole.ORG_RESPONSIBLE)).thenReturn(false);
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(true);
+    assertTrue(service.listByEvaluation(eval.getId()).get(0).canDelete(), "acceso global");
   }
 
   @Test
@@ -1093,7 +1338,7 @@ class EvidenceServiceTest {
   private void assertUploadIsEnqueued(String fileName, String contentType, byte[] content)
       throws Exception {
     UUID controlId = UUID.randomUUID();
-    CatalogControl control = CatalogControl.builder().id(controlId).build();
+    CatalogControl control = scopedControl(controlId, "PR.AA-01", "5.0");
     MockMultipartFile file = new MockMultipartFile("file", fileName, contentType, content);
     when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(controlRepo.findById(controlId)).thenReturn(Optional.of(control));
@@ -1107,8 +1352,8 @@ class EvidenceServiceTest {
     verify(indexService).enqueue(captor.getValue());
     assertEquals(result.id(), captor.getValue().getId());
     assertEquals(fileName, captor.getValue().getFileName());
-    assertEquals(controlId, captor.getValue().getControl().getId());
-    verify(aiClient, never()).ingest(any(), any(), any(), any(), any(), any());
+    assertTrue(captor.getValue().isLinkedTo(controlId));
+    verify(aiClient, never()).ingest(any(), any(), any(), any(), any());
   }
 
   @Test
@@ -1219,5 +1464,297 @@ class EvidenceServiceTest {
       service.delete(evidence.getId());
     }
     verify(evidenceRepo, times(3)).delete(evidence);
+  }
+
+  // ---- Una evidencia en varios controles ----
+
+  private static CatalogControl scopedControl(UUID id, String code, String version) {
+    return CatalogControl.builder()
+        .id(id)
+        .code(code)
+        .description("desc " + code)
+        .requirement(
+            CatalogRequirement.builder()
+                .version(CatalogVersion.builder().version(version).build())
+                .build())
+        .build();
+  }
+
+  private CatalogControl linkable(String code) {
+    CatalogControl control = scopedControl(UUID.randomUUID(), code, "5.0");
+    when(controlRepo.findById(control.getId())).thenReturn(Optional.of(control));
+    when(evidenceRepo.findById(evidence.getId())).thenReturn(Optional.of(evidence));
+    return control;
+  }
+
+  @Test
+  void oneEvidenceCanBeLinkedToTwoControlsKeepingASingleFile() {
+    CatalogControl second = linkable("PR.AA-02");
+    CatalogControl first = linkable("PR.AA-01");
+
+    service.linkControl(evidence.getId(), second.getId());
+    EvidenceDto dto = service.linkControl(evidence.getId(), first.getId());
+
+    assertEquals(
+        List.of("PR.AA-01", "PR.AA-02"), dto.controls().stream().map(c -> c.code()).toList());
+    // La primera vez deja de ser global (afecta a todos los controles); la segunda, solo al suyo.
+    verify(indexService).linksChanged(evidence, second.getId(), true);
+    verify(indexService).linksChanged(evidence, first.getId(), false);
+    verifyNoInteractions(s3Client, aiClient);
+    verify(auditLog, times(2))
+        .record(eq("EVIDENCE_LINKED"), eq("evaluation:" + eval.getId()), contains("doc.pdf"));
+  }
+
+  @Test
+  void linkingTwiceTheSameControlChangesNothing() {
+    CatalogControl control = linkable("PR.AA-01");
+    evidence.getControls().add(control);
+
+    EvidenceDto dto = service.linkControl(evidence.getId(), control.getId());
+
+    assertEquals(1, dto.controls().size());
+    verifyNoInteractions(indexService, auditLog);
+  }
+
+  @Test
+  void unlinkingKeepsTheFileAndTheOtherLinks() {
+    CatalogControl first = linkable("PR.AA-01");
+    CatalogControl second = linkable("PR.AA-02");
+    evidence.getControls().add(first);
+    evidence.getControls().add(second);
+
+    EvidenceDto dto = service.unlinkControl(evidence.getId(), first.getId());
+
+    assertEquals(List.of(second.getId()), dto.controls().stream().map(c -> c.id()).toList());
+    verify(indexService).linksChanged(evidence, first.getId(), false);
+    verify(evidenceRepo, never()).delete(any());
+    verifyNoInteractions(s3Client, aiClient);
+    verify(auditLog)
+        .record(eq("EVIDENCE_UNLINKED"), eq("evaluation:" + eval.getId()), contains("PR.AA-01"));
+  }
+
+  @Test
+  void unlinkingTheLastControlLeavesTheEvidenceUnassigned() {
+    CatalogControl control = linkable("PR.AA-01");
+    evidence.getControls().add(control);
+
+    EvidenceDto dto = service.unlinkControl(evidence.getId(), control.getId());
+
+    assertTrue(dto.controls().isEmpty());
+    verify(indexService).linksChanged(evidence, control.getId(), true);
+    verify(evidenceRepo, never()).delete(any());
+  }
+
+  @Test
+  void unlinkingAControlThatIsNotLinkedChangesNothing() {
+    CatalogControl control = linkable("PR.AA-01");
+
+    service.unlinkControl(evidence.getId(), control.getId());
+
+    verifyNoInteractions(indexService, auditLog);
+  }
+
+  @Test
+  void linksCannotChangeOnceTheEvaluationIsNotEditable() {
+    CatalogControl control = linkable("PR.AA-01");
+    evidence.getControls().add(control);
+    CatalogControl other = linkable("PR.AA-02");
+
+    for (Evaluation.Status status : CLOSED_FOR_EVIDENCE) {
+      eval.setStatus(status);
+      assertThrows(
+          uy.edu.prisma.domain.exception.InvalidRequestException.class,
+          () -> service.linkControl(evidence.getId(), other.getId()),
+          "vincular en " + status);
+      assertThrows(
+          uy.edu.prisma.domain.exception.InvalidRequestException.class,
+          () -> service.unlinkControl(evidence.getId(), control.getId()),
+          "desvincular en " + status);
+    }
+    assertEquals(1, evidence.getControls().size());
+    verifyNoInteractions(indexService, auditLog);
+  }
+
+  @Test
+  void linksAreRejectedForAnotherOrganization() {
+    CatalogControl control = linkable("PR.AA-01");
+    doThrow(new AccessDeniedException("no"))
+        .when(currentUser)
+        .assertOrganizationAccess(eval.getOrganization().getId());
+
+    assertThrows(
+        AccessDeniedException.class, () -> service.linkControl(evidence.getId(), control.getId()));
+    assertThrows(
+        AccessDeniedException.class,
+        () -> service.unlinkControl(evidence.getId(), control.getId()));
+    assertTrue(evidence.isUnassigned());
+  }
+
+  @Test
+  void aControlFromAnotherCatalogVersionCannotBeLinkedNorUsedToUpload() {
+    CatalogControl foreign = scopedControl(UUID.randomUUID(), "PR.AA-01", "4.2");
+    when(controlRepo.findById(foreign.getId())).thenReturn(Optional.of(foreign));
+    when(evidenceRepo.findById(evidence.getId())).thenReturn(Optional.of(evidence));
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    MockMultipartFile file = new MockMultipartFile("file", "f.txt", "text/plain", new byte[] {9});
+
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> service.linkControl(evidence.getId(), foreign.getId()));
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> service.upload(eval.getId(), foreign.getId(), null, file));
+    assertTrue(evidence.isUnassigned());
+    verifyNoInteractions(s3Client, clamAv);
+  }
+
+  @Test
+  void aControlOutsideTheCommunityProfileCannotBeLinked() {
+    CatalogControl inProfile = linkable("PR.AA-01");
+    CatalogControl outside = linkable("PR.AA-02");
+    eval.setCommunityProfile(
+        CommunityProfile.builder()
+            .id(UUID.randomUUID())
+            .controls(new HashSet<>(Set.of(inProfile)))
+            .build());
+
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> service.linkControl(evidence.getId(), outside.getId()));
+    assertEquals(1, service.linkControl(evidence.getId(), inProfile.getId()).controls().size());
+  }
+
+  @Test
+  void aQuarantinedOrInfectedEvidenceCannotBeLinked() {
+    CatalogControl control = linkable("PR.AA-01");
+
+    for (Evidence.ScanStatus status :
+        List.of(Evidence.ScanStatus.QUARANTINED, Evidence.ScanStatus.INFECTED)) {
+      evidence.setScanStatus(status);
+      assertThrows(
+          ConflictException.class,
+          () -> service.linkControl(evidence.getId(), control.getId()),
+          status.name());
+    }
+    assertTrue(evidence.isUnassigned());
+    verifyNoInteractions(indexService, auditLog);
+
+    evidence.setScanStatus(Evidence.ScanStatus.CLEAN);
+    assertEquals(1, service.linkControl(evidence.getId(), control.getId()).controls().size());
+  }
+
+  @Test
+  void aPendingLinkOfAQuarantinedEvidenceIsListedCannotBeRepeatedAndCanBeRemoved() {
+    CatalogControl control = linkable("PR.AA-01");
+    evidence.setScanStatus(Evidence.ScanStatus.QUARANTINED);
+    evidence.getControls().add(control);
+
+    assertThrows(
+        ConflictException.class, () -> service.linkControl(evidence.getId(), control.getId()));
+    assertTrue(evidence.supportedControls().isEmpty());
+    assertTrue(service.unlinkControl(evidence.getId(), control.getId()).controls().isEmpty());
+  }
+
+  @Test
+  void anUploadThatEndsInQuarantineKeepsTheRequestedControlAsAPendingLink() throws Exception {
+    CatalogControl control = linkable("PR.AA-01");
+    readyToUpload();
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.ERROR, "sin conexión"));
+    MockMultipartFile file = new MockMultipartFile("file", "f.txt", "text/plain", new byte[] {9});
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), control.getId(), null, file);
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    ArgumentCaptor<Evidence> captor = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(captor.capture());
+    Evidence saved = captor.getValue();
+    assertTrue(saved.isLinkedTo(control.getId()));
+    assertTrue(saved.supportedControls().isEmpty());
+
+    // Cuando el antivirus la libera, el vínculo pedido toma efecto sin que nadie lo repita.
+    when(evidenceRepo.findById(saved.getId())).thenReturn(Optional.of(saved));
+    stubObject(new byte[] {9});
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.CLEAN, null));
+    service.rescanQuarantined(saved.getId());
+    assertEquals(Set.of(control), saved.supportedControls());
+  }
+
+  @Test
+  void linkingAnUnknownEvidenceOrControlIsNotFound() {
+    when(evidenceRepo.findById(evidence.getId())).thenReturn(Optional.of(evidence));
+
+    assertThrows(
+        ResourceNotFoundException.class,
+        () -> service.linkControl(UUID.randomUUID(), UUID.randomUUID()));
+    assertThrows(
+        ResourceNotFoundException.class,
+        () -> service.linkControl(evidence.getId(), UUID.randomUUID()));
+  }
+
+  @Test
+  void citationsAreSearchedInTheLinkedAndUnassignedEvidenceAndMarkTheLatter() {
+    UUID controlId = UUID.randomUUID();
+    CatalogControl control = auditControl(controlId);
+    UUID linked = UUID.randomUUID();
+    UUID global = UUID.randomUUID();
+    when(evidenceRepo.findIdsLinkedToControl(eval.getId(), controlId)).thenReturn(List.of(linked));
+    when(evidenceRepo.findUnassignedIds(eval.getId())).thenReturn(List.of(global));
+    when(aiClient.citations(any(), any(), any(), any(), eq(List.of(linked, global))))
+        .thenReturn(
+            List.of(
+                new EvidenceCitationDto(linked, "a.pdf", "p1", "t", 0.9),
+                new EvidenceCitationDto(global, "g.pdf", "p1", "u", 0.8)));
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<EvidenceCitationDto>> merged = ArgumentCaptor.forClass(List.class);
+
+    service.refreshCitations(eval.getId(), controlId);
+
+    verify(citationStore).merge(eq(eval), eq(control), merged.capture());
+    assertFalse(merged.getValue().get(0).unassigned());
+    assertTrue(merged.getValue().get(1).unassigned());
+  }
+
+  // ---- Solo se adjunta a un control en «Cumple» ----
+
+  @Test
+  void uploadToAControlThatIsNotCompliantNeverReachesStorage() {
+    UUID controlId = UUID.randomUUID();
+    CatalogControl control = scopedControl(controlId, "PR.AA-01", "5.0");
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(controlRepo.findById(controlId)).thenReturn(Optional.of(control));
+
+    for (Optional<EvaluationResponse> saved :
+        List.of(Optional.<EvaluationResponse>empty(), Optional.of(answer(false)))) {
+      when(responseRepo.findByEvaluationIdAndControlId(eval.getId(), controlId)).thenReturn(saved);
+      InvalidRequestException ex =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> service.upload(eval.getId(), controlId, null, pdfFile()));
+      assertTrue(ex.getMessage().contains("PR.AA-01"), ex.getMessage());
+    }
+
+    verifyNoInteractions(s3Client, clamAv);
+    verify(evidenceRepo, never()).save(any());
+  }
+
+  @Test
+  void onlyANewLinkRequiresTheControlToBeCompliant() {
+    CatalogControl linked = scopedControl(UUID.randomUUID(), "PR.AA-01", "5.0");
+    CatalogControl other = scopedControl(UUID.randomUUID(), "PR.AA-02", "5.0");
+    evidence.getControls().add(linked);
+    when(evidenceRepo.findById(evidence.getId())).thenReturn(Optional.of(evidence));
+    when(controlRepo.findById(linked.getId())).thenReturn(Optional.of(linked));
+    when(controlRepo.findById(other.getId())).thenReturn(Optional.of(other));
+    when(responseRepo.findByEvaluationIdAndControlId(any(), any()))
+        .thenReturn(Optional.of(answer(false)));
+
+    assertThrows(
+        InvalidRequestException.class, () -> service.linkControl(evidence.getId(), other.getId()));
+    assertFalse(evidence.isLinkedTo(other.getId()));
+    // El vínculo que ya existía se conserva, repetirlo no falla y se puede quitar.
+    service.linkControl(evidence.getId(), linked.getId());
+    assertTrue(evidence.isLinkedTo(linked.getId()));
+    service.unlinkControl(evidence.getId(), linked.getId());
+    assertFalse(evidence.isLinkedTo(linked.getId()));
   }
 }

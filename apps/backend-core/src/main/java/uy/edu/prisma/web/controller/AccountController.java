@@ -10,8 +10,8 @@ import uy.edu.prisma.web.dto.Dto.UpdateProfileDto;
 
 /**
  * Autoservicio sobre la cuenta del usuario autenticado. Sin {@code @PreAuthorize}: cualquier rol
- * puede operar acá, porque la identidad la resuelve el JWT (SecurityConfig ya exige
- * "anyRequest().authenticated()" por defecto), no un rol -- es "mi cuenta", no "una cuenta".
+ * puede operar acá, porque la identidad la resuelve el JWT (SecurityConfig ya exige por defecto un
+ * token de una cuenta habilitada), no un rol -- es "mi cuenta", no "una cuenta".
  */
 @RestController
 @RequestMapping("/api/account")

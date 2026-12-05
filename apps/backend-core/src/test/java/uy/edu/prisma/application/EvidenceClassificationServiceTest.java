@@ -118,7 +118,7 @@ class EvidenceClassificationServiceTest {
 
   @Test
   void anEvidenceThatHasAControlIsNeverClassified() {
-    evidence.setControl(c1);
+    evidence.getControls().add(c1);
 
     service.enqueue(evidence);
 
@@ -257,7 +257,7 @@ class EvidenceClassificationServiceTest {
     assertEquals(auditor, s.getDecidedBy());
     assertNotNull(s.getDecidedAt());
     // D7: solo sugerencia, la evidencia sigue sin control.
-    assertNull(evidence.getControl());
+    assertTrue(evidence.isUnassigned());
     verify(evidenceRepo, never()).save(any());
   }
 
@@ -315,6 +315,16 @@ class EvidenceClassificationServiceTest {
   }
 
   @Test
+  void theSuggestionsOfAnEvidenceThatAlreadyHasAControlAreNotListed() {
+    EvidenceControlSuggestion s = pending();
+    when(suggestionRepo.findByEvaluationIdOrderByEvidenceIdAscRankAsc(eval.getId()))
+        .thenReturn(List.of(s));
+    evidence.getControls().add(c1);
+
+    assertTrue(service.list(eval.getId()).isEmpty());
+  }
+
+  @Test
   void theListCarriesTheControlAndTheScore() {
     EvidenceControlSuggestion s = pending();
     when(suggestionRepo.findByEvaluationIdOrderByEvidenceIdAscRankAsc(eval.getId()))
@@ -369,7 +379,7 @@ class EvidenceClassificationServiceTest {
 
     eval.setStatus(Evaluation.Status.IN_AUDIT);
     Evidence withControl = globalIndexed();
-    withControl.setControl(CatalogControl.builder().id(UUID.randomUUID()).build());
+    withControl.getControls().add(CatalogControl.builder().id(UUID.randomUUID()).build());
     assertThrows(ConflictException.class, () -> service.retry(withControl.getId()));
 
     Evidence queued = globalIndexed();

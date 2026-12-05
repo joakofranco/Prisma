@@ -4,6 +4,7 @@ import java.util.Set;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import uy.edu.prisma.domain.PasswordPolicy;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
@@ -78,6 +79,14 @@ public class AccountService {
     if (!keycloakAdmin.verifyPassword(user.getEmail(), dto.currentPassword())) {
       throw new InvalidRequestException("La contraseña actual no es correcta");
     }
+    // Después de comprobar la actual: si estuviera mal escrita, ese es el error que hay que ver.
+    // El resto de la política lo revisan ChangePasswordDto y, para el historial, Keycloak.
+    if (dto.newPassword().equals(dto.currentPassword())) {
+      throw new InvalidRequestException(PasswordPolicy.SAME_AS_CURRENT_MESSAGE);
+    }
+    if (PasswordPolicy.isSameAsEmail(dto.newPassword(), user.getEmail())) {
+      throw new InvalidRequestException(PasswordPolicy.SAME_AS_EMAIL_MESSAGE);
+    }
     keycloakAdmin.setPermanentPassword(user.getKeycloakId(), dto.newPassword());
     auditLog.record("CHANGE_PASSWORD", "user:" + user.getId(), null);
   }
@@ -106,14 +115,6 @@ public class AccountService {
   }
 
   /**
-   * Quien llega autenticado con un JWT de Keycloak tiene, por definición, una cuenta ahí. Si la
-   * fila local todavía no tiene {@code keycloakId} (caso típico: el administrador sembrado en V4,
-   * cuya cuenta sale del realm-prisma.json y nunca pasó por UserService.create), se completa con el
-   * {@code sub} del token. Sin esto la lista de usuarios lo mostraba "Sin acceso todavía" aunque ya
-   * hubiera ingresado, y el cambio de contraseña fallaba con "tu cuenta todavía no tiene acceso
-   * habilitado". Nunca pisa un {@code keycloakId} ya existente.
-   */
-  /**
    * RF-USR-05 (PRI-240): el primer ingreso de un usuario invitado cierra su invitación (ya creó su
    * contraseña desde el enlace). Desde ahí deja de figurar «Invitación pendiente».
    */
@@ -125,6 +126,16 @@ public class AccountService {
     auditLog.record("ACCEPT_INVITATION", "user:" + user.getId(), null);
   }
 
+  /**
+   * Quien llega autenticado con un JWT de Keycloak tiene, por definición, una cuenta ahí. Si la
+   * fila local todavía no tiene {@code keycloakId} (caso típico: el administrador sembrado en V4,
+   * cuya cuenta sale del realm-prisma.json y nunca pasó por UserService.create), se completa con el
+   * {@code sub} del token. Sin esto la lista de usuarios lo mostraba "Sin acceso todavía" aunque ya
+   * hubiera ingresado, y el cambio de contraseña fallaba con "tu cuenta todavía no tiene acceso
+   * habilitado". A una ficha sin vincular solo se llega con el correo verificado y estando
+   * habilitada (ver CurrentUserService.userFor); desde que se vincula, manda la cuenta. Nunca pisa
+   * un {@code keycloakId} ya existente.
+   */
   private void linkKeycloakAccountIfMissing(User user) {
     if (user.getKeycloakId() != null) {
       return;

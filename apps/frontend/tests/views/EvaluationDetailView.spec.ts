@@ -118,6 +118,34 @@ describe('EvaluationDetailView: filtro por función (RF-VIZ-05)', () => {
     communityProfilesService.getAll.mockResolvedValue({ data: [] });
   });
 
+  it('con perfil muestra «No exigido» sin brecha y explica el objetivo', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: {
+        id: 'eval-1',
+        name: 'E',
+        status: 'IN_PROGRESS',
+        catalogVersion: '5.0',
+        communityProfileId: 'p1',
+        communityProfileName: 'Básico',
+        organizationName: 'Org',
+      },
+    });
+    evaluationsService.getResults.mockResolvedValue({
+      data: [
+        result('gv', 'Gobernar', 's1'),
+        { ...result('gv', 'Gobernar', 's2'), targetLevel: null, gap: null },
+      ],
+    });
+    const wrapper = await mountView();
+
+    await chooseFunction('Gobernar');
+
+    expect(wrapper.text()).toContain('1/4 (Objetivo: 2)');
+    expect(wrapper.text()).toContain('1/4 (No exigido)');
+    expect(wrapper.text().match(/Brecha: /g)).toHaveLength(1);
+    expect(wrapper.get('[data-testid="target-note"]').text()).toContain('no exigidas: 1');
+  });
+
   it('sin filtro muestra todas las funciones', async () => {
     const wrapper = await mountView();
 
@@ -725,5 +753,46 @@ describe('EvaluationDetailView: aviso al enviar a auditoría con controles sin r
 
     expect(dialogText()).not.toContain('Hay controles sin responder');
     expect(evaluationsService.updateStatus).toHaveBeenCalledWith('eval-1', 'IN_PROGRESS');
+  });
+});
+
+describe('EvaluationDetailView: cambiar el perfil por rol', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+    evaluationsService.getById.mockResolvedValue({
+      data: {
+        id: 'eval-1',
+        name: 'E',
+        status: 'DRAFT',
+        catalogVersion: '5.0',
+        communityProfileId: null,
+        organizationName: 'Org',
+      },
+    });
+    evaluationsService.getResponses.mockResolvedValue({ data: [] });
+    evaluationsService.getDeletable.mockResolvedValue({ data: [] });
+    evaluationsService.getResults.mockResolvedValue({ data: [] });
+    catalogService.getByVersion.mockResolvedValue({ data: { functions: [] } });
+    communityProfilesService.getAll.mockResolvedValue({ data: [] });
+    auditService.getObservations.mockResolvedValue({ data: [] });
+  });
+
+  afterEach(() => {
+    authState.roles = null;
+  });
+
+  it.each([
+    ['PRISMA_ADMIN', true],
+    ['ORG_RESPONSIBLE', true],
+    ['INTERNAL_EVALUATOR', true],
+    ['AUDITOR', false],
+    ['VIEWER', false],
+  ])('%s: sin comenzar, se ofrece «Cambiar perfil» %s', async (role, offered) => {
+    authState.roles = [role];
+    const wrapper = await mountView();
+
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Cambiar perfil')).toBe(offered);
   });
 });

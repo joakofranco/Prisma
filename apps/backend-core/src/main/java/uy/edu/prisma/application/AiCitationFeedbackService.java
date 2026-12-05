@@ -64,6 +64,7 @@ public class AiCitationFeedbackService {
             .findById(batch.evaluationId())
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", batch.evaluationId()));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     if (eval.getStatus() != Evaluation.Status.IN_AUDIT) {
       throw new ConflictException(
           "Solo se pueden evaluar citas mientras la evaluación está en auditoría (estado actual: "

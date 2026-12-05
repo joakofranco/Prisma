@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ accessToken: null }) }));
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ getAccessToken: () => null }) }));
 
 import EnvironmentBanner from '@/components/layout/EnvironmentBanner.vue';
 import { useAppInfoStore } from '@/stores/appInfo';

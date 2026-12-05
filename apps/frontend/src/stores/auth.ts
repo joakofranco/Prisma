@@ -39,10 +39,13 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuditor = computed(() => roles.value.includes('AUDITOR'));
   const isEvaluator = computed(() => roles.value.includes('INTERNAL_EVALUATOR'));
 
-  const accessToken = computed(() => {
+  // Es una función y no un computed a propósito: keycloak-js renueva `token` sin que Vue se
+  // entere, así que un computed quedaría fijo en el primer token y la API respondería 401 al
+  // vencer ese.
+  function getAccessToken(): string | null {
     if (!keycloakReady.value) return null;
     return getKeycloak()?.token || null;
-  });
+  }
 
   async function init() {
     loading.value = true;
@@ -79,17 +82,22 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function logout() {
+  // El próximo ingreso vuelve a registrarse como LOGIN.
+  function forgetLogin() {
+    sessionStorage.removeItem(SESSION_LOGGED_KEY);
+  }
+
+  async function logout(event: 'LOGOUT' | 'SESSION_TIMEOUT' = 'LOGOUT') {
     if (loggingOut) return;
     loggingOut = true;
     try {
       // Con await: si no se espera, el redirect de logoutKeycloak() (navegación de página
       // completa) puede cortar la request antes de que llegue al backend.
-      await accountService.recordSessionEvent('LOGOUT');
+      await accountService.recordSessionEvent(event);
     } catch (err) {
       console.error('Error recording logout event:', err);
     }
-    sessionStorage.removeItem(SESSION_LOGGED_KEY);
+    forgetLogin();
     stopTokenRefresh();
     user.value = null;
     isAuthenticated.value = false;
@@ -117,9 +125,12 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function refreshToken(): Promise<boolean> {
+  // Renueva el token si le quedan menos de `minValidity` segundos; con -1 lo renueva siempre.
+  // Devuelve true solo si se emitió un token nuevo: false es "no hacía falta" o "falló", salvo
+  // con -1, donde false siempre es que falló.
+  async function refreshToken(minValidity = 30): Promise<boolean> {
     try {
-      const refreshed = await updateToken(30);
+      const refreshed = await updateToken(minValidity);
       if (refreshed) {
         await loadUser();
       }
@@ -157,10 +168,11 @@ export const useAuthStore = defineStore('auth', () => {
     isAdmin,
     isAuditor,
     isEvaluator,
-    accessToken,
+    getAccessToken,
     init,
     login,
     logout,
+    forgetLogin,
     loadUser,
     refreshToken,
     patchProfile,

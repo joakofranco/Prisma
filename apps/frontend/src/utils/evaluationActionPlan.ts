@@ -1,4 +1,6 @@
 import type { EvaluationStatus } from '@/types';
+import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
+import { selfAssessmentLockedReason } from '@/utils/evaluationRules';
 
 /**
  * Plan de acciones del detalle de una evaluación: qué le toca hacer al usuario según el estado de
@@ -60,6 +62,8 @@ export interface SecondaryAction {
   to?: string;
   status?: EvaluationStatus;
   disabled?: boolean;
+  /** Por qué el estado impide la acción (solo cuando está deshabilitada). */
+  disabledReason?: string;
 }
 
 /** Tarjeta grande de «Documentación y revisión» (Evidencias / Observaciones del auditor). */
@@ -89,6 +93,8 @@ export interface ActionPlan {
   primary: PrimaryAction[];
   /** Cartel que reemplaza a los botones cuando no hay nada para hacer. */
   waitingLabel: string | null;
+  /** Aviso de un impedimento propio del usuario (hoy, el conflicto de interés para auditar). */
+  notice?: string;
   tools: ToolTile[];
   secondary: SecondaryAction[];
 }
@@ -97,6 +103,8 @@ export interface PlanContext {
   status: EvaluationStatus;
   evaluationId: string;
   hasRole: (...roles: PlanRole[]) => boolean;
+  /** El servidor dice que el usuario no puede auditarla (es responsable de la organización). */
+  auditConflict?: boolean;
   /** El servidor dice que la evaluación no tiene datos y el rol puede borrarla. */
   canDelete: boolean;
   /** Es usuario de la organización y el estado permite ver las observaciones del auditor. */
@@ -136,8 +144,10 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
 
   const isOrgActor = has('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'INTERNAL_EVALUATOR');
   const canRespond = has('PRISMA_ADMIN', 'INTERNAL_EVALUATOR');
-  const canAudit = has('PRISMA_ADMIN', 'AUDITOR');
+  const canAudit = has('PRISMA_ADMIN', 'AUDITOR') && !ctx.auditConflict;
   const canManage = has('PRISMA_ADMIN', 'ORG_RESPONSIBLE');
+  /** Entra al cuestionario sin responder: evidencia, marcas y comentarios propios. */
+  const readsQuestionnaire = has('ORG_RESPONSIBLE') && !canRespond;
 
   // ---- Acciones principales -------------------------------------------------------------------
   const primary: PrimaryAction[] = [];
@@ -286,7 +296,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       } else if (yours) {
         title = 'El evaluador responde; vos enviás a auditoría';
         text =
-          'El evaluador interno carga las respuestas. Cuando estén completas, enviá la evaluación a auditoría. No podés responder controles.';
+          'El evaluador interno carga las respuestas. Cuando estén completas, enviá la evaluación a auditoría. En «Cuestionario» podés adjuntar evidencia, marcar controles y comentar. No podés responder controles.';
       } else {
         title = 'La organización está respondiendo';
         text = 'Todavía no fue enviada a auditoría. No hace falta que hagas nada por ahora.';
@@ -374,6 +384,16 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       kind: 'route',
       to: `/evaluations/${id}/respond`,
       disabled: !RESPONDABLE.includes(status),
+      disabledReason: RESPONDABLE.includes(status) ? undefined : selfAssessmentLockedReason(status),
+    });
+  if (readsQuestionnaire)
+    secondary.push({
+      key: 'questionnaire',
+      label: 'Cuestionario',
+      icon: 'pencil',
+      kind: 'route',
+      to: `/evaluations/${id}/respond`,
+      disabled: status === 'ARCHIVED',
     });
   if (canAudit && status !== 'IN_AUDIT')
     secondary.push({
@@ -383,6 +403,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
       kind: 'route',
       to: `/audit/${id}`,
       disabled: status === 'ARCHIVED',
+      disabledReason: status === 'ARCHIVED' ? selfAssessmentLockedReason(status) : undefined,
     });
   if (status !== 'DRAFT' && status !== 'ARCHIVED' && status !== 'APPROVED')
     secondary.push({
@@ -470,6 +491,7 @@ export function buildActionPlan(ctx: PlanContext): ActionPlan {
   return {
     tone: PANEL_TONE[status],
     turn,
+    notice: ctx.auditConflict ? AUDIT_CONFLICT_REASON : undefined,
     eyebrow,
     title,
     text,

@@ -33,7 +33,7 @@ class UserEmailValidationTest {
 
   private static Set<ConstraintViolation<CreateUserDto>> validate(String email) {
     return validator.validate(
-        new CreateUserDto(email, "Ana", "Perez", null, Set.of("VIEWER"), "Passw0rd!"));
+        new CreateUserDto(email, "Ana", "Perez", null, Set.of("VIEWER"), "Passw0rd!Larga"));
   }
 
   @ParameterizedTest
@@ -73,7 +73,7 @@ class UserEmailValidationTest {
   @Test
   void trimsSurroundingWhitespace() {
     CreateUserDto dto =
-        new CreateUserDto("  ana@prisma.local ", "Ana", "Perez", null, Set.of(), "Passw0rd!");
+        new CreateUserDto("  ana@prisma.local ", "Ana", "Perez", null, Set.of(), "Passw0rd!Larga");
     assertEquals("ana@prisma.local", dto.email());
     assertTrue(validator.validate(dto).isEmpty());
   }

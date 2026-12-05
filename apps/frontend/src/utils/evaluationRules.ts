@@ -22,6 +22,20 @@ export function isSelfAssessmentEditable(status: Status): boolean {
   return !status || SELF_ASSESSMENT_EDITABLE.includes(status);
 }
 
+/**
+ * El Responsable de Organización abre el cuestionario con las respuestas y los comentarios del
+ * evaluador en solo lectura: adjunta evidencia, marca para revisar y deja comentarios propios. Quien
+ * además es administrador o evaluador conserva la escritura (mismos roles que
+ * `EvaluationSaveController`).
+ */
+export function hasReadOnlyAnswers(roles: readonly string[]): boolean {
+  return (
+    roles.includes('ORG_RESPONSIBLE') &&
+    !roles.includes('PRISMA_ADMIN') &&
+    !roles.includes('INTERNAL_EVALUATOR')
+  );
+}
+
 /** «Marcar para revisar» un control: mientras se responde y durante la auditoría. */
 export function canFlagControls(status: Status): boolean {
   return !status || SELF_ASSESSMENT_EDITABLE.includes(status) || status === 'IN_AUDIT';

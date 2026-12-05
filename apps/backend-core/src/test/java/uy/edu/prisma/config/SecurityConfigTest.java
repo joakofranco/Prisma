@@ -1,53 +1,100 @@
 package uy.edu.prisma.config;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import uy.edu.prisma.application.CurrentUserService;
+import uy.edu.prisma.domain.entity.User;
+import uy.edu.prisma.domain.entity.UserRole;
 
 class SecurityConfigTest {
 
   private final SecurityConfig config = new SecurityConfig();
+  private final CurrentUserService currentUser = mock(CurrentUserService.class);
 
   private Jwt jwt(Map<String, Object> claims) {
     return Jwt.withTokenValue("t").header("alg", "none").claims(c -> c.putAll(claims)).build();
   }
 
   private Collection<GrantedAuthority> authorities(Jwt token) {
-    JwtAuthenticationConverter converter = config.jwtAuthenticationConverter();
+    JwtAuthenticationConverter converter = config.jwtAuthenticationConverter(currentUser);
     assertNotNull(converter);
     return converter.convert(token).getAuthorities();
   }
 
-  @Test
-  void convertsRealmRolesToAuthorities() {
-    Jwt token = jwt(Map.of("realm_access", Map.of("roles", List.of("PRISMA_ADMIN", "AUDITOR"))));
+  private void storedRecord(boolean enabled, UserRole... roles) {
+    User user = User.builder().enabled(enabled).roles(Set.copyOf(Arrays.asList(roles))).build();
+    when(currentUser.userFor(any())).thenReturn(Optional.of(user));
+  }
 
-    Collection<GrantedAuthority> auths = authorities(token);
+  private static Jwt withRoles(Jwt.Builder builder, String... roles) {
+    return builder.claim("realm_access", Map.of("roles", List.of(roles))).build();
+  }
 
-    assertTrue(auths.stream().anyMatch(a -> a.getAuthority().equals("ROLE_PRISMA_ADMIN")));
-    assertTrue(auths.stream().anyMatch(a -> a.getAuthority().equals("ROLE_AUDITOR")));
+  private Jwt tokenWithRoles(String... roles) {
+    return withRoles(Jwt.withTokenValue("t").header("alg", "none"), roles);
+  }
+
+  private Set<String> names(Jwt token) {
+    return authorities(token).stream()
+        .map(GrantedAuthority::getAuthority)
+        .collect(Collectors.toSet());
   }
 
   @Test
-  void missingRealmAccessYieldsNoAuthorities() {
-    Jwt token = jwt(Map.of("scope", "openid"));
+  void grantsOnlyTheRolesThatAreInTheTokenAndStored() {
+    storedRecord(true, UserRole.PRISMA_ADMIN, UserRole.VIEWER);
 
-    assertTrue(authorities(token).isEmpty());
+    assertEquals(
+        Set.of(StoredAccountAuthorities.ACTIVE_ACCOUNT, "ROLE_PRISMA_ADMIN"),
+        names(tokenWithRoles("PRISMA_ADMIN", "AUDITOR", "offline_access")));
+  }
+
+  @Test
+  void aDisabledRecordGetsNoRoles() {
+    storedRecord(false, UserRole.PRISMA_ADMIN);
+
+    assertEquals(
+        Set.of(StoredAccountAuthorities.DISABLED_ACCOUNT), names(tokenWithRoles("PRISMA_ADMIN")));
+  }
+
+  @Test
+  void aTokenWithoutARecordGetsNothing() {
+    when(currentUser.userFor(any())).thenReturn(Optional.empty());
+
+    assertTrue(names(tokenWithRoles("PRISMA_ADMIN")).isEmpty());
+  }
+
+  @Test
+  void missingRealmAccessYieldsNoRoles() {
+    storedRecord(true, UserRole.PRISMA_ADMIN);
+
+    assertEquals(
+        Set.of(StoredAccountAuthorities.ACTIVE_ACCOUNT), names(jwt(Map.of("scope", "openid"))));
   }
 
   @Test
   void nonIterableRolesAreIgnored() {
-    Jwt token = jwt(Map.of("realm_access", Map.of("roles", "PRISMA_ADMIN")));
+    storedRecord(true, UserRole.PRISMA_ADMIN);
 
-    assertTrue(authorities(token).isEmpty());
+    assertEquals(
+        Set.of(StoredAccountAuthorities.ACTIVE_ACCOUNT),
+        names(jwt(Map.of("realm_access", Map.of("roles", "PRISMA_ADMIN")))));
   }
 
   // ---- trustedIssuerValidator: con KC_HOSTNAME dinamico el claim "iss" varia segun el host

@@ -4,8 +4,8 @@ import secrets
 import string
 import sys
 
-from prisma_api import (ORG, PREFIJO, RESPONSABLE, USUARIO_DOMINIO, USUARIO_PREFIJO, ErrorApi, api, letras, paginar,
-                        token_admin, token_password)
+from prisma_api import (ORG, PREFIJO, RESPONSABLE, USUARIO_DOMINIO, USUARIO_PREFIJO, ErrorApi, aceptar_terminos, api,
+                        letras, paginar, token_admin, token_password)
 from summary import leer_props
 
 DATOS = "/perf/data/datos.properties"
@@ -42,11 +42,23 @@ def asegurar_usuario(token, existentes, email, apellido, roles, org_id, clave):
     }
     actual = existentes.get(email)
     if actual:
-        api("PUT", f"/api/users/{actual['id']}", token, cuerpo)
+        fijar_usuario(token, actual["id"], cuerpo)
         return actual["id"], False
-    creado = api("POST", "/api/users", token, cuerpo)["id"]
-    api("PUT", f"/api/users/{creado}", token, cuerpo)
+    # El alta deja la clave como temporal y el PUT la deja permanente. Van distintas porque la
+    # política del realm no permite volver a fijar la misma (historial).
+    creado = api("POST", "/api/users", token, {**cuerpo, "password": clave_nueva()})["id"]
+    fijar_usuario(token, creado, cuerpo)
     return creado, True
+
+
+def fijar_usuario(token, usuario_id, cuerpo):
+    try:
+        api("PUT", f"/api/users/{usuario_id}", token, cuerpo)
+    except ErrorApi as e:
+        if e.estado != 400 or "últimas 5" not in str(e.cuerpo):
+            raise
+        # Ya tiene esa clave (corrida anterior): se actualiza el resto sin tocarla.
+        api("PUT", f"/api/users/{usuario_id}", token, {k: v for k, v in cuerpo.items() if k != "password"})
 
 
 def asegurar_evaluacion(token, existentes, nombre, org_id, version):
@@ -129,8 +141,11 @@ def main():
         print(f"Evaluación {nombre} lista para reportes PDF (estado APPROVED)")
     aprobada = aprobadas[0]
 
-    token_password(f"{USUARIO_PREFIJO}01@{USUARIO_DOMINIO}", clave)
-    print("Inicio de sesión de un usuario PERF- verificado")
+    # Sin aceptar los términos la API rechaza todo: la aceptan las cuentas PERF-, que crea este script.
+    cuentas = [RESPONSABLE] + [f"{USUARIO_PREFIJO}{i:02d}@{USUARIO_DOMINIO}" for i in range(1, CANTIDAD + 1)]
+    for email in cuentas:
+        aceptar_terminos(token_password(email, clave))
+    print(f"Inicio de sesión verificado y términos aceptados en {len(cuentas)} usuarios PERF-")
 
     salida = [
         f"total_usuarios={CANTIDAD}",

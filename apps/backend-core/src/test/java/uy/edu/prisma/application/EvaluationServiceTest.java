@@ -332,7 +332,7 @@ class EvaluationServiceTest {
     CommunityProfile profile =
         CommunityProfile.builder().id(profileId).name("PYME").catalogVersion("5.0").build();
     when(orgRepo.findById(org.getId())).thenReturn(Optional.of(org));
-    when(profileRepo.findById(profileId)).thenReturn(Optional.of(profile));
+    when(profileRepo.findByIdForUse(profileId)).thenReturn(Optional.of(profile));
     when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
 
     CreateEvaluationDto dto = new CreateEvaluationDto("Nueva", org.getId(), "5.0", profileId);
@@ -348,7 +348,7 @@ class EvaluationServiceTest {
     CommunityProfile profile =
         CommunityProfile.builder().id(profileId).name("Otra Version").catalogVersion("4.0").build();
     when(orgRepo.findById(org.getId())).thenReturn(Optional.of(org));
-    when(profileRepo.findById(profileId)).thenReturn(Optional.of(profile));
+    when(profileRepo.findByIdForUse(profileId)).thenReturn(Optional.of(profile));
 
     CreateEvaluationDto dto = new CreateEvaluationDto("Nueva", org.getId(), "5.0", profileId);
 
@@ -512,6 +512,44 @@ class EvaluationServiceTest {
   }
 
   @Test
+  void approvingLocksTheRowOfTheProfileBeforeChangingTheStatus() {
+    CommunityProfile profile = CommunityProfile.builder().id(UUID.randomUUID()).build();
+    eval.setCommunityProfile(profile);
+    eval.setStatus(Evaluation.Status.IN_AUDIT);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(profileRepo.findByIdForUse(profile.getId()))
+        .thenAnswer(
+            inv -> {
+              assertEquals(Evaluation.Status.IN_AUDIT, eval.getStatus());
+              return Optional.of(profile);
+            });
+
+    service.updateStatus(eval.getId(), "APPROVED");
+
+    verify(profileRepo).findByIdForUse(profile.getId());
+  }
+
+  @Test
+  void anApprovedEvaluationCannotBeReopenedNorChangeItsProfile() {
+    eval.setStatus(Evaluation.Status.APPROVED);
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+
+    for (Evaluation.Status target : Evaluation.Status.values()) {
+      if (target != Evaluation.Status.ARCHIVED) {
+        assertThrows(
+            uy.edu.prisma.domain.exception.InvalidRequestException.class,
+            () -> service.updateStatus(eval.getId(), target.name()),
+            target.name());
+      }
+    }
+    assertThrows(
+        uy.edu.prisma.domain.exception.InvalidRequestException.class,
+        () -> service.changeProfile(eval.getId(), null));
+    verify(evalRepo, never()).save(any());
+  }
+
+  @Test
   void updateStatusDoesNotSealWhenNotApproving() {
     when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
     when(evalRepo.save(any(Evaluation.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -565,7 +603,7 @@ class EvaluationServiceTest {
     CommunityProfile p = profile(eval.getCatalogVersion());
     when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
     when(evalRepo.countResponses(id)).thenReturn(0L);
-    when(profileRepo.findById(p.getId())).thenReturn(Optional.of(p));
+    when(profileRepo.findByIdForUse(p.getId())).thenReturn(Optional.of(p));
     when(evalRepo.save(eval)).thenReturn(eval);
 
     service.changeProfile(id, p.getId());
@@ -587,7 +625,7 @@ class EvaluationServiceTest {
     service.changeProfile(id, null);
 
     assertNull(eval.getCommunityProfile());
-    verify(profileRepo, never()).findById(any());
+    verify(profileRepo, never()).findByIdForUse(any());
   }
 
   @Test
@@ -620,7 +658,7 @@ class EvaluationServiceTest {
     CommunityProfile other = profile("9.9");
     when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
     when(evalRepo.countResponses(id)).thenReturn(0L);
-    when(profileRepo.findById(other.getId())).thenReturn(Optional.of(other));
+    when(profileRepo.findByIdForUse(other.getId())).thenReturn(Optional.of(other));
 
     assertThrows(
         uy.edu.prisma.domain.exception.InvalidRequestException.class,
@@ -675,6 +713,21 @@ class EvaluationServiceTest {
     when(evalRepo.countAuditObservations(id)).thenReturn(0L);
     when(evalRepo.countMaturityResults(id)).thenReturn(4L);
     assertThrows(uy.edu.prisma.domain.exception.ConflictException.class, () -> service.delete(id));
+    verify(evalRepo, never()).deleteById(any());
+  }
+
+  @Test
+  void deletingCannotTakeAwayCommentsTheUserCannotModify() {
+    UUID id = UUID.randomUUID();
+    when(evalRepo.findById(id)).thenReturn(Optional.of(eval));
+    when(currentUser.isPrismaAdmin()).thenReturn(false);
+    when(evalRepo.findIdsWithCommentsOfOthers(eq(List.of(id)), any())).thenReturn(List.of(id));
+
+    var ex =
+        assertThrows(
+            uy.edu.prisma.domain.exception.ConflictException.class, () -> service.delete(id));
+
+    assertTrue(ex.getMessage().contains("comentarios"), ex.getMessage());
     verify(evalRepo, never()).deleteById(any());
   }
 
@@ -806,134 +859,6 @@ class EvaluationServiceTest {
   }
 
   @Test
-  void saveResponseCreatesNewResponse() {
-    CatalogControl control = CatalogControl.builder().id(UUID.randomUUID()).build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(control.getId())).thenReturn(Optional.of(control));
-    when(respRepo.findByEvaluationIdAndControlId(eval.getId(), control.getId()))
-        .thenReturn(Optional.empty());
-    when(respRepo.save(any(EvaluationResponse.class))).thenAnswer(inv -> inv.getArgument(0));
-
-    SaveResponseDto dto = new SaveResponseDto(control.getId(), true, "nota");
-    EvaluationResponseDto result = service.saveResponse(eval.getId(), dto);
-
-    assertEquals(true, result.compliant());
-    assertEquals("nota", result.observations());
-    assertEquals(control.getId(), result.controlId());
-    verify(respRepo, times(1)).save(any(EvaluationResponse.class));
-  }
-
-  @Test
-  void saveResponseUpdatesExisting() {
-    CatalogControl control = CatalogControl.builder().id(UUID.randomUUID()).build();
-    EvaluationResponse existing =
-        EvaluationResponse.builder()
-            .id(UUID.randomUUID())
-            .evaluation(eval)
-            .control(control)
-            .compliant(false)
-            .build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(control.getId())).thenReturn(Optional.of(control));
-    when(respRepo.findByEvaluationIdAndControlId(eval.getId(), control.getId()))
-        .thenReturn(Optional.of(existing));
-    when(respRepo.save(any(EvaluationResponse.class))).thenAnswer(inv -> inv.getArgument(0));
-
-    SaveResponseDto dto = new SaveResponseDto(control.getId(), true, null);
-    EvaluationResponseDto result = service.saveResponse(eval.getId(), dto);
-
-    assertEquals(true, result.compliant());
-    assertNull(result.observations());
-  }
-
-  @Test
-  void saveSubcategoryCommentCreatesNew() {
-    CatalogSubcategory sub = CatalogSubcategory.builder().id(UUID.randomUUID()).build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(subcategoryRepo.findById(sub.getId())).thenReturn(Optional.of(sub));
-    when(subcatCommentRepo.findByEvaluationIdAndSubcategoryId(eval.getId(), sub.getId()))
-        .thenReturn(Optional.empty());
-    when(subcatCommentRepo.save(any(EvaluationSubcategoryComment.class)))
-        .thenAnswer(inv -> inv.getArgument(0));
-
-    SubcategoryCommentDto result =
-        service.saveSubcategoryComment(
-            eval.getId(), sub.getId(), new SaveSubcategoryCommentDto("  nota  "));
-
-    assertEquals("nota", result.comment());
-    assertEquals(sub.getId(), result.subcategoryId());
-    verify(subcatCommentRepo, times(1)).save(any(EvaluationSubcategoryComment.class));
-  }
-
-  @Test
-  void saveSubcategoryCommentUpdatesExisting() {
-    CatalogSubcategory sub = CatalogSubcategory.builder().id(UUID.randomUUID()).build();
-    EvaluationSubcategoryComment existing =
-        EvaluationSubcategoryComment.builder()
-            .id(UUID.randomUUID())
-            .evaluation(eval)
-            .subcategory(sub)
-            .comment("viejo")
-            .build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(subcategoryRepo.findById(sub.getId())).thenReturn(Optional.of(sub));
-    when(subcatCommentRepo.findByEvaluationIdAndSubcategoryId(eval.getId(), sub.getId()))
-        .thenReturn(Optional.of(existing));
-    when(subcatCommentRepo.save(any(EvaluationSubcategoryComment.class)))
-        .thenAnswer(inv -> inv.getArgument(0));
-
-    SubcategoryCommentDto result =
-        service.saveSubcategoryComment(
-            eval.getId(), sub.getId(), new SaveSubcategoryCommentDto("nuevo"));
-
-    assertEquals("nuevo", result.comment());
-    assertEquals("nuevo", existing.getComment());
-  }
-
-  @Test
-  void saveSubcategoryCommentBlankDeletesExisting() {
-    CatalogSubcategory sub = CatalogSubcategory.builder().id(UUID.randomUUID()).build();
-    EvaluationSubcategoryComment existing =
-        EvaluationSubcategoryComment.builder().id(UUID.randomUUID()).comment("viejo").build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(subcategoryRepo.findById(sub.getId())).thenReturn(Optional.of(sub));
-    when(subcatCommentRepo.findByEvaluationIdAndSubcategoryId(eval.getId(), sub.getId()))
-        .thenReturn(Optional.of(existing));
-
-    SubcategoryCommentDto result =
-        service.saveSubcategoryComment(
-            eval.getId(), sub.getId(), new SaveSubcategoryCommentDto("   "));
-
-    assertNull(result.comment());
-    verify(subcatCommentRepo).delete(existing);
-    verify(subcatCommentRepo, never()).save(any());
-  }
-
-  @Test
-  void saveSubcategoryCommentRejectedWhenEvaluationNotEditable() {
-    eval.setStatus(Evaluation.Status.APPROVED);
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-
-    UUID subId = UUID.randomUUID();
-    SaveSubcategoryCommentDto dto = new SaveSubcategoryCommentDto("x");
-    assertThrows(
-        RuntimeException.class, () -> service.saveSubcategoryComment(eval.getId(), subId, dto));
-    verify(subcatCommentRepo, never()).save(any());
-  }
-
-  @Test
-  void saveSubcategoryCommentRejectedWhenOrganizationAccessDenied() {
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    doThrow(new RuntimeException("403")).when(currentUser).assertOrganizationAccess(any());
-
-    UUID subId = UUID.randomUUID();
-    SaveSubcategoryCommentDto dto = new SaveSubcategoryCommentDto("x");
-    assertThrows(
-        RuntimeException.class, () -> service.saveSubcategoryComment(eval.getId(), subId, dto));
-    verify(subcatCommentRepo, never()).save(any());
-  }
-
-  @Test
   void getSubcategoryCommentsReturnsSavedOnes() {
     CatalogSubcategory sub = CatalogSubcategory.builder().id(UUID.randomUUID()).build();
     EvaluationSubcategoryComment c =
@@ -951,106 +876,29 @@ class EvaluationServiceTest {
     assertEquals(1, result.size());
     assertEquals("hola", result.get(0).comment());
     assertEquals(sub.getId(), result.get(0).subcategoryId());
+    assertNull(result.get(0).updatedBy());
+    assertNull(result.get(0).updatedByName());
   }
 
   @Test
-  void saveResponseThrowsWhenEvaluationMissing() {
-    UUID evalId = UUID.randomUUID();
-    when(evalRepo.findById(evalId)).thenReturn(Optional.empty());
-
-    SaveResponseDto dto = new SaveResponseDto(UUID.randomUUID(), true, null);
-
-    assertThrows(RuntimeException.class, () -> service.saveResponse(evalId, dto));
-  }
-
-  @Test
-  void saveResponseThrowsWhenControlMissing() {
-    UUID controlId = UUID.randomUUID();
+  void getSubcategoryCommentsNamesTheAuthor() {
+    User author =
+        User.builder().id(UUID.randomUUID()).firstName("Elena").lastName("Evaluadora").build();
+    EvaluationSubcategoryComment c =
+        EvaluationSubcategoryComment.builder()
+            .id(UUID.randomUUID())
+            .evaluation(eval)
+            .subcategory(CatalogSubcategory.builder().id(UUID.randomUUID()).build())
+            .comment("hola")
+            .updatedBy(author)
+            .build();
     when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(controlId)).thenReturn(Optional.empty());
+    when(subcatCommentRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(c));
 
-    SaveResponseDto dto = new SaveResponseDto(controlId, true, null);
+    SubcategoryCommentDto dto = service.getSubcategoryComments(eval.getId()).get(0);
 
-    assertThrows(RuntimeException.class, () -> service.saveResponse(eval.getId(), dto));
-  }
-
-  @Test
-  void saveResponseThrowsWhenControlOutsideCommunityProfile() {
-    CatalogControl inProfile = CatalogControl.builder().id(UUID.randomUUID()).code("IN").build();
-    CatalogControl outsideProfile =
-        CatalogControl.builder().id(UUID.randomUUID()).code("OUT").build();
-    CommunityProfile profile =
-        CommunityProfile.builder().id(UUID.randomUUID()).controls(Set.of(inProfile)).build();
-    eval.setCommunityProfile(profile);
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(outsideProfile.getId())).thenReturn(Optional.of(outsideProfile));
-
-    SaveResponseDto dto = new SaveResponseDto(outsideProfile.getId(), true, null);
-
-    assertThrows(RuntimeException.class, () -> service.saveResponse(eval.getId(), dto));
-    verify(respRepo, never()).save(any());
-  }
-
-  @Test
-  void saveResponseAllowsControlInsideCommunityProfile() {
-    CatalogControl inProfile = CatalogControl.builder().id(UUID.randomUUID()).code("IN").build();
-    CommunityProfile profile =
-        CommunityProfile.builder().id(UUID.randomUUID()).controls(Set.of(inProfile)).build();
-    eval.setCommunityProfile(profile);
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(inProfile.getId())).thenReturn(Optional.of(inProfile));
-    when(respRepo.findByEvaluationIdAndControlId(eval.getId(), inProfile.getId()))
-        .thenReturn(Optional.empty());
-    when(respRepo.save(any(EvaluationResponse.class))).thenAnswer(inv -> inv.getArgument(0));
-
-    SaveResponseDto dto = new SaveResponseDto(inProfile.getId(), true, null);
-    EvaluationResponseDto result = service.saveResponse(eval.getId(), dto);
-
-    assertEquals(true, result.compliant());
-  }
-
-  @Test
-  void saveResponseRejectsEditingAnArchivedEvaluation() {
-    eval.setStatus(Evaluation.Status.ARCHIVED);
-    CatalogControl control = CatalogControl.builder().id(UUID.randomUUID()).build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-
-    SaveResponseDto dto = new SaveResponseDto(control.getId(), false, "post-archive");
-
-    assertThrows(
-        uy.edu.prisma.domain.exception.InvalidRequestException.class,
-        () -> service.saveResponse(eval.getId(), dto));
-    verify(respRepo, never()).save(any());
-  }
-
-  @Test
-  void saveResponseRejectsEditingAnApprovedEvaluation() {
-    eval.setStatus(Evaluation.Status.APPROVED);
-    CatalogControl control = CatalogControl.builder().id(UUID.randomUUID()).build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-
-    SaveResponseDto dto = new SaveResponseDto(control.getId(), true, null);
-
-    assertThrows(
-        uy.edu.prisma.domain.exception.InvalidRequestException.class,
-        () -> service.saveResponse(eval.getId(), dto));
-    verify(respRepo, never()).save(any());
-  }
-
-  @Test
-  void saveResponseAllowsEditingAReturnedEvaluation() {
-    eval.setStatus(Evaluation.Status.RETURNED);
-    CatalogControl control = CatalogControl.builder().id(UUID.randomUUID()).build();
-    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
-    when(controlRepo.findById(control.getId())).thenReturn(Optional.of(control));
-    when(respRepo.findByEvaluationIdAndControlId(eval.getId(), control.getId()))
-        .thenReturn(Optional.empty());
-    when(respRepo.save(any(EvaluationResponse.class))).thenAnswer(inv -> inv.getArgument(0));
-
-    SaveResponseDto dto = new SaveResponseDto(control.getId(), true, "corregido");
-    EvaluationResponseDto result = service.saveResponse(eval.getId(), dto);
-
-    assertEquals(true, result.compliant());
+    assertEquals(author.getId(), dto.updatedBy());
+    assertEquals("Elena Evaluadora", dto.updatedByName());
   }
 
   @Test
@@ -1115,6 +963,45 @@ class EvaluationServiceTest {
     assertEquals(1, dto.missingControls().size());
     assertEquals(c2.getId(), dto.missingControls().get(0).id());
     assertEquals("UNANSWERED", dto.missingControls().get(0).status());
+  }
+
+  @Test
+  void getResultsUsesTheProfileTarget() {
+    SubGraph graph = buildSubgraph();
+    CatalogControl c1 = controlAtLevel(graph, 1);
+    CatalogControl c2 = controlAtLevel(graph, 2);
+    MaturityResult result =
+        MaturityResult.builder()
+            .id(UUID.randomUUID())
+            .evaluation(eval)
+            .subcategoryId(graph.subcategory().getId())
+            .currentLevel(0)
+            .targetLevel(2)
+            .gap(2)
+            .build();
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(matRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(result));
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of(c1)).build());
+    MaturityResultDto required = service.getResults(eval.getId()).get(0);
+
+    assertEquals(1, required.targetLevel());
+    assertEquals(1, required.gap());
+    assertEquals(1, required.nextLevel());
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of()).build());
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+    MaturityResultDto notRequired = service.getResults(eval.getId()).get(0);
+
+    assertNull(notRequired.targetLevel());
+    assertNull(notRequired.gap());
+    assertNull(notRequired.nextLevel());
+    assertTrue(notRequired.missingControls().isEmpty());
+    // Lo guardado no se reescribe al leer.
+    assertEquals(2, result.getTargetLevel());
   }
 
   @Test

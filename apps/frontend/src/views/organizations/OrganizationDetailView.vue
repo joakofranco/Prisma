@@ -195,19 +195,38 @@
           </BaseButton>
         </div>
         <div
+          v-if="canCreateEvaluation || authStore.isAdmin"
           class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
+          data-testid="organization-actions"
         >
           <h3 class="text-lg font-semibold text-slate-900 dark:text-white mb-4">Acciones</h3>
           <div class="space-y-3">
             <BaseButton
+              v-if="canCreateEvaluation"
               variant="secondary"
               class="w-full"
+              :disabled="!organization.enabled"
+              :title="organization.enabled ? undefined : INACTIVE_REASON"
+              data-testid="new-evaluation"
               @click="$router.push(`/evaluations/new?org=${organization.id}`)"
             >
               <ClipboardDocumentCheckIcon class="w-4 h-4" />
               Nueva Evaluación
             </BaseButton>
-            <BaseButton variant="danger" class="w-full" @click="handleDelete">
+            <p
+              v-if="canCreateEvaluation && !organization.enabled"
+              class="text-xs text-slate-500 dark:text-slate-400"
+              data-testid="new-evaluation-blocked"
+            >
+              {{ INACTIVE_REASON }}
+            </p>
+            <BaseButton
+              v-if="authStore.isAdmin"
+              variant="danger"
+              class="w-full"
+              data-testid="delete-organization"
+              @click="handleDelete"
+            >
               <TrashIcon class="w-4 h-4" />
               Eliminar Organización
             </BaseButton>
@@ -223,6 +242,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { organizationsService, evaluationsService, aiTraceService } from '@/services/resources';
   import { useAuthStore } from '@/stores/auth';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import { useNotificationStore } from '@/stores/notification';
   import { formatDate, getStatusLabel, getStatusBadgeStyle } from '@/utils/helpers';
   import BaseButton from '@/components/common/BaseButton.vue';
@@ -235,6 +255,8 @@
   const authStore = useAuthStore();
   const notification = useNotificationStore();
   const savingResearchMode = ref(false);
+  const canCreateEvaluation = computed(() => authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES));
+  const INACTIVE_REASON = 'La organización está inactiva: no admite evaluaciones nuevas.';
 
   const organization = ref<Organization | null>(null);
   const loading = ref(true);

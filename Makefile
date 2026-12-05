@@ -39,9 +39,7 @@ DC := docker compose
         mvp-up mvp-down mvp-logs mvp-ps \
         test test-frontend test-core test-ai test-e2e lint format \
         migrate backup restore pull-llm sonar security-scan sync-knowledge-base \
-        mfa-enable mfa-status mfa-disable mfa-reset-requires-otp auth-policy auth-policy-status \
-        certs certs-force internal-ca restart-nginx \
-        shell-core shell-ai shell-db shell-front \
+        mfa-enable mfa-status mfa-disable mfa-reset-requires-otp auth-policy auth-policy-status role-differences         certs certs-force internal-ca restart-nginx seed-password         shell-core shell-ai shell-db shell-front \
         prod-secrets prod-up deploy-cloudflare swarm-deploy swarm-ps swarm-down \
         perf-build perf-setup perf-umbrales perf perf-all perf-clean \
         vuln-scan \
@@ -59,15 +57,15 @@ help: ## Mostrar esta ayuda: cada comando con lo que hace y, debajo, sus paráme
 	@awk 'BEGIN {FS = ":.*## "} /^# ---------- .* ----------$$/ {t = $$0; gsub(/^# -+ | -+$$/, "", t); printf "\n$(CYAN)%s$(RESET)\n", t; next} /^[a-zA-Z0-9_-]+:.*## / {printf "  $(GREEN)%-24s$(RESET) %s\n", $$1, $$2; next} /^#> / {sub(/^#> /, ""); printf "  %-24s   $(YELLOW)%s$(RESET)\n", "", $$0; next} /^#! / {pie = substr($$0, 4)} END {printf "\n%s\n\n", pie}' $(MAKEFILE_LIST)
 
 # ---------- CICLO DE VIDA DE LA STACK ----------
-up: ## Levantar toda la stack (perfil full): aplicación, Keycloak, almacenamiento, monitoreo y alertas, Elasticsearch, SonarQube y gestión. Construye las imágenes locales
+up: seed-password ## Levantar toda la stack (perfil full): aplicación, Keycloak, almacenamiento, monitoreo y alertas, Elasticsearch, SonarQube y gestión. Construye las imágenes locales
 	@echo "$(CYAN)Levantando toda la stack...$(RESET)"
-	@mkdir -p .secrets && { [ -s .secrets/portainer_admin_password ] || printf '%s' 'Admin1234!!!' > .secrets/portainer_admin_password; }
+	@mkdir -p .secrets && { [ -s .secrets/portainer_admin_password ] || printf '%s' 'change_me_local' > .secrets/portainer_admin_password; }
 	$(DC) --profile full up -d --build --remove-orphans
 
 up-app: ## Levantar solo la aplicación (perfil app): frontend, backend-core, backend-ai, PostgreSQL, Redis, Ollama y ClamAV
 	$(DC) --profile app up -d --build
 
-up-core: ## Levantar la aplicación con Keycloak, RustFS, nginx y fail2ban (perfiles app y security), sin monitoreo ni SonarQube
+up-core: seed-password ## Levantar la aplicación con Keycloak, RustFS, nginx y fail2ban (perfiles app y security), sin monitoreo ni SonarQube
 	$(DC) --profile app --profile security up -d --build
 
 down: ## Detener y quitar los contenedores de toda la stack. Conserva los volúmenes (datos)
@@ -109,8 +107,12 @@ health: ## Comprobar que backend-core, backend-ai, frontend, Keycloak y RustFS r
 	@echo "$(CYAN)Comprobando la salud de los servicios...$(RESET)"
 	@bash scripts/health-check.sh
 
+seed-password: ## Generar, si falta en .env, la clave inicial de admin@prisma.local propia de esta instalación (KEYCLOAK_SEED_ADMIN_PASSWORD; no la muestra). up, up-core y mvp-up lo corren solos
+#> ENV_FILE=/ruta/.env  archivo de variables a usar
+	@bash scripts/ensure-seed-password.sh
+
 # ---------- STACK MÍNIMO (MVP) ----------
-mvp-up: ## MVP: levantar el stack mínimo (frontend, backend-core, backend-ai ocioso, Keycloak, PostgreSQL, Redis y nginx), sin LLM, RustFS ni monitoreo
+mvp-up: seed-password ## MVP: levantar el stack mínimo (frontend, backend-core, backend-ai ocioso, Keycloak, PostgreSQL, Redis y nginx), sin LLM, RustFS ni monitoreo
 	@echo "$(CYAN)Levantando el stack MVP (sin Ollama/LLM, sin observabilidad)...$(RESET)"
 	$(DC) $(MVP) --profile mvp up -d --build --remove-orphans
 
@@ -150,7 +152,8 @@ test-ai: ## Tests de backend-ai (pytest con cobertura). Necesita el entorno Pyth
 
 test-e2e: ## Pruebas E2E y de accesibilidad con Playwright. Necesita Keycloak y backend-core levantados
 #> E2E_BASE_URL=https://localhost  probar contra un frontend ya levantado (por defecto Playwright arma uno en el puerto 5173)
-#> E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=...  usuario administrador a usar (por defecto, el usuario inicial)
+#> E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=...  administrador a usar (por defecto, admin@prisma.local; en un realm recién importado la clave es KEYCLOAK_SEED_ADMIN_PASSWORD del .env)
+#> E2E_ADMIN_NEW_PASSWORD=...  contraseña para el cambio obligatorio del primer login (realm recién importado; ver apps/frontend/e2e/README.md)
 	cd apps/frontend && npm run test:e2e
 
 # ---------- PERFORMANCE (JMeter) ----------
@@ -277,15 +280,19 @@ mfa-disable: ## Volver al flujo de login original de Keycloak: la MFA pasa a ser
 mfa-reset-requires-otp: ## Hacer que «¿Olvidaste tu contraseña?» pida el OTP actual y no lo regenere. Idempotente
 	./scripts/keycloak/enable-mfa.sh --require-otp-on-reset
 
-# ---------- KEYCLOAK: POLÍTICA DE AUTENTICACIÓN (recuperación y bloqueo) ----------
-auth-policy: ## Aplicar en Keycloak la política de autenticación: enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, tema de login y SMTP si está en .env. Idempotente
+# ---------- KEYCLOAK: POLÍTICA DE AUTENTICACIÓN (contraseñas, recuperación y bloqueo) ----------
+auth-policy: ## Aplicar en Keycloak la política de autenticación: contraseñas de 12+ caracteres con mayúscula, minúscula, número y símbolo, sin repetir las últimas 5; enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, correo y usuario editables solo por administradores, tema de login y SMTP si está en .env. Idempotente
 #> RESET_LINK_LIFESPAN_SECONDS=1800  vigencia del enlace de recuperación
 #> LOCKOUT_FAILURES=10  LOCKOUT_WINDOW_SECONDS=900  LOCKOUT_DURATION_SECONDS=900  intentos, ventana y duración del bloqueo
 #> En .env: SMTP_HOST, SMTP_PORT, SMTP_FROM, SMTP_USER, SMTP_PASSWORD, SMTP_STARTTLS, SMTP_SSL (sin SMTP_HOST no toca el correo)
 	./scripts/keycloak/apply-auth-policy.sh
 
-auth-policy-status: ## Mostrar la vigencia del enlace de recuperación y los parámetros de bloqueo vigentes en Keycloak, comparados con los esperados
+auth-policy-status: ## Mostrar la política de contraseñas, la vigencia del enlace de recuperación, los parámetros de bloqueo y quién edita correo y usuario en Keycloak, comparados con los esperados
 	./scripts/keycloak/apply-auth-policy.sh --status
+
+role-differences: ## Listar, sin modificar nada, quién pierde roles o el acceso porque Keycloak y la base de PRISMA no coinciden (correr antes de desplegar)
+#> PRISMA_KC_USER y PRISMA_KC_PASSWORD: solo si la clave del administrador de Keycloak cambió después de instalar
+	bash scripts/keycloak/list-role-differences.sh
 
 # ---------- TLS / CERTIFICADOS ----------
 certs: ## Generar el certificado autofirmado de nginx (pide confirmación si ya existe) y, si falta, la CA interna con los certificados de cada servicio
@@ -335,6 +342,7 @@ prod-up: ## Producción: generar las contraseñas que falten (como prod-secrets)
 	@./scripts/generate-prod-secrets.sh
 	$(DC) -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --remove-orphans
 	@echo "Stack de produccion levantado. Si se generaron claves, se mostraron arriba y quedaron en .env"
+	@bash scripts/check-agreement.sh
 
 deploy-cloudflare: ## Publicar con Cloudflare Tunnel: deja el .env coherente con el dominio (URL pública, CORS e issuers de confianza), levanta el stack con docker-compose.cloudflare.yml y comprueba que la API aceptará los tokens del dominio. Idempotente
 #> DOMINIO=prisma.tudominio.com  dominio público (obligatorio)    PROD=1  sumar docker-compose.prod.yml

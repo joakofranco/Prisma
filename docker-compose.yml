@@ -210,6 +210,8 @@ services:
       PDF_SIGNING_KEY_ALIAS: ${PDF_SIGNING_KEY_ALIAS:-prisma-report-seal}
       CLAMAV_HOST: clamav
       CLAMAV_PORT: 3310
+      CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-60s}
+      CLAMAV_RESCAN_INTERVAL_MS: ${CLAMAV_RESCAN_INTERVAL_MS:-60000}
       AI_SERVICE_URL: http://backend-ai:8000
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY}
       AI_CONNECT_TIMEOUT: ${AI_CONNECT_TIMEOUT:-3s}
@@ -447,6 +449,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Clave inicial de admin@prisma.local, propia de cada instalación (scripts/ensure-seed-password.sh).
+      # Solo se usa al importar el realm por primera vez. Si falta, el valor por defecto no cumple la
+      # política de contraseñas y la importación falla: no queda una cuenta con clave conocida ni vacía.
+      KEYCLOAK_SEED_ADMIN_PASSWORD: ${KEYCLOAK_SEED_ADMIN_PASSWORD:-FALTA_KEYCLOAK_SEED_ADMIN_PASSWORD}
       # "Hostname v2" en modo DINÁMICO: sin KC_HOSTNAME fijo, Keycloak arma cada URL que genera
       # (login, JWKS, issuer) a partir del Host/esquema de CADA request (via X-Forwarded-Host/
       # -Proto, gracias a KC_PROXY_HEADERS) en vez de forzar siempre un único hostname -- así el
@@ -510,6 +516,14 @@ services:
   # clamd van un poco por encima de EVIDENCE_MAX_SIZE (100 MB) para que nunca sea clamd quien
   # rechace un archivo permitido. La primera vez descarga las firmas (varios minutos): mientras
   # tanto las subidas piden confirmación al usuario, igual que si el servicio estuviera caído.
+  #
+  # AlertExceedsMax: sin la alerta, clamd contesta OK aunque haya dejado de mirar parte del archivo.
+  # Con ella contesta «Heuristics.Limits.Exceeded.*» y backend-core deja la evidencia en cuarentena.
+  # MaxFileSize va POR ENCIMA de MaxScanSize a propósito: una entrada comprimida de un ZIP que
+  # supera MaxFileSize se recorta sin alerta; así, antes de recortarse ya superó MaxScanSize.
+  # AlertEncrypted: lo mismo con el contenido cifrado (ZIP, 7z o RAR con contraseña, PDF que no puede
+  # descifrar), que sin la alerta contesta OK: responde «Heuristics.Encrypted.*» y queda en cuarentena.
+  # No actualizar este servicio sin actualizar backend-core (ver docs/operacion/RUNBOOK.md).
   clamav:
     image: clamav/clamav:1.4
     container_name: prisma-clamav
@@ -517,8 +531,10 @@ services:
     profiles: [app, full]
     environment:
       CLAMD_CONF_StreamMaxLength: 105M
-      CLAMD_CONF_MaxFileSize: 105M
       CLAMD_CONF_MaxScanSize: 210M
+      CLAMD_CONF_MaxFileSize: 220M
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
     volumes:
       - clamav-data:/var/lib/clamav
     healthcheck:

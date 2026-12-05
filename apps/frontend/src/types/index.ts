@@ -28,6 +28,10 @@ export interface User {
   locked?: boolean | null;
   /** Hasta cuándo dura el bloqueo (solo si `locked`). */
   lockedUntil?: string | null;
+  /** Cuenta semilla del sistema: no se deshabilita ni se elimina, y solo ella edita sus datos. */
+  systemAccount?: boolean;
+  /** La cuenta de quien consulta (lo resuelve el backend: `id` no es el `sub` de Keycloak). */
+  ownAccount?: boolean;
 }
 
 /** Alta por invitación: el rol es siempre Evaluador interno y lo fija el backend. */
@@ -278,6 +282,8 @@ export interface Evaluation {
   createdByName?: string | null;
   /** Auditores con esta organización asignada (no necesariamente quien ya la auditó). */
   assignedAuditorNames?: string[];
+  /** Quien consulta no puede auditarla: además es responsable de la organización. */
+  auditConflict?: boolean;
   createdAt: string;
   updatedAt: string;
   // RF-AUD-09: sello de certificación, completado solo una vez que status === 'APPROVED'.
@@ -295,6 +301,10 @@ export interface CommunityProfileSummary {
   description?: string;
   catalogVersion: string;
   controlCount: number;
+  /** Lo usa una evaluación aprobada: solo se puede editar la descripción. */
+  locked: boolean;
+  /** Lo usa alguna evaluación: no se le puede cambiar la versión de catálogo. */
+  inUse: boolean;
 }
 
 export interface CommunityProfile {
@@ -304,6 +314,8 @@ export interface CommunityProfile {
   catalogVersion: string;
   controlIds: string[];
   createdAt: string;
+  locked: boolean;
+  inUse: boolean;
 }
 
 /** Comentario del evaluador sobre una subcategoría completa (RF-EVA-06). */
@@ -312,6 +324,65 @@ export interface SubcategoryComment {
   comment: string | null;
   updatedBy: string | null;
   updatedAt: string | null;
+  updatedByName?: string | null;
+}
+
+/** Observación de un control cargada al responder, con quién la escribió. */
+export interface ResponseObservation {
+  controlId: string;
+  observations: string;
+  /** `null` (igual que la fecha) cuando no se puede saber. */
+  authorName: string | null;
+  writtenAt: string | null;
+}
+
+/** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
+export type SaveMode = 'AUTO' | 'MANUAL';
+
+/** Un valor de una respuesta tal como puede estar en el servidor. */
+export interface ResponseState {
+  answered: boolean;
+  compliant: boolean;
+  observations: string;
+}
+
+export interface SaveProgressRequest {
+  mode: SaveMode;
+  responses: {
+    controlId: string;
+    compliant: boolean;
+    observations: string;
+    /** Valores del servidor sobre los que se puede escribir; otro distinto es un conflicto. */
+    expected: ResponseState[];
+    /** Observación de un control marcado automáticamente que no tiene respuesta propia. */
+    noteOnly?: boolean;
+  }[];
+  subcategoryComments: { subcategoryId: string; comment: string; expected: string[] }[];
+}
+
+/** Algo que no se guardó porque en el servidor hay un cambio posterior. */
+export interface SaveConflict {
+  controlId: string | null;
+  subcategoryId: string | null;
+  response: EvaluationResponse | null;
+  comment: string | null;
+  changedByName: string | null;
+  changedAt: string | null;
+}
+
+export interface SaveProgressResult {
+  changed: number;
+  auditEntryRecorded: boolean;
+  conflicts: SaveConflict[];
+  /** Controles que el guardado dejó (o sacó) de la marca automática. */
+  synced?: SyncedResponse[];
+}
+
+export interface SyncedResponse {
+  controlId: string;
+  response: EvaluationResponse | null;
+  /** Otra persona cuyo «Cumple» quedó reemplazado por la marca. */
+  replacedAnswerOf: string | null;
 }
 
 export interface EvaluationResponse {
@@ -319,11 +390,16 @@ export interface EvaluationResponse {
   evaluationId: string;
   controlId: string;
   /** ¿Se cumple este control puntual? Cada control es un ítem de checklist, no una
-   * autoevaluación 1-5 -- ver MaturityLevel. */
+   * autoevaluación de madurez: el nivel (0 a 4) se calcula por subcategoría -- ver
+   * MaturityResult.currentLevel. */
   compliant: boolean;
   observations?: string;
   respondedBy: string;
   respondedAt: string;
+  /** «No cumple» automático por el Requisito (RF-EVA-05). */
+  automatic?: boolean;
+  /** Con `automatic`: lo que había respondido una persona; null = sin respuesta. */
+  ownCompliant?: boolean | null;
 }
 
 export interface MaturityResult {
@@ -335,8 +411,10 @@ export interface MaturityResult {
   subcategoryName: string;
   /** 0-4: nivel acumulativo alcanzado (0 = ni siquiera el nivel 1 está completo). */
   currentLevel: number;
-  targetLevel: MaturityLevel;
-  gap: number;
+  /** 0-4 según el perfil de la evaluación; null = «No exigido» por el perfil. */
+  targetLevel: number | null;
+  /** null cuando la subcategoría no está exigida. */
+  gap: number | null;
   nextLevel: number | null;
   missingControls: MissingControl[];
 }
@@ -357,10 +435,36 @@ export interface EvidenceRules {
   maxSizeBytes: number;
 }
 
+/** Por qué el antivirus no puede revisar entera una evidencia. */
+export type NotAnalyzableCause = 'LIMITS' | 'ENCRYPTED' | 'UNREADABLE';
+
+/** Control al que está vinculada una evidencia. */
+export interface EvidenceControl {
+  id: string;
+  code: string;
+  description: string;
+}
+
+/** Comentario propio del Responsable de Organización sobre un control o una subcategoría. */
+export interface OrgComment {
+  id: string;
+  controlId: string | null;
+  subcategoryId: string | null;
+  comment: string;
+  authorName: string;
+  createdAt: string;
+  updatedAt: string | null;
+  /** Lo escribió quien consulta: es el único que puede editarlo o eliminarlo. */
+  mine: boolean;
+}
+
+export type OrgCommentTarget = { controlId: string } | { subcategoryId: string };
+
 export interface Evidence {
   id: string;
   evaluationId: string;
-  controlId?: string;
+  /** Controles que respalda el archivo; vacío = evidencia sin control asignado. */
+  controls?: EvidenceControl[];
   fileName: string;
   fileSize: number;
   fileType: string;
@@ -373,10 +477,16 @@ export interface Evidence {
   aiIndexed: boolean;
   /** Resultado del antivirus (RNF-09): CLEAN, QUARANTINED (a la espera del análisis) o INFECTED. */
   scanStatus?: 'CLEAN' | 'QUARANTINED' | 'INFECTED';
+  /** En cuarentena porque el antivirus no puede revisarla entera; `indexError` dice por qué. */
+  notAnalyzable?: boolean;
+  /** Tipo del motivo cuando `notAnalyzable`. */
+  notAnalyzableCause?: NotAnalyzableCause | null;
   /** Estado de la indexación para el asistente de IA (C7). */
   indexStatus?: IndexStatus;
   /** Por qué falló o por qué no se indexa (para mostrarlo). */
   indexError?: string | null;
+  /** Si el usuario actual puede eliminarla por quién es (RF-EVI-08); el estado se evalúa aparte. */
+  canDelete?: boolean;
 }
 
 /** En cola, indexando, indexada, con error (reintentable) o no indexable (ZIP, imágenes, cuarentena). */
@@ -786,6 +896,7 @@ export interface SubcategoryDelta {
   levelA: number | null;
   levelB: number | null;
   delta: number | null;
+  /** Objetivo según el perfil de B (el de A si solo está en A); null = «No exigido». */
   targetLevel: number | null;
 }
 
@@ -813,7 +924,25 @@ export interface DashboardStats {
   avgMaturityLevel: number;
   pendingImprovements: number;
   evaluationsByStatus: Record<EvaluationStatus, number>;
-  maturityByFunction: { name: string; level: number }[];
+}
+
+/** Madurez de una función (0 a 4, un decimal): promedio de sus subcategorías. */
+export interface FunctionMaturity {
+  functionId: string;
+  code: string | null;
+  name: string;
+  level: number;
+}
+
+/** Tarjeta «Madurez por Función». Sin evaluaciones con resultados, las listas vienen vacías. */
+export interface MaturityByFunction {
+  organizationId: string | null;
+  organizationName: string | null;
+  evaluationId: string | null;
+  evaluationName: string | null;
+  organizations: { id: string; name: string }[];
+  evaluations: { id: string; name: string; status: EvaluationStatus; createdAt: string }[];
+  functions: FunctionMaturity[];
 }
 
 export interface PaginatedResponse<T> {
@@ -884,6 +1013,12 @@ export interface PlanDeadlines {
   highMonths: number;
   mediumMonths: number;
   lowMonths: number;
+}
+
+/** RF-AUTH-06: cierre de sesión por inactividad. La configura PRISMA_ADMIN. */
+export interface SessionSettings {
+  idleTimeoutMinutes: number;
+  warningSeconds: number;
 }
 
 /** Servicio de la infraestructura del lanzador «Servicios» (solo PRISMA_ADMIN y solo desde la VPN). */

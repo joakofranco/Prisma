@@ -14,9 +14,10 @@ e2e/
 ├── auth.setup.ts           # login real contra Keycloak, guarda la sesión en .auth/admin.json
 ├── helpers/
 │   ├── keycloak.ts         # loginViaKeycloak() -- completa el formulario real de Keycloak
+│   ├── agreement.ts        # acceptAgreementIfPending() -- acepta los términos si la cuenta no lo hizo
 │   ├── a11y.ts             # assertNoWcagViolations() -- axe-core con los tags WCAG 2.1 AA
 │   └── routes.ts           # rutas autenticadas "estáticas" a recorrer
-├── public/                 # sin sesión (project "public-chromium"): sólo el login de Keycloak
+├── public/                 # sin sesión (project "public-chromium"): login de Keycloak y términos
 └── authenticated/          # con sesión (projects "chromium"/"firefox"/"webkit"): resto del menú
 ```
 
@@ -42,6 +43,7 @@ Los tests autenticados (todo lo que vive en `e2e/authenticated/`, más el login 
 
 ```bash
 # Desde la raíz del repo, con .env configurado (ver .env.example):
+bash scripts/ensure-seed-password.sh   # clave inicial de la cuenta semilla (realm nuevo)
 docker compose --profile app --profile security up -d postgres redis backend-core keycloak-db keycloak
 ```
 
@@ -86,11 +88,46 @@ E2E_BASE_URL=https://localhost npx playwright test
 
 ## Usuario de prueba
 
-El realm seedeado (`infra/keycloak/realm-prisma.json`) trae un único usuario:
-`admin@prisma.local` / `Admin1234!` (rol `PRISMA_ADMIN`, cubre todas las rutas del menú). Tiene la
-contraseña marcada como temporal, así que Keycloak puede pedir cambiarla en el primer login de un
-realm recién importado — `helpers/keycloak.ts` maneja esa pantalla sola. Se puede sobreescribir
-por `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` para correr contra otro realm.
+El realm seedeado (`infra/keycloak/realm-prisma.json`) trae un único usuario: `admin@prisma.local`
+(rol `PRISMA_ADMIN`, cubre todas las rutas del menú). Su contraseña **inicial** es propia de cada
+instalación (`KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`, la genera
+`scripts/ensure-seed-password.sh`) y tiene la acción obligatoria `UPDATE_PASSWORD`, así que en un
+realm recién importado Keycloak obliga a cambiarla en el primer login. La inicial se pasa en
+`E2E_ADMIN_PASSWORD` (o `KEYCLOAK_SEED_ADMIN_PASSWORD`) y la nueva en `E2E_ADMIN_NEW_PASSWORD`, que
+tiene que cumplir la política (RF-AUTH-02): 12 caracteres o más con mayúscula, minúscula, número y
+símbolo, distinta del email y de la inicial.
+
+```bash
+export E2E_ADMIN_PASSWORD='<el valor de KEYCLOAK_SEED_ADMIN_PASSWORD del .env>'
+export E2E_ADMIN_NEW_PASSWORD='<una contraseña de prueba que cumpla la política>'
+npm run test:e2e
+```
+
+- **Primera corrida:** `helpers/keycloak.ts` entra con la inicial y completa el cambio con la nueva.
+- **Corridas siguientes contra el mismo Keycloak:** la inicial ya no sirve; alcanza con
+  `E2E_ADMIN_NEW_PASSWORD`, que tiene que ser siempre el mismo valor.
+- **Si la cambiaste a mano:** pasá en `E2E_ADMIN_NEW_PASSWORD` la que elegiste. Si no la recordás,
+  restablecela desde la consola de Keycloak o recreá el realm local.
+- **Keycloak importado antes de este cambio:** la cuenta conserva la contraseña que ya tenía;
+  pasala en `E2E_ADMIN_PASSWORD`.
+- **CI:** el job de E2E genera la inicial y la nueva en cada corrida y las enmascara en los logs.
+  Los reportes y trazas de Playwright pueden registrar lo que se escribe en los formularios: usá
+  valores que solo sirvan para pruebas.
+
+El proyecto `setup-webkit` corre después de `setup` (dos primeros logins a la vez se pisarían), así
+que correr solo `webkit` también necesita Chromium instalado. Para correr contra otro realm se
+pueden sobreescribir `E2E_ADMIN_EMAIL` y `E2E_ADMIN_PASSWORD`.
+
+## Términos de uso y privacidad
+
+Una cuenta que no aceptó la versión vigente de los términos no puede usar la aplicación. `auth.setup.ts`
+llama a `acceptAgreementIfPending()` después del login; la aceptación queda registrada a nombre de la
+cuenta, así que usar solo cuentas de prueba. Un spec que ingrese con otro usuario tiene que llamarlo
+también.
+
+`public/agreement.spec.ts` lee `/terminos` sin sesión (necesita backend-core) y comprueba el enlace de la
+pantalla de ingreso (necesita Keycloak con el tema `prisma`). Con Keycloak directo en `localhost:8180` el
+enlace se comprueba, pero seguirlo no lleva a la aplicación: apunta a `/terminos` en el origen de Keycloak.
 
 ## Hallazgos detectados al construir esta suite (no corregidos acá)
 

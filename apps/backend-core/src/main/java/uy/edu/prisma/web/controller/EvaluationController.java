@@ -13,8 +13,6 @@ import uy.edu.prisma.web.dto.Dto.EvaluationDto;
 import uy.edu.prisma.web.dto.Dto.EvaluationResponseDto;
 import uy.edu.prisma.web.dto.Dto.MaturityResultDto;
 import uy.edu.prisma.web.dto.Dto.PaginatedDto;
-import uy.edu.prisma.web.dto.Dto.SaveResponseDto;
-import uy.edu.prisma.web.dto.Dto.SaveSubcategoryCommentDto;
 import uy.edu.prisma.web.dto.Dto.SubcategoryCommentDto;
 
 @RestController
@@ -43,8 +41,10 @@ public class EvaluationController {
     return ResponseEntity.ok(service.getById(id));
   }
 
+  // El evaluador interno también crea evaluaciones, limitado a las organizaciones a las que accede
+  // (ver EvaluationService.create).
   @PostMapping
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE','INTERNAL_EVALUATOR')")
   public ResponseEntity<EvaluationDto> create(@Valid @RequestBody CreateEvaluationDto dto) {
     return ResponseEntity.ok(service.create(dto));
   }
@@ -72,7 +72,7 @@ public class EvaluationController {
   // Solo quien puede crear la evaluación puede cambiarle el perfil, y solo mientras no comenzó
   // (ver EvaluationService.changeProfile).
   @PatchMapping("/{id}/profile")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE')")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','ORG_RESPONSIBLE','INTERNAL_EVALUATOR')")
   public ResponseEntity<EvaluationDto> changeProfile(
       @PathVariable UUID id, @RequestBody ChangeProfileDto body) {
     return ResponseEntity.ok(service.changeProfile(id, body.communityProfileId()));
@@ -99,26 +99,12 @@ public class EvaluationController {
     return ResponseEntity.ok(service.getResponses(id));
   }
 
-  @PostMapping("/{id}/responses")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
-  public ResponseEntity<EvaluationResponseDto> saveResponse(
-      @PathVariable UUID id, @Valid @RequestBody SaveResponseDto dto) {
-    return ResponseEntity.ok(service.saveResponse(id, dto));
-  }
+  // La escritura de respuestas y comentarios está en EvaluationSaveController.
 
   // ---- Subcategory comments ----
   @GetMapping("/{id}/subcategory-comments")
   public ResponseEntity<List<SubcategoryCommentDto>> getSubcategoryComments(@PathVariable UUID id) {
     return ResponseEntity.ok(service.getSubcategoryComments(id));
-  }
-
-  @PutMapping("/{id}/subcategory-comments/{subcategoryId}")
-  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
-  public ResponseEntity<SubcategoryCommentDto> saveSubcategoryComment(
-      @PathVariable UUID id,
-      @PathVariable UUID subcategoryId,
-      @Valid @RequestBody SaveSubcategoryCommentDto dto) {
-    return ResponseEntity.ok(service.saveSubcategoryComment(id, subcategoryId, dto));
   }
 
   // ---- Results ----

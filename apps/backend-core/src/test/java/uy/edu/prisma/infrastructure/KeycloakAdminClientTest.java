@@ -653,6 +653,40 @@ class KeycloakAdminClientTest {
     assertTrue(ex.getMessage().contains("política de seguridad"));
   }
 
+  // Códigos devueltos por Keycloak 26.7.5 ante cada regla de passwordPolicy.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource(
+      delimiter = '|',
+      value = {
+        "invalidPasswordMinLengthMessage|La contraseña debe tener al menos 12 caracteres",
+        "invalidPasswordMinUpperCaseCharsMessage|La contraseña debe incluir al menos una mayúscula",
+        "invalidPasswordMinLowerCaseCharsMessage|La contraseña debe incluir al menos una minúscula",
+        "invalidPasswordMinDigitsMessage|La contraseña debe incluir al menos un número",
+        "invalidPasswordMinSpecialCharsMessage|La contraseña debe incluir al menos un símbolo",
+        "invalidPasswordNotUsernameMessage|La contraseña no puede ser igual al email",
+        "invalidPasswordNotEmailMessage|La contraseña no puede ser igual al email",
+        "invalidPasswordHistoryMessage|La contraseña no puede repetir ninguna de las últimas 5"
+            + " (incluida la actual)",
+        "invalidPasswordBlacklistedMessage|La contraseña no cumple la política de seguridad del"
+            + " sistema"
+      })
+  void eachPasswordPolicyRejectionHasItsOwnMessage(String error, String message) {
+    UUID keycloakId = UUID.randomUUID();
+    expectAdminToken();
+    server
+        .expect(
+            requestTo(BASE_URL + "/admin/realms/prisma/users/" + keycloakId + "/reset-password"))
+        .andRespond(
+            withStatus(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"error\":\"" + error + "\",\"error_description\":\"Contraseña\"}"));
+
+    InvalidRequestException ex =
+        assertThrows(
+            InvalidRequestException.class, () -> client.setPermanentPassword(keycloakId, "x"));
+    assertEquals(message, ex.getMessage());
+  }
+
   @Test
   void createUserTranslatesUnknownKeycloak400IntoGenericMessage() {
     expectAdminToken();

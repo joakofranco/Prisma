@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
@@ -48,6 +49,9 @@ final class EvidenceFileValidator {
   private static final byte[] ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
   private static final byte[] PNG_MAGIC = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
   private static final byte[] JPEG_MAGIC = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+  private static final byte[] OLE2_MAGIC = {
+    (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1
+  };
   private static final byte[] UTF8_BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
   private static final int TEXT_SAMPLE = 8192;
   // Tope de entradas que se recorren en un ZIP: se leen solo los nombres, sin descomprimir, pero
@@ -167,14 +171,37 @@ final class EvidenceFileValidator {
     boolean matches;
     try {
       matches = format.check().matches(file);
+    } catch (ZipException e) {
+      // Solo .zip y .docx se recorren como ZIP; llegan acá con contraseña, con un método de
+      // compresión que Java no abre o dañados.
+      throw new InvalidRequestException(
+          "No se pudo abrir el archivo ."
+              + extension
+              + ": está protegido con contraseña, usa un método de compresión no admitido o está"
+              + " dañado. Súbalo sin contraseña y comprimido con el método estándar de ZIP"
+              + " (Deflate).");
     } catch (IOException e) {
       matches = false;
     }
     if (!matches) {
+      if ("docx".equals(extension) && isOle2(file)) {
+        throw new InvalidRequestException(
+            "El documento está protegido con contraseña o es un .doc renombrado. Guárdelo como"
+                + " .docx sin contraseña y vuelva a subirlo.");
+      }
       throw new InvalidRequestException(
           "El contenido del archivo no corresponde a la extensión ." + extension);
     }
     return format.mime();
+  }
+
+  // Word guarda un .docx con contraseña dentro de un contenedor OLE2, igual que un .doc antiguo.
+  private static boolean isOle2(MultipartFile file) {
+    try {
+      return startsWith(head(file, OLE2_MAGIC.length), OLE2_MAGIC);
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   private static String normalize(String raw) {

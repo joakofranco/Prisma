@@ -18,7 +18,12 @@
           <ArrowsRightLeftIcon class="w-4 h-4" />
           Comparar evaluaciones
         </BaseButton>
-        <BaseButton variant="primary" @click="router.push('/evaluations/new')">
+        <BaseButton
+          v-if="canCreateEvaluation"
+          variant="primary"
+          data-testid="new-evaluation"
+          @click="router.push('/evaluations/new')"
+        >
           <PlusIcon class="w-4 h-4" />
           Nueva Evaluación
         </BaseButton>
@@ -97,6 +102,15 @@
           <PencilSquareIcon class="w-4 h-4" />
         </router-link>
         <router-link
+          v-if="canOpenQuestionnaire(row)"
+          :to="`/evaluations/${row.id}/respond`"
+          class="p-1.5 rounded-lg hover:bg-blue-50 text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:bg-blue-950 dark:hover:text-blue-300"
+          title="Cuestionario: evidencia y comentarios"
+          data-testid="open-questionnaire"
+        >
+          <ClipboardDocumentListIcon class="w-4 h-4" />
+        </router-link>
+        <router-link
           v-if="canAudit(row)"
           :to="`/audit/${row.id}`"
           class="p-1.5 rounded-lg hover:bg-amber-50 text-slate-500 dark:text-slate-400 hover:text-amber-700 dark:hover:bg-amber-950 dark:hover:text-amber-300"
@@ -104,6 +118,17 @@
         >
           <MagnifyingGlassCircleIcon class="w-4 h-4" />
         </router-link>
+        <button
+          v-if="hasAuditConflict(row)"
+          type="button"
+          disabled
+          class="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 opacity-40 cursor-not-allowed"
+          :title="AUDIT_CONFLICT_REASON"
+          :aria-label="AUDIT_CONFLICT_REASON"
+          data-testid="audit-conflict"
+        >
+          <MagnifyingGlassCircleIcon class="w-4 h-4" />
+        </button>
         <button
           v-if="deletableIds.has(row.id)"
           type="button"
@@ -136,6 +161,8 @@
   import { useOrganizationsStore } from '@/stores/organizations';
   import { filterOrganizationOptions } from '@/utils/organizationOptions';
   import { useAuthStore } from '@/stores/auth';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     getStatusLabel,
     getStatusBadgeStyle,
@@ -156,6 +183,7 @@
     PencilSquareIcon,
     MagnifyingGlassCircleIcon,
     TrashIcon,
+    ClipboardDocumentListIcon,
   } from '@heroicons/vue/24/outline';
   import type { Evaluation } from '@/types';
 
@@ -164,6 +192,7 @@
   const store = useEvaluationsStore();
   const orgStore = useOrganizationsStore();
   const authStore = useAuthStore();
+  const canCreateEvaluation = computed(() => authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES));
   const canCompare = computed(() =>
     authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'AUDITOR'),
   );
@@ -271,11 +300,29 @@
     );
   }
 
-  function canAudit(eval_: Evaluation): boolean {
+  // El Responsable no responde: entra al cuestionario a adjuntar evidencia, marcar y comentar.
+  function canOpenQuestionnaire(eval_: Evaluation): boolean {
+    return (
+      authStore.hasAnyRole('ORG_RESPONSIBLE') &&
+      !authStore.hasAnyRole('PRISMA_ADMIN', 'INTERNAL_EVALUATOR') &&
+      eval_.status !== 'ARCHIVED'
+    );
+  }
+
+  function isAwaitingAudit(eval_: Evaluation): boolean {
     return (
       authStore.hasAnyRole('PRISMA_ADMIN', 'AUDITOR') &&
       ['READY_FOR_AUDIT', 'IN_AUDIT'].includes(eval_.status)
     );
+  }
+
+  function canAudit(eval_: Evaluation): boolean {
+    return isAwaitingAudit(eval_) && !eval_.auditConflict;
+  }
+
+  // Quien además es responsable de la organización ve la acción deshabilitada, con el motivo.
+  function hasAuditConflict(eval_: Evaluation): boolean {
+    return isAwaitingAudit(eval_) && eval_.auditConflict === true;
   }
 
   watch([statusFilter, orgFilter], () => {

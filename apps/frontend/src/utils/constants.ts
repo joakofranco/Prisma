@@ -157,15 +157,23 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   INVITE_USER: 'Invitación Enviada',
   RESEND_INVITATION: 'Invitación Reenviada',
   ACCEPT_INVITATION: 'Invitación Aceptada',
+  ACCEPT_AGREEMENT: 'Aceptación de Términos',
   REACTIVATE: 'Reactivación',
   SAVE_RESPONSE: 'Respuesta Guardada',
+  SAVE_PROGRESS: 'Progreso Guardado',
+  ORG_COMMENT_ADDED: 'Comentario del responsable agregado',
+  ORG_COMMENT_UPDATED: 'Comentario del responsable editado',
+  ORG_COMMENT_DELETED: 'Comentario del responsable eliminado',
   UPDATE_IMPROVEMENT_PLAN: 'Edición de Plan de Mejora',
   LOGIN: 'Inicio de Sesión',
   LOGOUT: 'Cierre de Sesión',
+  SESSION_TIMEOUT: 'Sesión Cerrada por Inactividad',
   // A diferencia del resto, esto NO lo registra AuditLogService.record desde un request HTTP --
   // lo trae LoginFailureAuditSyncService desde los eventos LOGIN_ERROR que Keycloak ya audita
   // solo (backend-core nunca ve el POST del login en sí). Ver el comentario ahí.
   LOGIN_FAILED: 'Inicio de Sesión Fallido',
+  EVIDENCE_LINKED: 'Evidencia vinculada a control',
+  EVIDENCE_UNLINKED: 'Vínculo de evidencia quitado',
   EVIDENCE_SCAN_CLEAN: 'Evidencia sin amenazas',
   EVIDENCE_SCAN_INFECTED: 'Evidencia rechazada por malware',
   EVIDENCE_QUARANTINED: 'Evidencia en cuarentena',
@@ -187,6 +195,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Record<string, string> = {
   'plan-deadline-settings': 'Plazos del Plan de Mejora',
   'platform-service': 'Servicio de Infraestructura',
   'alert-settings': 'Configuración de Alertas',
+  'session-settings': 'Configuración de Sesión',
 };
 
 export const PRIORITY_CONFIG: Record<string, { label: string; color: string }> = {
