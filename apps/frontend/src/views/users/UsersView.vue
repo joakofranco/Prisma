@@ -106,8 +106,8 @@
             type="button"
             class="mt-1 text-xs font-semibold text-amber-700 hover:text-amber-900 hover:underline disabled:opacity-50 dark:text-amber-300 dark:hover:text-amber-200"
             data-testid="resend-invitation"
-            :disabled="resendingId === (row as User).id || !canManageUser(row as User)"
-            :title="canManageUser(row as User) ? undefined : OUT_OF_SCOPE_REASON"
+            :disabled="resendingId === (row as User).id || !!manageLockReason(row as User)"
+            :title="manageLockReason(row as User)"
             @click="resendInvitation(row as User)"
           >
             {{ resendingId === (row as User).id ? 'Reenviando…' : 'Reenviar invitación' }}
@@ -152,20 +152,14 @@
       </template>
       <template #actions="{ row }">
         <button
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:text-slate-200"
+          v-if="canDisableOrDelete(row as User)"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
           :title="
-            !canManageUser(row as User)
-              ? OUT_OF_SCOPE_REASON
-              : (row as User).id === authStore.user?.id
-                ? 'No podés deshabilitar tu propia cuenta'
-                : (row as User).enabled
-                  ? 'Deshabilitar usuario'
-                  : 'Habilitar usuario'
+            statusLockReason(row as User) ??
+            ((row as User).enabled ? 'Deshabilitar usuario' : 'Habilitar usuario')
           "
-          :disabled="
-            !canManageUser(row as User) ||
-            ((row as User).enabled && (row as User).id === authStore.user?.id)
-          "
+          :disabled="!!statusLockReason(row as User)"
+          data-testid="toggle-user"
           @click="toggleEnabled(row as User)"
         >
           <NoSymbolIcon v-if="(row as User).enabled" class="w-4 h-4" />
@@ -189,20 +183,22 @@
           <LockOpenIcon class="w-4 h-4" />
         </button>
         <button
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:text-slate-200"
-          :title="canManageUser(row as User) ? 'Editar usuario' : OUT_OF_SCOPE_REASON"
-          :disabled="!canManageUser(row as User)"
+          v-if="canEdit(row as User)"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          :title="manageLockReason(row as User) ?? 'Editar usuario'"
+          :disabled="!!manageLockReason(row as User)"
           data-testid="edit-user"
-          @click="editUser(row)"
+          @click="editUser(row as User)"
         >
           <PencilIcon class="w-4 h-4" />
         </button>
         <button
-          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:bg-red-950 dark:hover:text-red-300"
-          :title="canManageUser(row as User) ? 'Eliminar usuario' : OUT_OF_SCOPE_REASON"
-          :disabled="!canManageUser(row as User)"
+          v-if="canDisableOrDelete(row as User)"
+          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+          :title="statusLockReason(row as User) ?? 'Eliminar usuario'"
+          :disabled="!!statusLockReason(row as User)"
           data-testid="delete-user"
-          @click="confirmDelete(row)"
+          @click="confirmDelete(row as User)"
         >
           <TrashIcon class="w-4 h-4" />
         </button>
@@ -240,14 +236,32 @@
           />
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <BaseInput
-            v-model="form.email"
-            label="Email"
-            type="email"
-            placeholder="usuario@prisma.local"
-            :error="errors.email"
-            required
-          />
+          <div>
+            <BaseInput
+              v-model="form.email"
+              label="Email"
+              type="email"
+              placeholder="usuario@prisma.local"
+              :error="errors.email"
+              :disabled="isEditingSystemAccount || auditorCredentialsLocked"
+              required
+            />
+            <p
+              v-if="isEditingSystemAccount"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="system-email-hint"
+            >
+              Es la cuenta semilla del sistema: su correo no se puede cambiar.
+            </p>
+            <p
+              v-if="auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="auditor-email-hint"
+            >
+              Tiene el rol de auditor: solo un administrador de la plataforma puede cambiar su
+              correo.
+            </p>
+          </div>
           <div>
             <!-- Alta: la contraseña se genera sola y se muestra en claro para poder copiarla antes
                  de crear el usuario. Edición: campo oculto, sin generador (la clave que se fija
@@ -259,6 +273,7 @@
               placeholder="••••••••"
               :error="errors.password"
               :required="!editingUser"
+              :disabled="auditorCredentialsLocked"
             />
             <div v-if="!editingUser" class="mt-2 flex flex-wrap items-center gap-2">
               <BaseButton
@@ -278,7 +293,18 @@
                 <ArrowPathIcon class="w-4 h-4" /> Generar otra
               </BaseButton>
             </div>
-            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p
+              v-if="auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="auditor-password-hint"
+            >
+              Tiene el rol de auditor: solo un administrador de la plataforma puede cambiar su
+              contraseña.
+              <template v-if="isEditingOwnAccount"
+                >La tuya la podés cambiar en «Mi Cuenta».</template
+              >
+            </p>
+            <p v-else class="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {{
                 editingUser
                   ? 'Dejar en blanco para no cambiarla. Fijar una acá es lo que le habilita el acceso a un usuario que todavía no puede iniciar sesión.'
@@ -336,17 +362,25 @@
         </div>
         <label
           class="flex items-center gap-2"
-          :class="{ 'opacity-50': isEditingOwnAccount }"
-          :title="isEditingOwnAccount ? 'No podés deshabilitar tu propia cuenta' : undefined"
+          :class="{ 'opacity-50': !!enabledLockReason }"
+          :title="enabledLockReason"
         >
           <input
             v-model="form.enabled"
             type="checkbox"
-            :disabled="isEditingOwnAccount"
+            data-testid="enabled-checkbox"
+            :disabled="!!enabledLockReason"
             class="rounded border-slate-300 dark:border-slate-500 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed dark:text-blue-400"
           />
           <span class="text-sm text-slate-700 dark:text-slate-200">Usuario habilitado</span>
         </label>
+        <p
+          v-if="auditorStatusReason(editingUser)"
+          class="text-xs text-slate-500 dark:text-slate-400 -mt-2"
+          data-testid="auditor-enabled-hint"
+        >
+          {{ auditorStatusReason(editingUser) }}.
+        </p>
         <p class="text-xs text-slate-400 -mt-2">
           Un usuario deshabilitado no puede iniciar sesión, pero conserva su historial
           (evaluaciones, evidencia, auditoría) intacto -- a diferencia de eliminarlo.
@@ -377,6 +411,34 @@
               <span class="text-sm text-slate-700 dark:text-slate-200">{{ role.label }}</span>
             </label>
           </div>
+          <p
+            v-if="isEditingSystemAccount"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="system-role-hint"
+          >
+            Es la cuenta semilla del sistema: no se le puede quitar el rol de administrador.
+          </p>
+          <p
+            v-if="!isPlatformAdmin"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="auditor-role-hint"
+          >
+            Solo un administrador de la plataforma puede dar o quitar el rol de auditor.
+          </p>
+          <p
+            v-if="ownEvaluatorRoleHint"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="own-evaluator-role-hint"
+          >
+            {{ ownEvaluatorRoleHint }}
+          </p>
+          <p
+            v-if="roleCombinationHint"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="role-combination-hint"
+          >
+            {{ roleCombinationHint }}
+          </p>
           <p v-if="errors.roles" class="mt-1 text-xs text-red-600 dark:text-red-400">
             {{ errors.roles }}
           </p>
@@ -409,6 +471,7 @@
   import { useOrganizationsStore } from '@/stores/organizations';
   import { useAuthStore } from '@/stores/auth';
   import { generatePassword } from '@/utils/password';
+  import { ROLE_COMBINATION_REASON, combinesResponsibleAndAuditor } from '@/utils/auditConflict';
   import { usersService } from '@/services/resources';
   import { useNotification } from '@/composables/useUtils';
   import { ROLE_LABELS } from '@/utils/constants';
@@ -496,10 +559,60 @@
 
   // El backend rechaza deshabilitar la propia cuenta (dejaría a quien lo hace fuera del sistema
   // en el acto, sin nadie que pueda revertirlo -- ver UserService.update): se refleja acá para no
-  // dejar tildar el checkbox y recién enterarse del error al guardar.
-  const isEditingOwnAccount = computed(
-    () => !!editingUser.value && editingUser.value.id === authStore.user?.id,
+  // dejar tildar el checkbox y recién enterarse del error al guardar. Cuál es la propia lo dice el
+  // backend (`ownAccount`): el id de la ficha no es el `sub` del token de Keycloak.
+  const isEditingOwnAccount = computed(() => editingUser.value?.ownAccount === true);
+  const isEditingSystemAccount = computed(() => editingUser.value?.systemAccount === true);
+
+  // Ni la cuenta propia ni la semilla se deshabilitan o eliminan; los datos de la semilla solo los
+  // edita ella misma. Mismas reglas que UserService.
+  function canDisableOrDelete(user: User): boolean {
+    return !user.ownAccount && !user.systemAccount;
+  }
+
+  function canEdit(user: User): boolean {
+    return !user.systemAccount || user.ownAccount === true;
+  }
+
+  // Solo un PRISMA_ADMIN modifica la cuenta de otro (mismo criterio que
+  // UserService.assertNotPlatformAdmin). Devuelve el motivo, o undefined si no hay impedimento.
+  function adminLockReason(user: User): string | undefined {
+    return !isPlatformAdmin.value && user.roles.includes('PRISMA_ADMIN')
+      ? 'Solo un administrador de la plataforma puede modificar la cuenta de otro'
+      : undefined;
+  }
+
+  // Habilitar, deshabilitar y eliminar a un auditor es solo de PRISMA_ADMIN (mismo criterio que
+  // UserService.assertAuditorEnabledUnchanged y assertNotAuditor). Cuentan los roles guardados.
+  function auditorStatusReason(user: User | null): string | undefined {
+    return !isPlatformAdmin.value && user?.roles.includes('AUDITOR')
+      ? 'Solo un administrador de la plataforma puede habilitar, deshabilitar o eliminar a un auditor'
+      : undefined;
+  }
+
+  // Impedimentos para modificar la cuenta: primero el de las cuentas de administrador y después el
+  // alcance del responsable.
+  function manageLockReason(user: User): string | undefined {
+    return adminLockReason(user) ?? (canManageUser(user) ? undefined : OUT_OF_SCOPE_REASON);
+  }
+
+  function statusLockReason(user: User): string | undefined {
+    return manageLockReason(user) ?? auditorStatusReason(user);
+  }
+
+  // Motivo por el que la casilla «Usuario habilitado» del formulario no se puede tocar.
+  const enabledLockReason = computed(() =>
+    isEditingOwnAccount.value
+      ? 'No podés deshabilitar tu propia cuenta'
+      : auditorStatusReason(editingUser.value),
   );
+
+  // Quien no es PRISMA_ADMIN no cambia el correo ni la contraseña de un auditor (mismo criterio que
+  // UserService.assertAuditorCredentialsUnchanged). Cuentan los roles que la ficha ya tenía.
+  const auditorCredentialsLocked = computed(
+    () => !isPlatformAdmin.value && !!editingUser.value?.roles.includes('AUDITOR'),
+  );
+
   // Roles para los que `make mfa-enable` exige MFA (ver scripts/keycloak/enable-mfa.sh).
   const MFA_ROLES = ['PRISMA_ADMIN', 'ORG_RESPONSIBLE'];
   // Solo un PRISMA_ADMIN que edita a OTRO usuario y le fija una contraseña: es el caso en que el
@@ -631,7 +744,48 @@
 
   const RESPONSIBLE_GATED_ROLES = ['INTERNAL_EVALUATOR', 'AUDITOR', 'VIEWER'];
 
+  // Responsable + auditor no se puede asignar (UserService.assertResponsibleAuditorNotIntroduced).
+  // Una cuenta que ya tiene ambos se sigue editando: ahí los dos casilleros quedan libres.
+  const hasStoredRoleCombination = computed(() =>
+    combinesResponsibleAndAuditor(originalRoles.value),
+  );
+
+  function introducesRoleCombination(roleValue: string): boolean {
+    if (hasStoredRoleCombination.value || form.roles.includes(roleValue)) return false;
+    return combinesResponsibleAndAuditor([...form.roles, roleValue]);
+  }
+
+  const roleCombinationHint = computed(() => {
+    if (hasStoredRoleCombination.value) {
+      return 'Esta cuenta ya es responsable de organización y auditor, una combinación que hoy no se puede asignar: no puede auditar las organizaciones de las que es responsable. Se conserva mientras no se le quite uno de los dos roles.';
+    }
+    return form.roles.some((r) => r === 'ORG_RESPONSIBLE' || r === 'AUDITOR')
+      ? ROLE_COMBINATION_REASON
+      : undefined;
+  });
+
+  // Quien no es PRISMA_ADMIN no se da a sí mismo el rol de evaluador interno (mismo criterio que
+  // UserService.assertEvaluatorRoleNotSelfGranted). Si su ficha ya lo tiene, el casillero queda
+  // libre: puede conservarlo o quitárselo.
+  const managesOwnEvaluatorRole = computed(
+    () => !isPlatformAdmin.value && isEditingOwnAccount.value,
+  );
+  const ownEvaluatorRoleLocked = computed(
+    () => managesOwnEvaluatorRole.value && !originalRoles.value.includes('INTERNAL_EVALUATOR'),
+  );
+  const ownEvaluatorRoleHint = computed(() => {
+    if (!managesOwnEvaluatorRole.value) return undefined;
+    return ownEvaluatorRoleLocked.value
+      ? 'No podés darte el rol de evaluador interno: solo un administrador de la plataforma puede asignártelo.'
+      : 'Si te quitás el rol de evaluador interno y guardás, solo un administrador de la plataforma puede volver a dártelo.';
+  });
+
   function isRoleLocked(roleValue: string): boolean {
+    if (roleValue === 'PRISMA_ADMIN') return isEditingSystemAccount.value;
+    if (roleValue === 'INTERNAL_EVALUATOR' && ownEvaluatorRoleLocked.value) return true;
+    // Dar o quitar AUDITOR es solo de PRISMA_ADMIN: el casillero queda como esté.
+    if (roleValue === 'AUDITOR' && !isPlatformAdmin.value) return true;
+    if (introducesRoleCombination(roleValue)) return true;
     if (!RESPONSIBLE_GATED_ROLES.includes(roleValue)) return false;
     return needsResponsibleFirst.value && !form.roles.includes(roleValue);
   }

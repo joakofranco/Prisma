@@ -33,7 +33,12 @@
 
     <template v-else>
       <EvaluationLifecycleStepper v-if="evaluation" :status="evaluation.status" />
+      <BaseAlert v-if="auditConflict" variant="warning" data-testid="audit-conflict">
+        <strong>{{ AUDIT_CONFLICT_REASON }}</strong> La auditoría la tiene que hacer otra persona.
+        Lo que corresponde a la organización se consulta desde el detalle de la evaluación.
+      </BaseAlert>
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
       >
         <div class="flex items-center gap-2 mb-1">
@@ -309,18 +314,21 @@
       </div>
 
       <AuditEvaluatorNotes
+        v-if="!auditConflict"
         :model="evaluatorNotes"
         :catalog="verdictCatalog"
         :catalog-version="evaluation?.catalogVersion"
       />
 
       <AuditOrgComments
+        v-if="!auditConflict"
         :model="orgComments"
         :catalog="verdictCatalog"
         :catalog-version="evaluation?.catalogVersion"
       />
 
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
         data-testid="verdict-section"
       >
@@ -463,6 +471,7 @@
       </div>
 
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
       >
         <div class="flex items-center justify-between mb-1 gap-3">
@@ -648,12 +657,14 @@
   } from '@/services/resources';
   import { formatDate, getErrorMessage } from '@/utils/helpers';
   import { useNotification } from '@/composables/useUtils';
+  import BaseAlert from '@/components/common/BaseAlert.vue';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import AiTraceButton from '@/components/ai/AiTraceButton.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
   import BaseTextarea from '@/components/common/BaseTextarea.vue';
   import { useAuthStore } from '@/stores/auth';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
   import {
     VERDICT_OPTIONS,
     VERDICT_LABELS,
@@ -703,7 +714,12 @@
   const evaluation = ref<Evaluation | null>(null);
   // Crear, editar y cambiar el estado de una observación solo se puede mientras la evaluación está
   // en auditoría (el backend lo exige igual y responde 409): fuera de eso quedan como registro.
-  const canWriteObservations = computed(() => evaluation.value?.status === 'IN_AUDIT');
+  const canWriteObservations = computed(
+    () => evaluation.value?.status === 'IN_AUDIT' && !auditConflict.value,
+  );
+  // Quien además es responsable de la organización no audita: el backend rechaza todo lo propio
+  // del auditor, así que la pantalla muestra solo el motivo.
+  const auditConflict = computed(() => evaluation.value?.auditConflict === true);
   const editingObservation = ref<AuditObservation | null>(null);
   const obsError = ref('');
 
@@ -794,7 +810,7 @@
   });
 
   async function loadSuggestions() {
-    if (evaluation.value?.status !== 'IN_AUDIT' || globalEvidences.value.length === 0) return;
+    if (!canWriteObservations.value || globalEvidences.value.length === 0) return;
     try {
       const { data } = await evidenceService.getSuggestions(evaluationId);
       suggestions.value = data;
@@ -1074,7 +1090,7 @@
   // Al abrir la evaluación en auditoría las citas ya están calculadas y guardadas, con sus
   // decisiones: se muestran sin buscar. Si no hay (o la evaluación no está en auditoría) no pasa nada.
   async function loadSavedCitations() {
-    if (evaluation.value?.status !== 'IN_AUDIT') return;
+    if (!canWriteObservations.value) return;
     try {
       const { data } = await evidenceService.getSavedCitations(evaluationId);
       const grouped: Record<string, EvidenceCitation[]> = {};
@@ -1377,6 +1393,7 @@
     try {
       const { data: evaluationData } = await evaluationsService.getById(evaluationId);
       evaluation.value = evaluationData;
+      if (evaluationData.auditConflict) return;
       // Sin esperar: si falla otra de las cargas, los comentarios y anotaciones se ven igual.
       void orgComments.load(false);
       void evaluatorNotes.load();

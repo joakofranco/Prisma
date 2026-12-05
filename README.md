@@ -440,6 +440,7 @@ make security-scan       # Trivy local (filesystem)
 make certs / certs-force # Genera/regenera el certificado TLS local de nginx
 make internal-ca         # Genera la CA interna y los certificados TLS por servicio
 make mfa-enable / mfa-status / mfa-disable   # MFA obligatoria en Keycloak para los roles administrativos
+make role-differences                        # solo lectura: roles de Keycloak que no están guardados en PRISMA (antes de desplegar)
 make auth-policy / auth-policy-status        # Vigencia del enlace de recuperación y bloqueo por intentos fallidos
 make swarm-deploy / swarm-ps / swarm-down    # Despliegue con réplicas en Docker Swarm (docker-stack.yml)
 make prod-up / prod-secrets                  # Producción: generar las contraseñas al azar, mostrarlas y levantar el stack

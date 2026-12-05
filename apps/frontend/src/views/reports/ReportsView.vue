@@ -229,11 +229,19 @@
             <p class="text-xs text-slate-500 dark:text-slate-400">
               {{ eval_.organizationName }} — {{ formatDate(eval_.createdAt) }}
             </p>
+            <p
+              v-if="eval_.auditConflict"
+              class="mt-1 text-xs text-amber-700 dark:text-amber-400"
+              data-testid="preliminary-conflict"
+            >
+              {{ AUDIT_CONFLICT_REASON }}
+            </p>
           </div>
           <div class="flex gap-2">
             <BaseButton
               variant="ghost"
               size="sm"
+              :disabled="eval_.auditConflict"
               :loading="generatingPreliminaryPdf === eval_.id"
               @click="generatePreliminaryPDF(eval_.id)"
             >
@@ -242,6 +250,7 @@
             <BaseButton
               variant="ghost"
               size="sm"
+              :disabled="eval_.auditConflict"
               :loading="generatingPreliminaryExcel === eval_.id"
               @click="generatePreliminaryExcel(eval_.id)"
             >
@@ -264,6 +273,7 @@
     getStatusLabel,
   } from '@/utils/helpers';
   import { saveBlob } from '@/utils/files';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
   import { useNotification } from '@/composables/useUtils';
   import { useAuthStore } from '@/stores/auth';
   import BaseButton from '@/components/common/BaseButton.vue';

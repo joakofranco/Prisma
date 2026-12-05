@@ -54,11 +54,77 @@ class CurrentUserServiceTest {
         .header("alg", "none")
         .subject("sub-1")
         .claim("email", email)
+        .claim("email_verified", true)
         .build();
   }
 
+  private static Jwt jwt(UUID subject, String email, Object emailVerified) {
+    Jwt.Builder builder =
+        Jwt.withTokenValue("t")
+            .header("alg", "none")
+            .subject(subject.toString())
+            .claim("email", email);
+    if (emailVerified != null) {
+      builder.claim("email_verified", emailVerified);
+    }
+    return builder.build();
+  }
+
   @Test
-  void resolvesUserByJwtEmail() {
+  void theKeycloakAccountPrevailsOverTheTokenEmail() {
+    UUID subject = UUID.randomUUID();
+    user.setKeycloakId(subject);
+    user.setEnabled(false);
+    when(userRepository.findByKeycloakId(subject)).thenReturn(java.util.List.of(user));
+
+    assertEquals(Optional.of(user), service.userFor(jwt(subject, "ajeno@prisma.local", false)));
+    verify(userRepository, never()).findByEmail(any());
+  }
+
+  @Test
+  void anAccountLinkedToSeveralRecordsResolvesToNone() {
+    UUID subject = UUID.randomUUID();
+    when(userRepository.findByKeycloakId(subject))
+        .thenReturn(java.util.List.of(user, User.builder().id(UUID.randomUUID()).build()));
+
+    assertTrue(service.userFor(jwt(subject, user.getEmail(), true)).isEmpty());
+    verify(userRepository, never()).findByEmail(any());
+  }
+
+  @Test
+  void aVerifiedEmailReachesAnEnabledUnlinkedRecord() {
+    when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+    assertEquals(Optional.of(user), service.userFor(jwt(UUID.randomUUID(), user.getEmail(), true)));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"false", "true"})
+  void onlyABooleanTrueCountsAsAVerifiedEmail(String emailVerified) {
+    when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+    assertTrue(service.userFor(jwt(UUID.randomUUID(), user.getEmail(), emailVerified)).isEmpty());
+  }
+
+  @Test
+  void theEmailDoesNotReachADisabledRecord() {
+    user.setEnabled(false);
+    when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+    assertTrue(service.userFor(jwt(UUID.randomUUID(), user.getEmail(), true)).isEmpty());
+  }
+
+  @Test
+  void theEmailDoesNotReachARecordLinkedToAnotherAccount() {
+    user.setKeycloakId(UUID.randomUUID());
+    when(userRepository.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+
+    assertTrue(service.userFor(jwt(UUID.randomUUID(), user.getEmail(), true)).isEmpty());
+  }
+
+  @Test
+  void resolvesAnUnlinkedUserByItsVerifiedJwtEmail() {
     Jwt jwt = jwtWithEmail("admin@prisma.local");
     when(userRepository.findByEmail("admin@prisma.local")).thenReturn(Optional.of(user));
     SecurityContextHolder.getContext()

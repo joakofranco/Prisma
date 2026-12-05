@@ -310,8 +310,9 @@ Si persiste, reiniciar Docker Desktop antes de reintentar.
 del id de quien hizo el borrado.
 
 **Causa raíz — no es un bug de la bitácora, es la firma de un self-delete:** `AuditLogService`
-resuelve "quién hizo esto" buscando al usuario actual por email **después** de que la operación ya
-corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
+resuelve "quién hizo esto" buscando la ficha de la sesión
+([por su cuenta de Keycloak](#vínculo-entre-fichas-y-cuentas-de-keycloak)) **después** de que la
+operación ya corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
 fue un usuario borrándose **a sí mismo**, esa búsqueda ya no encuentra la fila (se acaba de borrar,
 en la misma transacción) y el actor queda en blanco. Este patrón fue exactamente cómo se detectó
 en la práctica el bug real de "un usuario podía borrarse a sí mismo o borrar al administrador
@@ -543,6 +544,140 @@ archivo entero …`) y las cuenta `prisma_evidence_quarantine_not_analyzable`. S
 `prisma_evidence_quarantine_oldest_age_seconds` hasta que se eliminen.
 
 No cambiar `scan_status` a mano: una evidencia sale de la cuarentena solo con un análisis completo.
+
+## Cuentas con responsable de organización y auditor (conflicto de interés)
+
+La combinación `ORG_RESPONSIBLE` + `AUDITOR` ya no se puede asignar, pero las cuentas que la tenían
+no se modifican solas: no pueden auditar las organizaciones de las que son responsables. Para
+listarlas (consulta de **solo lectura**):
+
+```sql
+SELECT u.id,
+       u.email,
+       u.first_name,
+       u.last_name,
+       u.enabled,
+       EXISTS (SELECT 1 FROM prisma.user_roles a
+                WHERE a.user_id = u.id AND a.role = 'PRISMA_ADMIN') AS es_administrador,
+       string_agg(o.name, ', ' ORDER BY o.name) AS organizaciones
+  FROM prisma.users u
+  JOIN prisma.user_roles resp ON resp.user_id = u.id AND resp.role = 'ORG_RESPONSIBLE'
+  JOIN prisma.user_roles aud ON aud.user_id = u.id AND aud.role = 'AUDITOR'
+  LEFT JOIN prisma.user_organizations uo ON uo.user_id = u.id
+  LEFT JOIN prisma.organizations o ON o.id = uo.organization_id
+ GROUP BY u.id
+ ORDER BY u.email;
+```
+
+Se puede correr dentro del contenedor, con las variables que ya tiene definidas:
+`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`.
+
+**Para regularizar una cuenta,** un `PRISMA_ADMIN` le quita uno de los dos roles desde
+**Usuarios**; después no se puede volver a sumar. Sus otros datos se pueden editar sin tocar los
+roles. El control es de la aplicación: no asignar la combinación desde la consola de Keycloak.
+
+## Vínculo entre fichas y cuentas de Keycloak
+
+La ficha de quien usa la aplicación es la vinculada a su cuenta de Keycloak (`keycloak_id`). El
+correo solo vale para una ficha sin vincular, habilitada y con el correo verificado en Keycloak (ver
+[`SECURITY.md`](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
+
+**Al actualizar un entorno existente:** desplegar `backend-core` y correr `make auth-policy` (sin ese
+paso las personas siguen pudiendo cambiar su correo en Keycloak). Antes del despliegue,
+[comparar los roles](#roles-de-keycloak-y-roles-guardados-en-prisma). Conviene hacer estas revisiones,
+todas de solo lectura, antes del despliegue.
+
+**En la base** (`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`):
+
+```sql
+-- 1. Una cuenta de Keycloak vinculada a más de una ficha: no va a resolver ninguna.
+SELECT keycloak_id, string_agg(email, ', ') AS fichas
+  FROM prisma.users WHERE keycloak_id IS NOT NULL
+ GROUP BY keycloak_id HAVING count(*) > 1;
+
+-- 2. Fichas sin vincular: se van a vincular en el próximo ingreso con el correo verificado.
+SELECT email, enabled, created_at FROM prisma.users WHERE keycloak_id IS NULL ORDER BY email;
+
+-- 3. Vínculos actuales, para comparar con la lista de cuentas de Keycloak.
+SELECT keycloak_id, email, enabled FROM prisma.users WHERE keycloak_id IS NOT NULL ORDER BY email;
+
+-- 4. Vínculos que se crearon al ingresar (lo esperable es la semilla y altas antiguas).
+SELECT created_at, resource, ip_address FROM audit.audit_logs
+ WHERE action = 'LINK_KEYCLOAK_ACCOUNT' ORDER BY created_at;
+```
+
+**En Keycloak:**
+
+```bash
+KC="docker exec -it prisma-keycloak /opt/keycloak/bin/kcadm.sh"
+# Pide la contraseña del administrador de Keycloak.
+$KC config credentials --server http://localhost:8080/auth --realm master --user <administrador>
+# Cuentas del realm: id, usuario, correo, verificado, habilitado.
+$KC get users -r prisma -q max=1000 --fields id,username,email,emailVerified,enabled --format csv --noquotes
+# Cambios de perfil hechos por las propias personas (Keycloak guarda los eventos 30 días): mirar los
+# que traigan previous_email / updated_email.
+$KC get events -r prisma -q type=UPDATE_PROFILE -q max=1000
+$KC get events -r prisma -q type=UPDATE_EMAIL -q max=1000
+```
+
+**Qué corregir:**
+
+| Caso | Qué pasa | Cómo se regulariza |
+|---|---|---|
+| El `keycloak_id` de una ficha no es el `id` de la cuenta que usa esa persona (p. ej. se recreó la base de Keycloak y no la de PRISMA, o la cuenta se rehízo en la consola) | No puede usar la aplicación | Confirmar de quién es la cuenta y poner `keycloak_id = NULL` en esa ficha: se vincula en el próximo ingreso |
+| Ficha sin vincular cuya cuenta tiene el correo sin verificar | No puede usar la aplicación | Confirmar de quién es la cuenta y marcar «Email verified» en la consola de Keycloak |
+| Una cuenta vinculada a varias fichas | No resuelve ninguna | Dejar el `keycloak_id` solo en la ficha de su dueño y `NULL` en las demás; revisar qué se hizo con ellas en la bitácora |
+| El correo o el usuario de la cuenta no coinciden con los de su ficha | La persona entra a su ficha, pero con otro correo | Averiguar quién lo cambió; guardar la ficha desde **Usuarios** vuelve a copiar a Keycloak el correo de PRISMA |
+
+El `UPDATE` de `keycloak_id` es manual y solo con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET keycloak_id = NULL WHERE email = '<correo de la ficha>';
+```
+
+## Roles de Keycloak y roles guardados en PRISMA
+
+`backend-core` concede solo los roles que están a la vez en el token y en `prisma.user_roles`, y no
+deja usar la API a una cuenta sin ficha o con la ficha deshabilitada (ver
+[`SECURITY.md`](../SECURITY.md#permisos-de-la-sesión-roles-y-estado-de-la-cuenta)). Los roles se
+administran desde **Usuarios**: asignarlos solo en la consola de Keycloak no concede nada.
+
+**Antes de actualizar un entorno existente,** con Keycloak y PostgreSQL levantados:
+
+```bash
+make role-differences
+```
+
+Es de solo lectura: compara los roles efectivos de cada cuenta del realm (directos, compuestos y de
+grupos) con las fichas, y no lee `.env` (usa las variables de administrador del contenedor de
+Keycloak; si esa contraseña se cambió después de instalar, exportar `PRISMA_KC_USER` y
+`PRISMA_KC_PASSWORD`). Sale con `0` si nadie pierde permisos, `1` si hay casos y `2` si no se pudo
+comprobar. Revisar también la cuenta semilla: tiene que quedar sin diferencias.
+
+| Aviso | Cómo se regulariza (con la identidad y el rol confirmados) |
+|---|---|
+| Rol en Keycloak y no en la ficha | Si corresponde, un `PRISMA_ADMIN` lo asigna desde **Usuarios** (guarda en la ficha y sincroniza Keycloak). Si no, quitarlo en Keycloak |
+| Sin ficha que le corresponda | Dar de alta la ficha desde **Usuarios**, o revisar el [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) si la ficha existe |
+| Ficha deshabilitada con la cuenta habilitada | Habilitar la ficha desde **Usuarios** si la persona debe entrar; si no, deshabilitar la cuenta en Keycloak |
+| Cuenta vinculada a varias fichas | Ver [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) |
+
+Guardar un usuario desde **Usuarios** reemplaza sus roles de Keycloak por los de la ficha.
+
+**Si ningún administrador puede entrar** (la ficha semilla perdió el rol o quedó deshabilitada), se
+corrige en la base, con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET enabled = true WHERE id = 'b0000000-0000-0000-0000-000000000001';
+INSERT INTO prisma.user_roles (user_id, role)
+VALUES ('b0000000-0000-0000-0000-000000000001', 'PRISMA_ADMIN') ON CONFLICT DO NOTHING;
+```
+
+La cuenta de Keycloak también tiene que estar habilitada y tener `PRISMA_ADMIN`.
+
+**Síntomas en la aplicación:** `401` con `ACCOUNT_DISABLED` = la ficha está deshabilitada (la
+interfaz cierra la sesión). `403` con «Tu cuenta de acceso no corresponde a ningún usuario de
+PRISMA» = no hay ficha para esa cuenta. `403` en una sola acción = el rol no está en la ficha o el
+token es anterior a que se lo dieran (volver a ingresar).
 
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 

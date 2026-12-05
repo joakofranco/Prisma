@@ -21,6 +21,17 @@ Keycloak: `Authorization: Bearer <token>`. El token se obtiene vía el flujo nor
 (la SPA usa `keycloak-js` con PKCE); para probar por API directo, ver el flujo ROPC documentado en
 [`Testing.md`](../desarrollo/Testing.md#obtener-un-token-para-probar-la-api-a-mano).
 
+La ficha de usuario de la sesión es la vinculada a la cuenta de Keycloak del token (`sub`); el correo
+solo vale, si viene verificado, para una ficha todavía sin vincular
+([detalle](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
+
+Además del token, hace falta una ficha **habilitada**, incluso en los endpoints que dicen «cualquiera
+autenticado». Los roles de las tablas se conceden solo si están **a la vez** en el token y guardados
+en `prisma.users`: quitar un rol vale desde la petición siguiente y sumarlo, al renovarse el token.
+Un token válido de una cuenta deshabilitada recibe **401** (`ACCOUNT_DISABLED`) y uno que no
+corresponde a ninguna ficha, **403** (`ACCESS_DENIED`)
+([detalle](../SECURITY.md#permisos-de-la-sesión-roles-y-estado-de-la-cuenta)).
+
 Los endpoints de `backend-ai` (`/api/v1/rag/*`, `/api/v1/evidence/*`) no los llama la SPA — sólo
 `backend-core`, autenticado con el header interno `X-Internal-Api-Key` (`AI_INTERNAL_API_KEY`).
 Llamarlos sin ese header da `401`.
@@ -45,7 +56,8 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 |---|---|---|
 | 400 | `INVALID_REQUEST` | Regla de negocio violada (ej. transición de estado inválida, evaluación no editable) |
 | 400 | `VALIDATION_ERROR` | Bean Validation falló — `details` trae el mapa campo → mensajes |
-| 403 | `ACCESS_DENIED` | Rol sin permiso, o `CurrentUserService.assertOrganizationAccess` rechazó por tenant |
+| 401 | `ACCOUNT_DISABLED` | Token válido de una cuenta deshabilitada (un token inválido o vencido recibe `401` sin cuerpo) |
+| 403 | `ACCESS_DENIED` | Rol sin permiso (en el token o en la ficha), token sin ficha de usuario, o `CurrentUserService.assertOrganizationAccess` rechazó por tenant |
 | 404 | `NOT_FOUND` | El recurso no existe |
 | 409 | `CONFLICT` | Ej. email duplicado al crear un usuario |
 
@@ -74,16 +86,22 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 
 ## Usuarios — `/api/users`
 
+Las operaciones que modifican usuarios exigen además, en el propio servicio, que la ficha de quien
+pide tenga guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` **con una organización**
+(`POST /{id}/unlock`: solo `PRISMA_ADMIN`). Si no, responden **403** (`ACCESS_DENIED`) sin hacer
+cambios. Un rol quitado o una cuenta deshabilitada ya los rechaza el
+[control central](#autenticación).
+
 | Método | Path | Rol | Notas |
 |---|---|---|---|
-| GET | `/` | cualquiera autenticado | mismo criterio de scoping que Organizaciones (por tenant/auditadas/todas). `?search=` busca en el email, en «Nombre Apellido» y en el nombre de cualquiera de sus organizaciones, sin distinguir mayúsculas, tildes ni puntos (`ana.perez` y `anaperez` coinciden). Cada usuario trae `locked` (`true` = su cuenta está bloqueada por intentos fallidos ahora; `false` = no; `null` = sin cuenta en Keycloak o Keycloak no respondió) y `lockedUntil` (hasta cuándo, solo si `locked`) |
+| GET | `/` | cualquiera autenticado | mismo criterio de scoping que Organizaciones (por tenant/auditadas/todas). `?search=` busca en el email, en «Nombre Apellido» y en el nombre de cualquiera de sus organizaciones, sin distinguir mayúsculas, tildes ni puntos (`ana.perez` y `anaperez` coinciden). Cada usuario trae `locked` (`true` = su cuenta está bloqueada por intentos fallidos ahora; `false` = no; `null` = sin cuenta en Keycloak o Keycloak no respondió) y `lockedUntil` (hasta cuándo, solo si `locked`). También `systemAccount` (es la cuenta semilla `admin@prisma.local`) y `ownAccount` (es la cuenta de quien consulta; el `id` de la ficha no es el `sub` del token) |
 | GET | `/{id}` | cualquiera autenticado | un usuario siempre puede ver su propia ficha aunque esté fuera de su tenant |
-| POST | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `{email, firstName, lastName, organizationIds?, roles[], password, enabled?}` — provisiona la cuenta en Keycloak (sin `password` no puede loguearse nunca). `organizationIds` es la membresía M:N usuario↔organización y su cantidad depende del rol: `ORG_RESPONSIBLE`/`VIEWER` exactamente **1**, `AUDITOR` **≥1**, `INTERNAL_EVALUATOR` cualquier cantidad (con **0** es un evaluador *general* que accede a todas las organizaciones), `PRISMA_ADMIN` ninguna (global; si lo tiene, no se validan los demás roles). Incumplirlo → **400**. `ORG_RESPONSIBLE`: solo puede asignar su propia organización (**403** si pide otra u otorga `PRISMA_ADMIN`) y nunca crea evaluadores generales. En `PUT`, `organizationIds` omitido = sin cambios y `[]` = quitarle todas (solo `PRISMA_ADMIN` las cambia). `enabled` es opcional, `true` si se omite |
-| PUT | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | mismo shape; si trae `password`, la resetea (permanente) también en Keycloak. `enabled: false` **deshabilita** al usuario (sincronizado a Keycloak: no puede autenticarse) sin borrarlo — conserva historial, a diferencia de `DELETE`; `enabled` ausente/`null` deja el estado como estaba. **400** si se intenta deshabilitar la propia cuenta o al administrador global sembrado. `ORG_RESPONSIBLE`: **403** si el usuario destino no es de su organización, si intenta reubicarlo en otra, o si intenta otorgar `PRISMA_ADMIN` |
-| DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | **rechaza con 400** si el `id` es el del usuario autenticado actual, o el del administrador global sembrado (`b0000000-0000-0000-0000-000000000001`); `ORG_RESPONSIBLE` además recibe **403** si el usuario destino no es de su organización — ver [`SECURITY.md`](../SECURITY.md) |
-| POST | `/invitations` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | alta por invitación: crea la cuenta sin contraseña y Keycloak envía un correo para verificar el email y definirla. Mismas reglas de roles y organizaciones que `POST /` |
+| POST | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | `{email, firstName, lastName, organizationIds?, roles[], password, enabled?}` — provisiona la cuenta en Keycloak (sin `password` no puede loguearse nunca). `organizationIds` es la membresía M:N usuario↔organización y su cantidad depende del rol: `ORG_RESPONSIBLE`/`VIEWER` exactamente **1**, `AUDITOR` **≥1**, `INTERNAL_EVALUATOR` cualquier cantidad (con **0** es un evaluador *general* que accede a todas las organizaciones), `PRISMA_ADMIN` ninguna (global; si lo tiene, no se validan los demás roles). Incumplirlo → **400**. `ORG_RESPONSIBLE` y `AUDITOR` no se combinan: pedir ambos → **409**, lo pida quien lo pida y aunque incluya `PRISMA_ADMIN`. `ORG_RESPONSIBLE`: solo puede asignar su propia organización (**403** si pide otra u otorga `PRISMA_ADMIN` o `AUDITOR`: auditores solo los crea `PRISMA_ADMIN`) y nunca crea evaluadores generales. En `PUT`, `organizationIds` omitido = sin cambios y `[]` = quitarle todas (solo `PRISMA_ADMIN` las cambia). `enabled` es opcional, `true` si se omite |
+| PUT | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | mismo shape; si trae `password`, la resetea (permanente) también en Keycloak. `enabled: false` **deshabilita** al usuario (sincronizado a Keycloak: no puede autenticarse) sin borrarlo — conserva historial, a diferencia de `DELETE`; `enabled` ausente/`null` deja el estado como estaba. **400** si se intenta deshabilitar la propia cuenta o al administrador global sembrado. **409** si la edición deja con `ORG_RESPONSIBLE` y `AUDITOR` a quien no tenía ambos; quien ya los tiene se edita con normalidad (repitiéndolos en `roles`). Los datos del administrador global sembrado solo los edita su propia cuenta (**400** para cualquier otra), y ni ella puede cambiar su correo ni quitarse el rol `PRISMA_ADMIN` (**400**). `ORG_RESPONSIBLE`: **403** si el usuario destino no es de su organización, si intenta reubicarlo en otra, si intenta otorgar `PRISMA_ADMIN`, o si el usuario destino tiene `PRISMA_ADMIN` (no puede modificar nada de esa cuenta, sea cual sea el body). **403** si agrega `INTERNAL_EVALUATOR` a su propia cuenta (conservarlo o quitárselo se acepta; a otros usuarios se lo puede dar). También **403** si agrega o quita el rol `AUDITOR` (a cualquiera, incluido él mismo; `roles` omitido o `[]` sobre un auditor cuenta como quitarlo), o si cambia el correo o la contraseña de un usuario que lo tiene; los demás datos de un auditor se editan como siempre (el body debe repetir `AUDITOR` en `roles`), salvo su estado: **403** si cambia `enabled` de un usuario que tiene `AUDITOR` (habilitar o deshabilitar auditores es solo de `PRISMA_ADMIN`; mandar el mismo valor u omitirlo se acepta) |
+| DELETE | `/{id}` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | **rechaza con 400** si el `id` es el del usuario autenticado actual, o el del administrador global sembrado (`b0000000-0000-0000-0000-000000000001`); `ORG_RESPONSIBLE` además recibe **403** si el usuario destino no es de su organización o tiene `PRISMA_ADMIN` o `AUDITOR` (a un auditor solo lo elimina `PRISMA_ADMIN`). **409** si alguna fila lo referencia (evaluaciones creadas o aprobadas, respuestas, comentarios de subcategoría, comentarios propios del Responsable, evidencias, observaciones, dictámenes, marcas «para revisar», decisiones sobre citas o sobre sugerencias de control, organización a su cargo): corresponde deshabilitarlo. La cuenta de Keycloak se borra recién después de confirmada la baja en la base, así que un borrado fallido no deja la ficha sin cuenta de acceso — ver [`SECURITY.md`](../SECURITY.md) |
+| POST | `/invitations` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | alta por invitación: crea la cuenta sin contraseña y Keycloak envía un correo para verificar el email y definirla. El rol es siempre `INTERNAL_EVALUATOR` (no se puede invitar a un auditor ni a un responsable, así que tampoco la combinación de ambos); mismas reglas de organizaciones que `POST /` |
 | GET | `/invitations/availability` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | indica si se pueden enviar invitaciones (requiere el correo de Keycloak configurado) |
-| POST | `/{id}/invitation/resend` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | reenvía el correo de invitación a un usuario que todavía no la completó |
+| POST | `/{id}/invitation/resend` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | reenvía el correo de invitación a un usuario que todavía no la completó. `ORG_RESPONSIBLE`: **403** si el usuario destino no es de su organización o tiene `PRISMA_ADMIN` |
 | POST | `/{id}/unlock` | `PRISMA_ADMIN` | desbloquea una cuenta bloqueada por intentos fallidos de inicio de sesión |
 
 ## Cuenta propia — `/api/account`
@@ -138,7 +156,7 @@ fila. La regla es de la aplicación: no la imponen restricciones de la base ante
 
 | Método | Path | Rol | Notas |
 |---|---|---|---|
-| GET | `/` | cualquiera autenticado | filtros `?status=` / `?organizationId=`, scoping por tenant/auditadas/todas |
+| GET | `/` | cualquiera autenticado | filtros `?status=` / `?organizationId=`, scoping por tenant/auditadas/todas. Cada evaluación trae `auditConflict` (`true` si el usuario que consulta no puede auditarla por [conflicto de interés](#conflicto-de-interés-del-auditor)); `assignedAuditorNames` no incluye a quien tiene conflicto con esa organización |
 | GET | `/{id}` | cualquiera autenticado | 403 fuera de tenant/organizaciones auditadas |
 | POST | `/` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` | `{name, organizationId, catalogVersion, communityProfileId?}` — nace en `DRAFT`. Solo en una organización a la que el usuario accede (403 en otra; el evaluador general, sin organizaciones asignadas, accede a todas) |
 | PATCH | `/{id}/status` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR`, `AUDITOR` | `{status}` — **valida la transición** (tabla de estados válidos) y **qué rol puede dispararla**, no sólo que el rol pueda llamar al endpoint. Ver el ciclo de vida completo en el `README.md` y el detalle de reglas en [`Codigo.md`](Codigo.md) |
@@ -248,6 +266,7 @@ con el nombre del autor y la fecha.
   solo lectura (por subcategoría y por control, y junto a cada control del dictamen) y no puede
   crearlos, editarlos ni eliminarlos (`403`). No aparecen en los reportes.
 - El control tiene que ser del catálogo y del perfil de la evaluación; la subcategoría, del catálogo.
+- Quien tiene comentarios no se puede eliminar (`409` en `DELETE /api/users/{id}`): se deshabilita.
 - Cada alta, edición o baja deja una entrada en la bitácora (`ORG_COMMENT_ADDED`,
   `ORG_COMMENT_UPDATED`, `ORG_COMMENT_DELETED`), sin el texto.
 - No cuentan como respuestas: no entran en `evaluation_change_history`, en la gráfica de avance ni en
@@ -273,7 +292,28 @@ Archivar no está permitido desde `READY_FOR_AUDIT` ni `IN_AUDIT` (hay una audit
 
 Cualquier otra combinación (saltear estados, retroceder desde uno que no sea `IN_AUDIT`, etc.)
 devuelve `400 INVALID_REQUEST`. `PRISMA_ADMIN` puede disparar cualquier transición válida sin
-importar el rol que normalmente le correspondería.
+importar el rol que normalmente le correspondería. La excepción es el
+[conflicto de interés del auditor](#conflicto-de-interés-del-auditor): las transiciones a
+`IN_AUDIT`, `APPROVED` y `RETURNED` responden `403` a quien lo tenga.
+
+### Conflicto de interés del auditor
+
+La combinación `ORG_RESPONSIBLE` + `AUDITOR` ya no se puede asignar, pero hay cuentas que pueden
+tenerla ([cómo listarlas](../operacion/RUNBOOK.md#cuentas-con-responsable-de-organización-y-auditor-conflicto-de-interés)).
+Quien tiene a la vez ambos roles no puede auditar una organización de la que es
+responsable (la que tiene asignada, o aquella que lo registra como responsable). Se decide por los
+roles guardados y vale aunque además tenga `PRISMA_ADMIN`. Responden `403` (`ACCESS_DENIED`):
+
+- `PATCH /api/evaluations/{id}/status` hacia `IN_AUDIT`, `APPROVED` o `RETURNED`.
+- Dictámenes (`/api/audit/verdicts`): listar, fijar y deshacer el que salió de una cita.
+- Observaciones (`/api/audit/observations`): crear y modificar. La lectura sigue la regla de la
+  organización (solo desde que la evaluación vuelve).
+- Citas de la IA: obtenerlas, listar las guardadas, volver a buscarlas y aceptarlas o rechazarlas.
+- Sugerencias de control de la evidencia global: listarlas y decidirlas.
+- Informe preliminar (PDF y Excel).
+
+Lo que esos endpoints comparten con el responsable (marcas «para revisar», descarga de evidencia,
+comparación, bitácora, plan de mejora) no cambia.
 
 ## Evidencia — `/api/evidence`
 
@@ -514,7 +554,7 @@ el motivo. `aiIndexed` es `true` solo con `INDEXED`. Al liberarse de cuarentena 
 | GET | `/{id}/excel` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | reporte final; `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`. Solo con la evaluación `APPROVED` (409 si no) |
 | GET | `/{id}/executive/pdf` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | **reporte ejecutivo gerencial** (RF-REP-01), aparte del reporte final: 1 a 2 páginas con organización y evaluación, perfil comunitario, madurez global, radar por función, las 5 mayores brechas y las 5 acciones principales del plan de mejora (por prioridad y fecha límite; «Sin acciones registradas» si no hay). Solo con la evaluación `APPROVED` (409 si no). El auditor no lo descarga |
 | GET | `/{id}/technical/pdf` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE` | reporte técnico detallado. Mismo criterio de estado que el reporte final |
-| GET | `/{id}/preliminary/pdf`, `/{id}/preliminary/excel` | `PRISMA_ADMIN`, `AUDITOR` | informe preliminar de auditoría. Solo con la evaluación `IN_AUDIT` (409 si no) |
+| GET | `/{id}/preliminary/pdf`, `/{id}/preliminary/excel` | `PRISMA_ADMIN`, `AUDITOR` | informe preliminar de auditoría. Solo con la evaluación `IN_AUDIT` (409 si no). `403` con [conflicto de interés](#conflicto-de-interés-del-auditor) |
 | GET | `/{id}/improvement-plan/pdf`, `/{id}/improvement-plan/excel` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | **exportación del plan de mejora** (RF-PLN-05): acción, control, prioridad, estado, responsable, vencimiento y comentarios, ordenado por prioridad y fecha límite. El PDF es A4 horizontal con un resumen de avance por estado y prioridad; el Excel es una hoja «Plan de mejora» con filtros y primera fila fija. Una acción abierta con fecha vencida figura como «Vencida». No depende del estado de la evaluación. **400 si el plan no tiene acciones** |
 | POST | `/verify` | `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `AUDITOR` | **verificación de un PDF sellado** (RF-REP-06). `multipart/form-data` con el campo `file` (PDF, máximo 50 MB; 400 si está vacío, no es un PDF o no se pueden leer sus firmas). Devuelve `valid` (verdadero solo si se cumple todo lo siguiente), `sealedByPrisma`, `signedByUser`, `intact` (ninguna firma falla y la última cubre todo el documento), `registered` y `userMatchesRegistry` (PRISMA registró la emisión de ese PDF, por su SHA-256, y el usuario coincide con el de la firma), `registeredAt`, `registeredUserId`, `sha256`, un `message` en español y la lista `signatures` (`role` `PRISMA`/`USER`/`UNKNOWN`, `signerName`, `signerEmail`, `signerUserId`, `signedAt`, `integrityValid`, `trusted`, `coversWholeDocument`). Con el sellado deshabilitado responde `sealingAvailable: false` |
 

@@ -28,6 +28,10 @@ export interface User {
   locked?: boolean | null;
   /** Hasta cuándo dura el bloqueo (solo si `locked`). */
   lockedUntil?: string | null;
+  /** Cuenta semilla del sistema: no se deshabilita ni se elimina, y solo ella edita sus datos. */
+  systemAccount?: boolean;
+  /** La cuenta de quien consulta (lo resuelve el backend: `id` no es el `sub` de Keycloak). */
+  ownAccount?: boolean;
 }
 
 /** Alta por invitación: el rol es siempre Evaluador interno y lo fija el backend. */
@@ -278,6 +282,8 @@ export interface Evaluation {
   createdByName?: string | null;
   /** Auditores con esta organización asignada (no necesariamente quien ya la auditó). */
   assignedAuditorNames?: string[];
+  /** Quien consulta no puede auditarla: además es responsable de la organización. */
+  auditConflict?: boolean;
   createdAt: string;
   updatedAt: string;
   // RF-AUD-09: sello de certificación, completado solo una vez que status === 'APPROVED'.

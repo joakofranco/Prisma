@@ -17,6 +17,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import uy.edu.prisma.config.PasswordHasher;
 import uy.edu.prisma.domain.entity.*;
 import uy.edu.prisma.domain.exception.ConflictException;
@@ -96,8 +98,9 @@ public class UserService {
     }
     List<User> users = result.getContent();
     Map<UUID, LockState> locks = lockStates(users);
+    UUID actorId = currentUser.currentUserId();
     return new PaginatedDto<>(
-        users.stream().map(u -> toDto(u, locks.get(u.getId()))).toList(),
+        users.stream().map(u -> toDto(u, locks.get(u.getId()), actorId)).toList(),
         result.getTotalElements(),
         page,
         pageSize);
@@ -108,7 +111,7 @@ public class UserService {
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     assertUserAccess(user);
-    return toDto(user, lockStates(List.of(user)).get(user.getId()));
+    return toDto(user, lockStates(List.of(user)).get(user.getId()), currentUser.currentUserId());
   }
 
   private static final Logger log = LoggerFactory.getLogger(UserService.class);
@@ -183,11 +186,47 @@ public class UserService {
     }
   }
 
+  // La cadena de seguridad ya concede solo los roles guardados de una cuenta habilitada (ver
+  // StoredAccountAuthorities). Toda escritura sobre usuarios lo vuelve a exigir acá, sobre lo
+  // guardado en prisma.users: que quien la pide siga habilitado y sea PRISMA_ADMIN, o
+  // ORG_RESPONSIBLE con organización. Va antes de leer o tocar nada: si no, un responsable
+  // degradado
+  // podría devolverse el rol. El alcance de cada rol lo acotan después las reglas de cada
+  // operación.
+  private void assertActorMayManageUsers() {
+    boolean allowed =
+        enabledActor()
+            .map(
+                actor ->
+                    actor.getRoles().contains(UserRole.PRISMA_ADMIN)
+                        || (actor.getRoles().contains(UserRole.ORG_RESPONSIBLE)
+                            && !actor.getOrganizations().isEmpty()))
+            .orElse(false);
+    if (!allowed) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Tu cuenta ya no tiene permiso para gestionar usuarios");
+    }
+  }
+
+  /** Lo mismo, para las operaciones reservadas al administrador de la plataforma. */
+  private void assertActorIsStoredPlatformAdmin() {
+    if (!enabledActor().map(a -> a.getRoles().contains(UserRole.PRISMA_ADMIN)).orElse(false)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma habilitado puede hacer esta operación");
+    }
+  }
+
+  /** La ficha de quien pide, si existe y está habilitada. */
+  private Optional<User> enabledActor() {
+    return currentUser.currentUser().filter(actor -> Boolean.TRUE.equals(actor.getEnabled()));
+  }
+
   // Para MODIFICAR o borrar a otro usuario (no solo verlo) un ORG_RESPONSIBLE necesita que TODAS
   // las
   // organizaciones del objetivo sean suyas: si no, podría pisar o eliminar a alguien que también
   // trabaja en otra organización (p.ej. un evaluador de varias). Esos los gestiona PRISMA_ADMIN.
   private void assertCanManage(User target) {
+    assertNotPlatformAdmin(target);
     Set<UUID> theirs = target.organizationIds();
     if (theirs.isEmpty() || !currentUser.organizationIds().containsAll(theirs)) {
       throw new org.springframework.security.access.AccessDeniedException(
@@ -195,7 +234,19 @@ public class UserService {
     }
   }
 
+  // Quien no es PRISMA_ADMIN no puede modificar la cuenta de uno, aunque sea de su organización:
+  // cambiarle la contraseña o el correo sería quedarse con la plataforma. Se decide por los roles
+  // guardados en prisma.users (fuente de verdad de autorización), nunca por los que manda el
+  // pedido.
+  private void assertNotPlatformAdmin(User target) {
+    if (target.getRoles().contains(UserRole.PRISMA_ADMIN)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede modificar la cuenta de otro");
+    }
+  }
+
   public UserDto create(CreateUserDto dto) {
+    assertActorMayManageUsers();
     if (userRepo.existsByEmail(dto.email())) {
       throw new ConflictException("Ya existe un usuario con ese email: " + dto.email());
     }
@@ -218,9 +269,11 @@ public class UserService {
       UUID myOrganizationId = currentUser.currentTenantId();
       currentUser.assertOrganizationAccess(myOrganizationId);
       assertRolesAssignableByOrgAdmin(dto.roles());
+      assertAuditorRoleUnchanged(Set.of(), dto.roles());
       assertOrganizationsWithinOwn(dto.organizationIds(), myOrganizationId);
       organizationIds = Set.of(myOrganizationId);
     }
+    assertResponsibleAuditorNotIntroduced(Set.of(), parseRoles(dto.roles()));
     User user =
         User.builder()
             .email(dto.email())
@@ -273,6 +326,7 @@ public class UserService {
    * borra y la excepción hace rollback de la fila local.
    */
   public UserDto invite(InviteUserDto dto) {
+    assertActorMayManageUsers();
     if (userRepo.existsByEmail(dto.email())) {
       throw new ConflictException("Ya existe un usuario con ese email: " + dto.email());
     }
@@ -334,6 +388,7 @@ public class UserService {
    * perderse). Mismo alcance que editarlo: un ORG_RESPONSIBLE solo reenvía las de su organización.
    */
   public UserDto resendInvitation(UUID id) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     if (!currentUser.isPrismaAdmin()) {
@@ -390,14 +445,21 @@ public class UserService {
   }
 
   public UserDto update(UUID id, CreateUserDto dto) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
+    // Quién pide y con qué alcance se resuelve antes de modificar nada: a una ficha sin vincular se
+    // la reconoce por el correo del token, así que si cambia el propio, después de aplicarlo ya no
+    // se
+    // la encontraría.
+    UUID actorId = currentUser.currentUserId();
+    boolean byPlatformAdmin = currentUser.isPrismaAdmin();
     // Mismo criterio que delete(): deshabilitarse a uno mismo deja fuera del sistema en el acto,
     // sin nadie que pueda revertirlo desde la app (ni siquiera volviendo a loguearse); y
     // deshabilitar al administrador global sembrado podría dejar la plataforma sin ningún
     // PRISMA_ADMIN utilizable si era el único habilitado.
     if (Boolean.FALSE.equals(dto.enabled())) {
-      if (id.equals(currentUser.currentUserId())) {
+      if (id.equals(actorId)) {
         throw new InvalidRequestException("No podés deshabilitar tu propia cuenta");
       }
       if (SYSTEM_ADMIN_ID.equals(id)) {
@@ -405,14 +467,22 @@ public class UserService {
             "No se puede deshabilitar al administrador global del sistema");
       }
     }
+    if (SYSTEM_ADMIN_ID.equals(id)) {
+      assertSystemAccountUpdateAllowed(user, dto, actorId);
+    }
     // Mismo criterio que create(): un ORG_RESPONSIBLE solo puede editar usuarios cuyas
     // organizaciones sean todas suyas, no puede reubicarlos en otra, y no puede otorgar (ni quitar
     // de sí mismo, aunque no debería tenerlo) el rol global PRISMA_ADMIN.
-    if (!currentUser.isPrismaAdmin()) {
+    if (!byPlatformAdmin) {
       assertCanManage(user);
       assertRolesAssignableByOrgAdmin(dto.roles());
+      assertEvaluatorRoleNotSelfGranted(user, dto.roles(), actorId);
+      assertAuditorRoleUnchanged(user.getRoles(), dto.roles());
+      assertAuditorCredentialsUnchanged(user, dto);
+      assertAuditorEnabledUnchanged(user, dto);
       assertOrganizationsWithinOwn(dto.organizationIds(), currentUser.currentTenantId());
     }
+    assertResponsibleAuditorNotIntroduced(user.getRoles(), parseRoles(dto.roles()));
     // El email también es el username en Keycloak (ver KeycloakAdminClient.createUser): antes
     // acá nunca se aplicaba dto.email() al usuario, así que el campo Email del panel de edición
     // era puramente cosmético -- el PUT devolvía 200 pero el email nunca cambiaba ni en Postgres
@@ -435,7 +505,7 @@ public class UserService {
     // Solo PRISMA_ADMIN cambia las organizaciones de un usuario (un ORG_RESPONSIBLE no puede
     // moverlo ni quitarle las que tiene en otras organizaciones). null = sin cambios; un set vacío
     // = quitarle todas ("sin organización").
-    if (currentUser.isPrismaAdmin() && dto.organizationIds() != null) {
+    if (byPlatformAdmin && dto.organizationIds() != null) {
       Set<Organization> requested = resolveOrganizations(dto.organizationIds());
       // Las que el usuario YA tenía no se vuelven a chequear (puede seguir en una organización que
       // después quedó inactiva); solo se rechaza SUMARLE una inactiva.
@@ -488,9 +558,29 @@ public class UserService {
 
     // `user` ya es la instancia administrada de este findById(): no hace falta un save()
     // explícito, el dirty-checking de JPA persiste los cambios al hacer commit.
-    UserDto result = toDto(user);
+    UserDto result = toDto(user, null, actorId);
     auditLog.record("UPDATE", "user:" + id, null);
     return result;
+  }
+
+  /**
+   * Reglas de la cuenta semilla: sus datos (incluida la contraseña) solo los edita ella misma, y ni
+   * siquiera ella puede cambiar su correo o quitarse el rol de administrador de la plataforma. Con
+   * eso siempre queda una cuenta conocida capaz de administrar el sistema.
+   */
+  private void assertSystemAccountUpdateAllowed(User account, CreateUserDto dto, UUID actorId) {
+    if (!SYSTEM_ADMIN_ID.equals(actorId)) {
+      throw new InvalidRequestException(
+          "Los datos del administrador global del sistema solo los puede editar su propia cuenta");
+    }
+    if (dto.email() != null && !dto.email().equalsIgnoreCase(account.getEmail())) {
+      throw new InvalidRequestException(
+          "No se puede cambiar el correo del administrador global del sistema");
+    }
+    if (!dto.roles().contains(UserRole.PRISMA_ADMIN.name())) {
+      throw new InvalidRequestException(
+          "No se puede quitar el rol de administrador al administrador global del sistema");
+    }
   }
 
   /**
@@ -529,6 +619,8 @@ public class UserService {
    * @return {@code true} si había intentos fallidos o un bloqueo que se limpiaron
    */
   public boolean unlock(UUID id) {
+    // Además de lo que exige el controlador, contra la ficha.
+    assertActorIsStoredPlatformAdmin();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     if (user.getKeycloakId() == null) {
@@ -552,6 +644,7 @@ public class UserService {
       UUID.fromString("b0000000-0000-0000-0000-000000000001");
 
   public void delete(UUID id) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     // Antes no se chequeaba ninguna de las dos cosas: un PRISMA_ADMIN podía borrarse a sí mismo
@@ -569,12 +662,10 @@ public class UserService {
     // aunque nunca hubiera podido verlo ni gestionarlo por ningún otro camino de la app.
     if (!currentUser.isPrismaAdmin()) {
       assertCanManage(user);
+      assertNotAuditor(user);
     }
-    // Se chequea ANTES de tocar Keycloak: si la fila tiene datos que dependen de ella (FK sin ON
-    // DELETE) la base rechaza el borrado, pero para entonces la cuenta de Keycloak ya estaría
-    // eliminada (y el rollback de la transacción no la restaura) -- el usuario quedaría visible en
-    // la lista pero sin poder iniciar sesión nunca más. Además, borrarlo perdería el historial de
-    // quién hizo qué: lo correcto en ese caso es deshabilitarlo.
+    // Borrar a alguien con datos asociados perdería el historial de quién hizo qué (o la base lo
+    // rechazaría por la FK): lo correcto en ese caso es deshabilitarlo.
     List<String> dependents = dependentData(id);
     if (!dependents.isEmpty()) {
       throw new ConflictException(
@@ -582,15 +673,38 @@ public class UserService {
               + String.join(", ", dependents)
               + "). Deshabilítelo en su lugar para conservar el historial.");
     }
-    if (user.getKeycloakId() != null) {
-      keycloakAdmin.deleteUser(user.getKeycloakId()); // best-effort, ver KeycloakAdminClient
-    }
+    UUID keycloakId = user.getKeycloakId();
     userRepo.delete(user);
+    // El DELETE se envía ya: si la base lo rechaza, falla acá.
+    userRepo.flush();
     auditLog.record("DELETE", "user:" + id, null);
+    if (keycloakId != null) {
+      // La cuenta de acceso se borra recién con la fila borrada en firme: el rollback no la podría
+      // restaurar, y quedaría una ficha que nunca más puede iniciar sesión.
+      afterCommit(() -> keycloakAdmin.deleteUser(keycloakId)); // best-effort
+    }
+  }
+
+  /** Ejecuta la acción si la transacción en curso se confirma; sin transacción, en el momento. */
+  private static void afterCommit(Runnable action) {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      action.run();
+      return;
+    }
+    TransactionSynchronizationManager.registerSynchronization(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            action.run();
+          }
+        });
   }
 
   /**
    * Descripción legible de cada tipo de dato que referencia al usuario; vacía si no hay ninguno.
+   * Están todas las claves foráneas a prisma.users de las migraciones, salvo las de sus propios
+   * roles y organizaciones (se borran con él). Una migración que agregue otra tiene que sumarla
+   * acá.
    */
   private List<String> dependentData(UUID userId) {
     List<String> out = new ArrayList<>();
@@ -599,6 +713,20 @@ public class UserService {
     addIfAny(out, userRepo.countEvidenceUploadedBy(userId), "evidencias subidas");
     addIfAny(out, userRepo.countAuditObservationsBy(userId), "observaciones de auditoría");
     addIfAny(out, userRepo.countOrganizationsResponsibleFor(userId), "organización a su cargo");
+    addIfAny(out, userRepo.countEvaluationsApprovedBy(userId), "evaluaciones aprobadas");
+    addIfAny(out, userRepo.countSubcategoryCommentsBy(userId), "comentarios de subcategoría");
+    // La clave es ON DELETE SET NULL y el nombre queda en el comentario, pero quien comentó se
+    // deshabilita: no se elimina.
+    addIfAny(out, userRepo.countOrgCommentsBy(userId), "comentarios del responsable");
+    addIfAny(out, userRepo.countControlVerdictsBy(userId), "dictámenes de auditoría");
+    addIfAny(out, userRepo.countControlFlagsBy(userId), "controles marcados para revisar");
+    // Estas dos claves son ON DELETE SET NULL: la base dejaría borrar, pero se perdería quién
+    // decidió.
+    addIfAny(out, userRepo.countCitationDecisionsBy(userId), "decisiones sobre citas");
+    addIfAny(
+        out,
+        userRepo.countSuggestionDecisionsBy(userId),
+        "decisiones sobre sugerencias de control");
     return out;
   }
 
@@ -607,10 +735,10 @@ public class UserService {
   }
 
   private UserDto toDto(User u) {
-    return toDto(u, null);
+    return toDto(u, null, currentUser.currentUserId());
   }
 
-  private UserDto toDto(User u, LockState lock) {
+  private UserDto toDto(User u, LockState lock, UUID actorId) {
     return new UserDto(
         u.getId(),
         u.getEmail(),
@@ -625,7 +753,9 @@ public class UserService {
         u.getInvitedAt(),
         u.getInvitationAcceptedAt(),
         lock != null ? lock.locked() : null,
-        lock != null ? lock.until() : null);
+        lock != null ? lock.until() : null,
+        SYSTEM_ADMIN_ID.equals(u.getId()),
+        u.getId() != null && u.getId().equals(actorId));
   }
 
   private Set<String> toRoleNames(Set<UserRole> roles) {
@@ -654,6 +784,63 @@ public class UserService {
     if (roles != null && roles.contains(UserRole.PRISMA_ADMIN.name())) {
       throw new org.springframework.security.access.AccessDeniedException(
           "No podés asignar el rol de administrador de la plataforma");
+    }
+  }
+
+  // Responder la autoevaluación es del evaluador interno: un responsable que pudiera darse ese rol
+  // esquivaría los límites del suyo. Quien no es PRISMA_ADMIN no se lo agrega a su propia cuenta;
+  // conservarlo o quitárselo sigue permitido, igual que dárselo a otros.
+  private void assertEvaluatorRoleNotSelfGranted(User target, Set<String> requested, UUID actorId) {
+    if (!target.getRoles().contains(UserRole.INTERNAL_EVALUATOR)
+        && requested.contains(UserRole.INTERNAL_EVALUATOR.name())
+        && target.getId().equals(actorId)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "No podés darte el rol de evaluador interno: solo un administrador de la plataforma puede"
+              + " asignártelo");
+    }
+  }
+
+  // Independencia del auditor: quien no es PRISMA_ADMIN no da ni quita el rol AUDITOR, ni a otros
+  // ni a sí mismo (si no, un responsable podría auditar su propia organización). Se compara contra
+  // los roles guardados; en un alta no hay ninguno. Un pedido sin `roles` llega como set vacío, así
+  // que sobre un auditor cuenta como quitárselo.
+  private void assertAuditorRoleUnchanged(Set<UserRole> stored, Set<String> requested) {
+    if (stored.contains(UserRole.AUDITOR) != requested.contains(UserRole.AUDITOR.name())) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede dar o quitar el rol de auditor");
+    }
+  }
+
+  // Con el correo o la contraseña de un auditor se puede actuar en su nombre: solo los cambia un
+  // PRISMA_ADMIN (o el propio auditor, desde «Mi Cuenta», en el caso de la contraseña).
+  private void assertAuditorCredentialsUnchanged(User target, CreateUserDto dto) {
+    if (!target.getRoles().contains(UserRole.AUDITOR)) {
+      return;
+    }
+    boolean emailChange = dto.email() != null && !dto.email().equalsIgnoreCase(target.getEmail());
+    boolean passwordChange = dto.password() != null && !dto.password().isBlank();
+    if (emailChange || passwordChange) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede cambiar el correo o la contraseña de un"
+              + " auditor");
+    }
+  }
+
+  // Independencia del auditor: si no, un responsable podría apartar al auditor de su organización.
+  // Un pedido sin `enabled`, o con el valor que ya tiene, no cambia nada.
+  private void assertAuditorEnabledUnchanged(User target, CreateUserDto dto) {
+    if (target.getRoles().contains(UserRole.AUDITOR)
+        && dto.enabled() != null
+        && !dto.enabled().equals(target.getEnabled())) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede habilitar o deshabilitar a un auditor");
+    }
+  }
+
+  private void assertNotAuditor(User target) {
+    if (target.getRoles().contains(UserRole.AUDITOR)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma puede eliminar a un auditor");
     }
   }
 
@@ -703,6 +890,19 @@ public class UserService {
     if (roles.contains(UserRole.AUDITOR) && count == 0) {
       throw new InvalidRequestException(
           "El auditor debe tener asignada al menos una organización para auditar");
+    }
+  }
+
+  // Conflicto de interés: nadie puede pasar a ser a la vez responsable de organización y auditor,
+  // lo pida quien lo pida y tenga los demás roles que tenga. Las cuentas que ya tienen ambos no se
+  // tocan y se siguen editando: solo se rechaza introducir la combinación.
+  private void assertResponsibleAuditorNotIntroduced(
+      Set<UserRole> stored, Set<UserRole> requested) {
+    if (User.combinesResponsibleAndAuditor(requested)
+        && !User.combinesResponsibleAndAuditor(stored)) {
+      throw new ConflictException(
+          "Un usuario no puede tener a la vez los roles de responsable de organización y auditor:"
+              + " quien responde por una organización no puede auditarla (conflicto de interés)");
     }
   }
 

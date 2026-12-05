@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -134,13 +135,17 @@ class OrgResponsibleAccessIT {
 
   private org.springframework.test.web.servlet.ResultActions perform(
       User user, MockHttpServletRequestBuilder request) throws Exception {
+    // Sin pasar por el conversor: la cuenta se da por activa y los roles por concedidos. La ficha
+    // (sin vincular) se resuelve por el correo verificado.
     return mvc.perform(
         request.with(
             jwt()
-                .jwt(token -> token.claim("email", user.getEmail()))
+                .jwt(token -> token.claim("email", user.getEmail()).claim("email_verified", true))
                 .authorities(
-                    user.getRoles().stream()
-                        .map(r -> new SimpleGrantedAuthority("ROLE_" + r.name()))
+                    Stream.concat(
+                            Stream.of("PRISMA_ACCOUNT_ACTIVE"),
+                            user.getRoles().stream().map(r -> "ROLE_" + r.name()))
+                        .map(SimpleGrantedAuthority::new)
                         .toArray(SimpleGrantedAuthority[]::new))));
   }
 
@@ -350,8 +355,15 @@ class OrgResponsibleAccessIT {
             get("/api/evaluations/{id}/org-comments", evaluationId)
                 .with(
                     jwt()
-                        .jwt(token -> token.claim("email", "sin-ficha@prisma.uy"))
-                        .authorities(new SimpleGrantedAuthority("ROLE_AUDITOR"))))
+                        .jwt(
+                            token ->
+                                token
+                                    .claim("email", "sin-ficha@prisma.uy")
+                                    .claim("email_verified", true))
+                        // Aun si llegara al servicio como cuenta activa.
+                        .authorities(
+                            new SimpleGrantedAuthority("PRISMA_ACCOUNT_ACTIVE"),
+                            new SimpleGrantedAuthority("ROLE_AUDITOR"))))
         .andExpect(status().isForbidden());
     mvc.perform(get("/api/evaluations/{id}/org-comments", evaluationId))
         .andExpect(status().isUnauthorized());
@@ -420,6 +432,18 @@ class OrgResponsibleAccessIT {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].authorName").value("Persona ORG_RESPONSIBLE"))
         .andExpect(jsonPath("$[0].mine").value(false));
+  }
+
+  @Test
+  void whoWroteACommentIsDisabledInsteadOfDeleted() throws Exception {
+    createOwnComment();
+
+    perform(user(UserRole.PRISMA_ADMIN), delete("/api/users/{id}", responsible.getId()))
+        .andExpect(status().isConflict());
+
+    assertEquals(
+        responsible.getId().toString(),
+        one("SELECT author_id::text FROM prisma.evaluation_org_comments WHERE evaluation_id = ?"));
   }
 
   @Test

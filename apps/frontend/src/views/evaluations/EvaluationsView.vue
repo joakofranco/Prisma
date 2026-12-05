@@ -119,6 +119,17 @@
           <MagnifyingGlassCircleIcon class="w-4 h-4" />
         </router-link>
         <button
+          v-if="hasAuditConflict(row)"
+          type="button"
+          disabled
+          class="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 opacity-40 cursor-not-allowed"
+          :title="AUDIT_CONFLICT_REASON"
+          :aria-label="AUDIT_CONFLICT_REASON"
+          data-testid="audit-conflict"
+        >
+          <MagnifyingGlassCircleIcon class="w-4 h-4" />
+        </button>
+        <button
           v-if="deletableIds.has(row.id)"
           type="button"
           class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300"
@@ -150,6 +161,7 @@
   import { useOrganizationsStore } from '@/stores/organizations';
   import { filterOrganizationOptions } from '@/utils/organizationOptions';
   import { useAuthStore } from '@/stores/auth';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
   import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     getStatusLabel,
@@ -297,11 +309,20 @@
     );
   }
 
-  function canAudit(eval_: Evaluation): boolean {
+  function isAwaitingAudit(eval_: Evaluation): boolean {
     return (
       authStore.hasAnyRole('PRISMA_ADMIN', 'AUDITOR') &&
       ['READY_FOR_AUDIT', 'IN_AUDIT'].includes(eval_.status)
     );
+  }
+
+  function canAudit(eval_: Evaluation): boolean {
+    return isAwaitingAudit(eval_) && !eval_.auditConflict;
+  }
+
+  // Quien además es responsable de la organización ve la acción deshabilitada, con el motivo.
+  function hasAuditConflict(eval_: Evaluation): boolean {
+    return isAwaitingAudit(eval_) && eval_.auditConflict === true;
   }
 
   watch([statusFilter, orgFilter], () => {

@@ -125,10 +125,14 @@ graph LR
   y desbloqueo de cuenta (`POST /api/users/{id}/unlock`, solo `PRISMA_ADMIN`) (`UserController`).
 - **Flujo principal:** alta local (`prisma.users`) + provisioning automático en Keycloak
   (`KeycloakAdminClient.createUser`) para que el usuario pueda loguearse — ver `UserService.create()`.
+- **Roles incompatibles:** nadie puede asignar `ORG_RESPONSIBLE` y `AUDITOR` a un mismo usuario
+  (409); las cuentas que ya los tienen se conservan.
 - **Acotamiento para `ORG_RESPONSIBLE`** (`UserService.create/update/delete`, no solo a nivel de UI):
   solo puede asignar su propia organización (`organizationIds`; pedir otra responde 403, no puede
   crear ni mover usuarios a otra organización) y no puede otorgarle a nadie el rol global
-  `PRISMA_ADMIN`. Ver
+  `PRISMA_ADMIN`. Tampoco puede modificar a quien lo tiene, crear auditores, dar o quitar el rol
+  `AUDITOR` (ni a sí mismo), cambiar el correo o la contraseña de un auditor, habilitarlo,
+  deshabilitarlo o eliminarlo. Ver
   "Endurecimientos recientes" en [`SECURITY.md`](../../SECURITY.md).
 
 ### UC3 — Administrar perfiles comunitarios
@@ -200,7 +204,10 @@ graph LR
   específico que puede dispararla — no sólo que el rol pueda llamar al endpoint.
 
 ### UC11 — Revisar evaluación en auditoría
-- **Actores:** `PRISMA_ADMIN`, `AUDITOR`.
+- **Actores:** `PRISMA_ADMIN`, `AUDITOR`. Una cuenta que ya era además `ORG_RESPONSIBLE` (la
+  combinación no se asigna más) no puede auditar la
+  organización de la que es responsable (aplica a UC11, UC12 y a las transiciones de auditoría de
+  UC10).
 - **Endpoints:** `GET /api/audit/observations/{evaluationId}` y el dictamen por control
   (`GET /api/audit/verdicts/{evaluationId}`, `PUT /api/audit/verdicts/{evaluationId}/controls/{controlId}`).
   La organización ve las observaciones recién cuando la evaluación vuelve (`RETURNED`, `APPROVED` o

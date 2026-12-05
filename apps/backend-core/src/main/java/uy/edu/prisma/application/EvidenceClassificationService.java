@@ -313,6 +313,7 @@ public class EvidenceClassificationService {
             .findById(evaluationId)
             .orElseThrow(() -> new ResourceNotFoundException("Evaluación", evaluationId));
     currentUser.assertOrganizationAccess(eval.getOrganization().getId());
+    currentUser.assertNoAuditConflict(eval.getOrganization());
     if (eval.getStatus() != Evaluation.Status.IN_AUDIT) {
       throw new ConflictException(
           "Las sugerencias de control solo están disponibles con la evaluación en auditoría"

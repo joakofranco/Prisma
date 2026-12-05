@@ -126,7 +126,8 @@ simple con todos sus atributos dependiendo únicamente de ella. Su estructura es
 [`modelo-entidad-relacion.md`](modelo-entidad-relacion.md).
 
 `evaluation_org_comments` (V51) guarda además `author_name`, una copia deliberada del nombre del
-autor para que el comentario siga firmado si el usuario se elimina.
+autor para que el comentario siga firmado si el usuario se elimina (la aplicación no elimina a quien
+tiene comentarios, lo deshabilita; vale ante un borrado hecho a mano en la base).
 
 ## Referencias
 

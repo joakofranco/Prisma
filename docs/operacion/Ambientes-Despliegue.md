@@ -206,10 +206,13 @@ make mfa-status     # confirmar el flujo y quién todavía tiene que registrar O
 El primer login de cada usuario con esos roles (incluido `admin@prisma.local`) le va a pedir
 registrar una app autenticadora (Google/Microsoft Authenticator, FreeOTP...).
 
-**Política de recuperación de contraseña y bloqueo de cuenta** (RF-AUTH-05 y RF-AUTH-08): también hay
-que aplicarla en **cada ambiente que ya exista**, por la misma razón (`--import-realm` solo corre
-la primera vez). Deja el enlace de «¿Olvidaste tu contraseña?» con 30 minutos de vigencia y bloquea
-la cuenta 15 minutos tras 10 intentos fallidos en 15 minutos:
+**Política de autenticación** (recuperación de contraseña, RF-AUTH-05; bloqueo de cuenta,
+RF-AUTH-08; correo y usuario de cada cuenta): también hay que aplicarla en **cada ambiente que ya
+exista**, por la misma razón (`--import-realm` solo corre la primera vez). Deja el enlace de
+«¿Olvidaste tu contraseña?» con 30 minutos de vigencia, bloquea la cuenta 15 minutos tras 10
+intentos fallidos en 15 minutos e impide que cada persona cambie su propio correo o nombre de usuario
+en Keycloak ([vínculo entre fichas y cuentas](RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak),
+con las revisiones a hacer al actualizar):
 
 ```bash
 make auth-policy          # idempotente; detalle en docs/operacion/RUNBOOK.md → "Bloqueo de cuenta"
