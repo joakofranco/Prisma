@@ -18,6 +18,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import uy.edu.prisma.config.PasswordHasher;
+import uy.edu.prisma.domain.PasswordPolicy;
 import uy.edu.prisma.domain.entity.*;
 import uy.edu.prisma.domain.exception.ConflictException;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
@@ -205,6 +206,7 @@ public class UserService {
       throw new InvalidRequestException(
           "La contraseña es obligatoria: sin ella el usuario no puede iniciar sesión");
     }
+    assertPasswordIsNotEmail(dto.password(), dto.email());
     // Un ORG_RESPONSIBLE (administrador de su propia organización) también puede dar de alta
     // usuarios desde acá, pero solo dentro de SU organización: se fuerza la propia y se rechaza
     // cualquier otra que venga en el DTO -- nunca se confía en el cliente para un campo con
@@ -448,18 +450,16 @@ public class UserService {
     assertRoleSegregation(user.getRoles());
     boolean passwordProvided = dto.password() != null && !dto.password().isBlank();
     if (passwordProvided) {
+      // Contra el email que va a quedar, no el que tenía.
+      assertPasswordIsNotEmail(dto.password(), user.getEmail());
       user.setPasswordHash(passwordHasher.hash(dto.password()));
     }
 
     if (user.getKeycloakId() != null) {
-      keycloakAdmin.updateProfile(
-          user.getKeycloakId(),
-          user.getEmail(),
-          user.getFirstName(),
-          user.getLastName(),
-          user.getEnabled());
-      keycloakAdmin.assignRealmRoles(user.getKeycloakId(), toRoleNames(user.getRoles()));
       if (passwordProvided) {
+        // Va antes que el perfil y los roles: la contraseña es lo que Keycloak más puede rechazar
+        // (política e historial) y el rollback local no deshace lo que ya se hubiera cambiado allá.
+        //
         // Permanente, no resetPassword() (que deja temporary=true): esto es un admin
         // restableciéndole la clave a un usuario YA activo desde el panel, no el alta inicial de
         // una cuenta nueva. Con temporary=true, Keycloak ignora la clave que el admin acaba de
@@ -468,6 +468,15 @@ public class UserService {
         // fijó) esto se ve exactamente como "no funciona", porque esa clave nunca llega a ser la
         // que de verdad habilita el acceso.
         keycloakAdmin.setPermanentPassword(user.getKeycloakId(), dto.password());
+      }
+      keycloakAdmin.updateProfile(
+          user.getKeycloakId(),
+          user.getEmail(),
+          user.getFirstName(),
+          user.getLastName(),
+          user.getEnabled());
+      keycloakAdmin.assignRealmRoles(user.getKeycloakId(), toRoleNames(user.getRoles()));
+      if (passwordProvided) {
         removeMfaIfAdminResetsPassword(user);
       }
     } else if (passwordProvided) {
@@ -600,6 +609,12 @@ public class UserService {
     addIfAny(out, userRepo.countAuditObservationsBy(userId), "observaciones de auditoría");
     addIfAny(out, userRepo.countOrganizationsResponsibleFor(userId), "organización a su cargo");
     return out;
+  }
+
+  private static void assertPasswordIsNotEmail(String password, String email) {
+    if (PasswordPolicy.isSameAsEmail(password, email)) {
+      throw new InvalidRequestException(PasswordPolicy.SAME_AS_EMAIL_MESSAGE);
+    }
   }
 
   private static void addIfAny(List<String> out, long count, String label) {

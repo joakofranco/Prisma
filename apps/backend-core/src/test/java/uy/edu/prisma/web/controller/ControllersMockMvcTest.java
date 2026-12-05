@@ -1911,10 +1911,22 @@ class ControllersMockMvcTest {
         .perform(
             put("/api/account/password")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"new-password-123\"}"))
+                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"New-password-123\"}"))
         .andExpect(status().isNoContent());
 
     verify(accountService, times(1)).changePassword(any());
+  }
+
+  @Test
+  void accountChangePasswordRejectsAPasswordOutsideThePolicy() throws Exception {
+    account
+        .perform(
+            put("/api/account/password")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"new-password-123\"}"))
+        .andExpect(status().isBadRequest());
+
+    verify(accountService, never()).changePassword(any());
   }
 
   // ---------------- Audit log (bitácora, RF-TRZ-05) ----------------

@@ -288,7 +288,7 @@ Una vez arriba, las URLs por defecto son (los puertos se pueden cambiar en `.env
 
 | Servicio | URL | Credenciales por defecto |
 |---|---|---|
-| **Frontend PRISMA** | http://localhost:8080 | `admin@prisma.local` / `Admin1234!` (temporal: Keycloak pide cambiarla al primer login) |
+| **Frontend PRISMA** | http://localhost:8080 | `admin@prisma.local` / `Admin1234!` (contraseña inicial: en una instalación nueva Keycloak obliga a cambiarla en el primer login por una que cumpla la [política](docs/SECURITY.md#política-de-contraseñas-rf-auth-02)) |
 | **Backend Core (Swagger)** | http://localhost:8081/swagger-ui | — |
 | **Backend AI (docs)** | http://localhost:8000/docs | — |
 | **Keycloak** | http://localhost:8180/auth | `admin` / valor de `KEYCLOAK_ADMIN_PASSWORD` en tu `.env` |

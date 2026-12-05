@@ -197,6 +197,8 @@ if es_inicial "$(leer KEYCLOAK_ADMIN_CLIENT_SECRET)"; then
 fi
 echo ""
 echo " El usuario inicial de la aplicación es admin@prisma.local con contraseña $VALOR_INICIAL;"
-echo " Keycloak obliga a cambiarla en el primer inicio de sesión."
+echo " en una instalación nueva Keycloak obliga a cambiarla en el primer inicio de sesión, por una"
+echo " de 12 caracteres o más con mayúscula, minúscula, número y símbolo. Hacerlo antes de exponer"
+echo " el ambiente: la contraseña inicial es conocida."
 echo "=================================================================================="
 echo ""

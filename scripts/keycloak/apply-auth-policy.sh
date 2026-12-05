@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # =====================================================================
-# Política de autenticación del realm "prisma": recuperación de contraseña y bloqueo de cuenta
+# Política de autenticación del realm "prisma": contraseñas, recuperación y bloqueo de cuenta
 # ---------------------------------------------------------------------
+# RF-AUTH-02 — Política de contraseñas: 12 caracteres como mínimo, con mayúscula, minúscula, número
+#   y símbolo; distinta del usuario y del email; sin repetir las últimas 5 (incluida la actual); sin
+#   vencimiento periódico. Reemplaza la política de contraseñas completa del realm. Solo se exige a
+#   las contraseñas NUEVAS: las existentes siguen sirviendo hasta el próximo cambio y nadie queda
+#   obligado a cambiarla. El historial se empieza a guardar desde que la política está aplicada.
+#   Los mismos valores están en backend-core (PasswordPolicy.java) y en el frontend
+#   (utils/password.ts): no son configurables por variable para que no se desalineen.
+#   realm-prisma.json trae la misma política para los entornos nuevos; ahí la cuenta semilla se
+#   importa con la clave inicial hasheada y obligada a cambiarla en el primer ingreso.
+#
 # RF-AUTH-05 (PRI-230) — Vigencia del enlace de "¿Olvidaste tu contraseña?": 30 minutos.
 #   Por defecto Keycloak lo deja en 5 minutos. Se fijan los dos ajustes que pueden aplicar:
 #   el general de acciones iniciadas por el usuario (actionTokenGeneratedByUserLifespan) y el
@@ -51,6 +61,7 @@ LOCKOUT_FAILURES="${LOCKOUT_FAILURES:-10}"
 LOCKOUT_WINDOW="${LOCKOUT_WINDOW_SECONDS:-900}"
 LOCKOUT_DURATION="${LOCKOUT_DURATION_SECONDS:-900}"
 RESET_ATTR="actionTokenGeneratedByUserLifespan.reset-credentials"
+PASSWORD_POLICY="length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5)"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [ -f "$ROOT_DIR/.env" ]; then
@@ -87,11 +98,37 @@ json_value() {  # json clave
   printf '%s\n' "$1" | grep -F "\"$2\"" | head -1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[",[:space:]]//g'
 }
 
+# passwordPolicy tal cual (json_value no sirve: le quitaría los espacios entre las reglas).
+password_policy_of() {  # json
+  printf '%s\n' "$1" | grep -F '"passwordPolicy"' | head -1 | sed -E 's/^[^:]*:[[:space:]]*"//; s/",?[[:space:]]*$//' || true
+}
+
+# Una regla por línea.
+policy_rules() {  # política
+  printf '%s\n' "$1" | sed 's/ and /\n/g' | grep -v '^[[:space:]]*$' || true
+}
+
 DRIFT=0
 row() {  # etiqueta clave-actual valor-esperado
   local mark="✅"
   if [ "$2" != "$3" ]; then mark="❌"; DRIFT=1; fi
   printf '  %s %-52s vigente=%-6s esperado=%s\n' "$mark" "$1" "${2:-(sin valor)}" "$3"
+}
+
+show_password_policy() {  # json del realm
+  local current rule found
+  current="$(password_policy_of "$1")"
+  echo "Contraseñas (RF-AUTH-02):"
+  while IFS= read -r rule; do
+    if policy_rules "$current" | grep -qxF "$rule"; then found="$rule"; else found="no"; fi
+    row "Regla $rule" "$found" "$rule"
+  done < <(policy_rules "$PASSWORD_POLICY")
+  # Cualquier otra regla es una diferencia: p.ej. forceExpiredPasswordChange sería un vencimiento.
+  while IFS= read -r rule; do
+    if ! policy_rules "$PASSWORD_POLICY" | grep -qxF "$rule"; then
+      row "Regla no prevista" "$rule" "(ninguna)"
+    fi
+  done < <(policy_rules "$current")
 }
 
 show_status() {
@@ -100,6 +137,7 @@ show_status() {
   # aunque tengan valores.
   realm="$(kcadm get "realms/$REALM")"
   echo "Realm '$REALM':"
+  show_password_policy "$realm"
   echo "Recuperación de contraseña (RF-AUTH-05):"
   row "Vigencia del enlace, general (s)" "$(json_value "$realm" actionTokenGeneratedByUserLifespan)" "$RESET_LINK_LIFESPAN"
   row "Vigencia del enlace, recuperación (s)" "$(json_value "$realm" "$RESET_ATTR")" "$RESET_LINK_LIFESPAN"
@@ -118,8 +156,12 @@ show_status() {
 }
 
 apply_policy() {
+  local previous
+  previous="$(password_policy_of "$(kcadm get "realms/$REALM")")"
+  echo "ℹ️  Política de contraseñas anterior: ${previous:-(ninguna)}"
   # kcadm update con -s hace merge con el realm actual: no pisa el resto de los atributos.
   kcadm update "realms/$REALM" \
+    -s "passwordPolicy=$PASSWORD_POLICY" \
     -s "actionTokenGeneratedByUserLifespan=$RESET_LINK_LIFESPAN" \
     -s "attributes.\"$RESET_ATTR\"=$RESET_LINK_LIFESPAN" \
     -s bruteForceProtected=true \
@@ -155,7 +197,7 @@ apply_smtp() {
   fi
   kcadm update "realms/$REALM" "${args[@]}"
   local sa
-  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d "")"
+  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d '\r')"
   if [ -n "$sa" ]; then
     kcadm update "users/$sa" -r "$REALM" -s "email=$SMTP_FROM" -s emailVerified=true
   fi

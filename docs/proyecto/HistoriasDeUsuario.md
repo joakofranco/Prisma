@@ -62,7 +62,9 @@ multi-tenant en cada capa.
 > mantenerla segura sin depender de que un administrador me la resetee.
 
 - Rechaza el cambio si la contraseña actual no es correcta (validada contra Keycloak).
-- La nueva contraseña exige mínimo 8 caracteres.
+- La nueva contraseña exige 12 caracteres como mínimo, con mayúscula, minúscula, número y
+  símbolo; no puede ser igual a la actual ni al email, ni repetir las últimas 5 (RF-AUTH-02). Las
+  contraseñas anteriores a la política siguen valiendo hasta el próximo cambio.
 - Queda operativa de inmediato (no fuerza otro cambio en el próximo login).
 - **Implementado en:** `PUT /api/account/password`, `AccountService.changePassword`,
   `AccountView.vue`.

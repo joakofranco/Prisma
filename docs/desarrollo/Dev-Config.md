@@ -177,7 +177,7 @@ Keycloak no lee variables de entorno de ese JSON, así que rotarlo solo en `.env
 usuarios nuevos, ver [`SECURITY.md`](../SECURITY.md)):
 
 - 🌐 **PRISMA:** https://prisma.local (o https://localhost — el login funciona en ambos, ver [`Certificados-TLS.md`](../operacion/Certificados-TLS.md#3-hostname-dinámico-de-keycloak-el-login-funciona-por-cualquier-host-configurado); `http://localhost:8080` sirve la SPA directo desde el contenedor `frontend`, sin pasar por nginx/TLS)
-  - Usuario semilla: `admin@prisma.local` / `Admin1234!` (temporal — Keycloak pide cambiarla al primer login)
+  - Usuario semilla: `admin@prisma.local` / `Admin1234!` (contraseña inicial — en un realm recién importado Keycloak obliga a cambiarla en el primer login; ver la [política](../SECURITY.md#política-de-contraseñas-rf-auth-02))
 - 📘 **API docs (backend-core):** http://localhost:8081/swagger-ui
 - 🤖 **API docs (backend-ai):** http://localhost:8000/docs
 - 🔐 **Keycloak admin:** http://localhost:8180/auth (usuario `admin`, contraseña = `KEYCLOAK_ADMIN_PASSWORD` de tu `.env`)

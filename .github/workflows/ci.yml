@@ -175,6 +175,15 @@ jobs:
           VITE_KEYCLOAK_CLIENT_ID=prisma-frontend
           EOF
 
+      # El realm recién importado obliga a la cuenta semilla a cambiar la contraseña en el primer
+      # login (RF-AUTH-02). La nueva se genera en cada corrida, se enmascara en los logs y solo vive
+      # en este job; el prefijo y el sufijo garantizan mayúscula, minúscula, dígito y símbolo.
+      - name: Generar la contraseña nueva de la cuenta de prueba
+        run: |
+          nueva="E2e-$(openssl rand -hex 16)-aA1"
+          echo "::add-mask::$nueva"
+          echo "E2E_ADMIN_NEW_PASSWORD=$nueva" >> "$GITHUB_ENV"
+
       - name: E2E + WCAG 2.1 AA (Playwright)
         run: npx playwright test
 

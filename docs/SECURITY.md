@@ -159,6 +159,36 @@ buscarlo del lado de Keycloak. `LoginFailureAuditSyncService` sondea cada 15s (c
 - El **bloqueo** de la cuenta lo sigue haciendo Keycloak solo (`failureFactor`, ver la tabla de
   arriba) — este mecanismo sólo agrega visibilidad, no reemplaza ni reimplementa el lockout.
 
+## Política de contraseñas (RF-AUTH-02)
+
+| Regla | Regla del realm (`passwordPolicy`) |
+|---|---|
+| 12 caracteres como mínimo | `length(12)` |
+| Con mayúscula, minúscula, número y símbolo | `upperCase(1)`, `lowerCase(1)`, `digits(1)`, `specialChars(1)` |
+| Distinta del usuario y del email | `notUsername`, `notEmail` |
+| Sin repetir las últimas 5, incluida la actual | `passwordHistory(5)` |
+| Sin vencimiento periódico | no se usa `forceExpiredPasswordChange` |
+
+- **Quién la hace cumplir:** el realm, en todos los caminos (alta con contraseña temporal, cambio en
+  el primer ingreso, invitación, «¿Olvidaste tu contraseña?», restablecimiento por un administrador,
+  «Mi cuenta» y la consola de Keycloak). `backend-core` (`PasswordPolicy`) y el frontend
+  (`utils/password.ts`) repiten complejidad e igualdad con el email para avisar antes; el historial
+  solo lo conoce Keycloak. «Mi cuenta» además rechaza que la nueva sea igual a la actual.
+- **Las contraseñas existentes siguen valiendo** hasta el próximo cambio: no se bloquea el ingreso,
+  no se pide cambiarlas y editar el resto de la ficha no las revisa. El historial se guarda desde que
+  la política está aplicada (la contraseña vigente en ese momento ya cuenta).
+- **Aplicación:** los ambientes nuevos la importan de `infra/keycloak/realm-prisma.json`; en los que
+  ya existen hay que correr `make auth-policy`. `make auth-policy-status` muestra la diferencia.
+- **Cuenta semilla:** su contraseña inicial es anterior a la política y más corta. Keycloak aplica la
+  política a las contraseñas en texto plano al importar el realm (y no arranca si no la cumplen), por
+  eso el realm la guarda **hasheada** (PBKDF2-SHA512) y con la acción obligatoria `UPDATE_PASSWORD`:
+  el primer ingreso obliga a elegir una que cumpla la política y que no repita la inicial. La marca
+  `temporary` de las credenciales no sirve para esto: la importación del realm la ignora. El hash
+  **no protege** la contraseña inicial, que es conocida (figura en la documentación y en el historial
+  del repositorio): hay que hacer el primer ingreso antes de exponer un ambiente nuevo. Hasta
+  entonces, los accesos por API con esa cuenta (`grant_type=password`) fallan con
+  `Account is not fully set up`. Los ambientes ya importados no cambian.
+
 ## Enmascarado de datos sensibles en logs (RNF-10)
 
 `backend-core` trae un `logback-spring.xml` propio cuyo appender de consola usa

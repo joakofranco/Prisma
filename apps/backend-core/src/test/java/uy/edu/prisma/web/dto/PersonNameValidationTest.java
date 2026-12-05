@@ -40,7 +40,7 @@ class PersonNameValidationTest {
 
   private static CreateUserDto user(String firstName, String lastName) {
     return new CreateUserDto(
-        "a@test.com", firstName, lastName, null, Set.of("VIEWER"), "Passw0rd!");
+        "a@test.com", firstName, lastName, null, Set.of("VIEWER"), "Passw0rd!Larga");
   }
 
   @ParameterizedTest

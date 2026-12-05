@@ -268,6 +268,9 @@
                 <ArrowPathIcon class="w-4 h-4" /> Generar otra
               </BaseButton>
             </div>
+            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400" data-testid="password-hint">
+              {{ PASSWORD_HINT }}
+            </p>
             <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {{
                 editingUser
@@ -398,7 +401,7 @@
   import { useUsersStore } from '@/stores/users';
   import { useOrganizationsStore } from '@/stores/organizations';
   import { useAuthStore } from '@/stores/auth';
-  import { generatePassword } from '@/utils/password';
+  import { generatePassword, passwordError, PASSWORD_HINT } from '@/utils/password';
   import { usersService } from '@/services/resources';
   import { useNotification } from '@/composables/useUtils';
   import { ROLE_LABELS } from '@/utils/constants';
@@ -815,6 +818,11 @@
     if (!editingUser.value && !form.password) {
       errors.password = 'La contraseña es requerida';
       return;
+    }
+    // En la edición, en blanco = no cambiarla: la política solo se exige a una contraseña nueva.
+    if (form.password) {
+      errors.password = passwordError(form.password, form.email);
+      if (errors.password) return;
     }
     if (form.roles.length === 0) {
       errors.roles = 'Seleccione al menos un rol';

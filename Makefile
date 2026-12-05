@@ -151,6 +151,7 @@ test-ai: ## Tests de backend-ai (pytest con cobertura). Necesita el entorno Pyth
 test-e2e: ## Pruebas E2E y de accesibilidad con Playwright. Necesita Keycloak y backend-core levantados
 #> E2E_BASE_URL=https://localhost  probar contra un frontend ya levantado (por defecto Playwright arma uno en el puerto 5173)
 #> E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=...  usuario administrador a usar (por defecto, el usuario inicial)
+#> E2E_ADMIN_NEW_PASSWORD=...  contraseña para el cambio obligatorio del primer login (realm recién importado; ver apps/frontend/e2e/README.md)
 	cd apps/frontend && npm run test:e2e
 
 # ---------- PERFORMANCE (JMeter) ----------
@@ -277,14 +278,14 @@ mfa-disable: ## Volver al flujo de login original de Keycloak: la MFA pasa a ser
 mfa-reset-requires-otp: ## Hacer que «¿Olvidaste tu contraseña?» pida el OTP actual y no lo regenere. Idempotente
 	./scripts/keycloak/enable-mfa.sh --require-otp-on-reset
 
-# ---------- KEYCLOAK: POLÍTICA DE AUTENTICACIÓN (recuperación y bloqueo) ----------
-auth-policy: ## Aplicar en Keycloak la política de autenticación: enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, tema de login y SMTP si está en .env. Idempotente
+# ---------- KEYCLOAK: POLÍTICA DE AUTENTICACIÓN (contraseñas, recuperación y bloqueo) ----------
+auth-policy: ## Aplicar en Keycloak la política de autenticación: contraseñas de 12+ caracteres con mayúscula, minúscula, número y símbolo, sin repetir las últimas 5; enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, tema de login y SMTP si está en .env. Idempotente
 #> RESET_LINK_LIFESPAN_SECONDS=1800  vigencia del enlace de recuperación
 #> LOCKOUT_FAILURES=10  LOCKOUT_WINDOW_SECONDS=900  LOCKOUT_DURATION_SECONDS=900  intentos, ventana y duración del bloqueo
 #> En .env: SMTP_HOST, SMTP_PORT, SMTP_FROM, SMTP_USER, SMTP_PASSWORD, SMTP_STARTTLS, SMTP_SSL (sin SMTP_HOST no toca el correo)
 	./scripts/keycloak/apply-auth-policy.sh
 
-auth-policy-status: ## Mostrar la vigencia del enlace de recuperación y los parámetros de bloqueo vigentes en Keycloak, comparados con los esperados
+auth-policy-status: ## Mostrar la política de contraseñas, la vigencia del enlace de recuperación y los parámetros de bloqueo vigentes en Keycloak, comparados con los esperados
 	./scripts/keycloak/apply-auth-policy.sh --status
 
 # ---------- TLS / CERTIFICADOS ----------

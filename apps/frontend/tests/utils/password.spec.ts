@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { generatePassword, GENERATED_PASSWORD_LENGTH } from '../../src/utils/password';
+import {
+  generatePassword,
+  GENERATED_PASSWORD_LENGTH,
+  meetsPasswordRequirements,
+  passwordError,
+  PASSWORD_REQUIREMENTS_MESSAGE,
+  PASSWORD_SAME_AS_EMAIL_MESSAGE,
+} from '../../src/utils/password';
 
 // Política de complejidad de PRI-227: 12+ caracteres, mayúscula, minúscula, número y símbolo.
 const meetsPolicy = (p: string) =>
@@ -17,10 +24,10 @@ describe('generatePassword', () => {
     }
   });
 
-  it('respeta un largo pedido y no baja del mínimo de 8', () => {
+  it('respeta un largo pedido y no baja del mínimo de 12', () => {
     expect(generatePassword(24)).toHaveLength(24);
-    expect(generatePassword(8)).toHaveLength(8);
-    expect(() => generatePassword(7)).toThrow();
+    expect(meetsPasswordRequirements(generatePassword(12))).toBe(true);
+    expect(() => generatePassword(11)).toThrow();
   });
 
   it('no usa caracteres ambiguos (0, O, 1, l, I)', () => {
@@ -44,5 +51,27 @@ describe('generatePassword', () => {
     } finally {
       Math.random = original;
     }
+  });
+});
+
+describe('política de contraseñas (RF-AUTH-02)', () => {
+  it.each(['Abcdefgh-123', 'Con Espacio 123', 'Ñandúes-árbol-1'])('acepta %s', (p) => {
+    expect(passwordError(p)).toBe('');
+  });
+
+  it.each([
+    ['11 caracteres', 'Abcdefg-123'],
+    ['sin mayúscula', 'abcdefgh-123'],
+    ['sin minúscula', 'ABCDEFGH-123'],
+    ['sin número', 'Abcdefgh-ijk'],
+    ['sin símbolo', 'Abcdefgh1234'],
+  ])('rechaza: %s', (_caso, p) => {
+    expect(passwordError(p)).toBe(PASSWORD_REQUIREMENTS_MESSAGE);
+  });
+
+  it('rechaza una igual al email sin distinguir mayúsculas', () => {
+    expect(passwordError('Ana.Perez-1@test.com', ' ana.perez-1@test.com ')).toBe(
+      PASSWORD_SAME_AS_EMAIL_MESSAGE,
+    );
   });
 });

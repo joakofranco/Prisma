@@ -4,6 +4,7 @@ import java.util.Set;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import uy.edu.prisma.domain.PasswordPolicy;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
@@ -77,6 +78,14 @@ public class AccountService {
     }
     if (!keycloakAdmin.verifyPassword(user.getEmail(), dto.currentPassword())) {
       throw new InvalidRequestException("La contraseña actual no es correcta");
+    }
+    // Después de comprobar la actual: si estuviera mal escrita, ese es el error que hay que ver.
+    // El resto de la política lo revisan ChangePasswordDto y, para el historial, Keycloak.
+    if (dto.newPassword().equals(dto.currentPassword())) {
+      throw new InvalidRequestException(PasswordPolicy.SAME_AS_CURRENT_MESSAGE);
+    }
+    if (PasswordPolicy.isSameAsEmail(dto.newPassword(), user.getEmail())) {
+      throw new InvalidRequestException(PasswordPolicy.SAME_AS_EMAIL_MESSAGE);
     }
     keycloakAdmin.setPermanentPassword(user.getKeycloakId(), dto.newPassword());
     auditLog.record("CHANGE_PASSWORD", "user:" + user.getId(), null);

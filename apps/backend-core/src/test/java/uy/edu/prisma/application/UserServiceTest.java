@@ -431,6 +431,51 @@ class UserServiceTest {
     verify(keycloakAdmin, never()).resetPassword(any(), any());
   }
 
+  // ---- RF-AUTH-02: política de contraseñas ----
+
+  @Test
+  void createRejectsAPasswordEqualToTheEmail() {
+    CreateUserDto dto =
+        new CreateUserDto("ana.perez-1@test.com", "N", "L", null, null, "Ana.Perez-1@test.com");
+
+    assertThrows(InvalidRequestException.class, () -> service.create(dto));
+
+    verify(userRepo, never()).save(any());
+    verify(keycloakAdmin, never()).createUser(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void updateRejectsAPasswordEqualToTheNewEmail() {
+    user.setKeycloakId(UUID.randomUUID());
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+
+    CreateUserDto dto =
+        new CreateUserDto(
+            "ana.perez-1@test.com", "Jane", "Doe", null, null, "Ana.Perez-1@test.com");
+
+    assertThrows(InvalidRequestException.class, () -> service.update(user.getId(), dto));
+
+    verify(keycloakAdmin, never()).setPermanentPassword(any(), any());
+    verify(keycloakAdmin, never()).updateProfile(any(), any(), any(), any(), anyBoolean());
+  }
+
+  @Test
+  void updateChangesNothingInKeycloakWhenItRejectsThePassword() {
+    UUID keycloakId = UUID.randomUUID();
+    user.setKeycloakId(keycloakId);
+    when(userRepo.findById(user.getId())).thenReturn(Optional.of(user));
+    doThrow(new InvalidRequestException("repetida"))
+        .when(keycloakAdmin)
+        .setPermanentPassword(keycloakId, "NuevaClave1!");
+
+    assertThrows(
+        InvalidRequestException.class, () -> service.update(user.getId(), passwordChange()));
+
+    verify(keycloakAdmin, never()).updateProfile(any(), any(), any(), any(), anyBoolean());
+    verify(keycloakAdmin, never()).assignRealmRoles(any(), any());
+    verify(keycloakAdmin, never()).removeOtpCredentials(any());
+  }
+
   // ---- PRI-233: el administrador desbloquea una cuenta ----
 
   @Test

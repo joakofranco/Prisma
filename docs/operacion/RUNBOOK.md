@@ -180,7 +180,8 @@ Si persiste, reiniciar Docker Desktop antes de reintentar.
 
 **Causa raíz — dos posibles, en orden de probabilidad:**
 1. **Es esperado, no un bug:** todo usuario creado desde la app recibe una contraseña marcada como
-   **temporal** en Keycloak (igual que el usuario semilla `admin@prisma.local`) — Keycloak exige
+   **temporal** en Keycloak (el usuario semilla `admin@prisma.local` de un realm recién importado
+   queda igual, con el cambio de contraseña pendiente) — Keycloak exige
    cambiarla en el primer login real por la UI (la SPA maneja esa pantalla). Si estás probando por
    API directo (ROPC/`grant_type=password`), ese flujo no puede completar el cambio de contraseña
    obligatorio y por eso falla. Para pruebas de API, resetear la contraseña como no-temporal vía la
@@ -415,6 +416,21 @@ NGINX rechaza no llega a Keycloak y no cuenta para el bloqueo. Dos fallos con me
 diferencia activan además la espera de acceso rápido (60 s): al probar, dejá más de 1 segundo entre
 intentos. Para llegar a 10 fallos sin tocar nada de NGINX también se puede probar contra Keycloak
 directo (puerto 8180).
+
+## Política de contraseñas (RF-AUTH-02)
+
+Reglas y alcance: [`SECURITY.md`](../SECURITY.md#política-de-contraseñas-rf-auth-02). Se aplica con
+`make auth-policy` (reemplaza la política de contraseñas completa del realm e imprime la anterior) y
+se verifica con `make auth-policy-status`. En Swarm u otro nombre de contenedor:
+`KEYCLOAK_CONTAINER=<nombre> scripts/keycloak/apply-auth-policy.sh`.
+
+- **Nadie queda obligado a cambiar la contraseña** al aplicarla.
+- En un realm **recién importado**, la cuenta semilla sí tiene que cambiarla en el primer ingreso
+  (acción `UPDATE_PASSWORD` en `realm-prisma.json`, con la contraseña inicial guardada hasheada).
+- «La contraseña no puede repetir ninguna de las últimas 5» al restablecerle la clave a alguien: se
+  eligió una que ya usó (la vigente incluida). Generar otra.
+- Un alta con contraseña temporal no se puede volver «permanente» fijando la misma contraseña: la
+  temporal ya cuenta en el historial.
 
 ## Rate limiting de login (RNF-07)
 

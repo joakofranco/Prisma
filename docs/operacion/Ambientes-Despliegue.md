@@ -99,8 +99,9 @@ make health
 ### Verificación
 
 `make health` chequea `backend-core`/`backend-ai`/`frontend`. Para confirmar el resto, entrá a
-http://localhost:8080, logueate con `admin@prisma.local` / `Admin1234!` (Keycloak va a pedir
-cambiarla en el primer login — es esperado) y confirmá que el dashboard carga con el catálogo MCU
+http://localhost:8080, logueate con `admin@prisma.local` / `Admin1234!` (Keycloak obliga a
+cambiarla en el primer login por una de 12 caracteres o más que cumpla la política — es esperado, y
+conviene hacerlo antes de exponer el ambiente) y confirmá que el dashboard carga con el catálogo MCU
 5.0 ya sembrado. La tabla completa de URLs/credenciales de cada herramienta está en
 [Puesta en marcha local](../../README.md#puesta-en-marcha-local-quickstart) del README principal.
 
@@ -206,10 +207,13 @@ make mfa-status     # confirmar el flujo y quién todavía tiene que registrar O
 El primer login de cada usuario con esos roles (incluido `admin@prisma.local`) le va a pedir
 registrar una app autenticadora (Google/Microsoft Authenticator, FreeOTP...).
 
-**Política de recuperación de contraseña y bloqueo de cuenta** (RF-AUTH-05 y RF-AUTH-08): también hay
-que aplicarla en **cada ambiente que ya exista**, por la misma razón (`--import-realm` solo corre
-la primera vez). Deja el enlace de «¿Olvidaste tu contraseña?» con 30 minutos de vigencia y bloquea
-la cuenta 15 minutos tras 10 intentos fallidos en 15 minutos:
+**Política de contraseñas, recuperación y bloqueo de cuenta** (RF-AUTH-02, 05 y 08): hay que
+aplicarla en **cada ambiente que ya exista**, por la misma razón (`--import-realm` solo corre la
+primera vez); los nuevos ya la importan de `realm-prisma.json` (ver
+[`SECURITY.md`](../SECURITY.md#política-de-contraseñas-rf-auth-02)). Exige 12 caracteres con
+mayúscula, minúscula, número y símbolo sin repetir las últimas 5, deja el enlace de «¿Olvidaste tu
+contraseña?» con 30 minutos de vigencia y bloquea la cuenta 15 minutos tras 10 intentos fallidos en
+15 minutos. Las contraseñas existentes siguen valiendo:
 
 ```bash
 make auth-policy          # idempotente; detalle en docs/operacion/RUNBOOK.md → "Bloqueo de cuenta"

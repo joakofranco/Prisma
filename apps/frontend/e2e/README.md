@@ -87,10 +87,32 @@ E2E_BASE_URL=https://localhost npx playwright test
 ## Usuario de prueba
 
 El realm seedeado (`infra/keycloak/realm-prisma.json`) trae un único usuario:
-`admin@prisma.local` / `Admin1234!` (rol `PRISMA_ADMIN`, cubre todas las rutas del menú). Tiene la
-contraseña marcada como temporal, así que Keycloak puede pedir cambiarla en el primer login de un
-realm recién importado — `helpers/keycloak.ts` maneja esa pantalla sola. Se puede sobreescribir
-por `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` para correr contra otro realm.
+`admin@prisma.local` / `Admin1234!` (rol `PRISMA_ADMIN`, cubre todas las rutas del menú). Esa es la
+contraseña **inicial**: el realm la guarda hasheada y con la acción obligatoria `UPDATE_PASSWORD`,
+así que en un realm recién importado Keycloak obliga a cambiarla en el primer login. La contraseña
+nueva se pasa en `E2E_ADMIN_NEW_PASSWORD` y tiene que cumplir la política (RF-AUTH-02): 12
+caracteres o más con mayúscula, minúscula, número y símbolo, distinta del email y de la inicial.
+
+```bash
+export E2E_ADMIN_NEW_PASSWORD='<una contraseña de prueba que cumpla la política>'
+npm run test:e2e
+```
+
+- **Primera corrida:** `helpers/keycloak.ts` entra con la inicial y completa el cambio con esa
+  variable.
+- **Corridas siguientes contra el mismo Keycloak:** la inicial se rechaza y se entra con la
+  variable, así que hay que usar siempre el mismo valor.
+- **Si la cambiaste a mano:** pasá en la variable la que elegiste. Si no la recordás, restablecela
+  desde la consola de Keycloak o recreá el realm local.
+- **Keycloak importado antes de este cambio:** no tiene la acción pendiente; la inicial sigue
+  entrando y la variable no hace falta.
+- **CI:** el job de E2E genera una distinta en cada corrida y la enmascara en los logs. Los reportes
+  y trazas de Playwright pueden registrar lo que se escribe en los formularios: usá un valor que
+  solo sirva para pruebas.
+
+El proyecto `setup-webkit` corre después de `setup` (dos primeros logins a la vez se pisarían), así
+que correr solo `webkit` también necesita Chromium instalado. Para correr contra otro realm se
+pueden sobreescribir `E2E_ADMIN_EMAIL` y `E2E_ADMIN_PASSWORD`.
 
 ## Hallazgos detectados al construir esta suite (no corregidos acá)
 

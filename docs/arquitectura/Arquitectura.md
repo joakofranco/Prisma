@@ -133,7 +133,10 @@ implementar rate-limiting real.
   script (`scripts/keycloak/enable-mfa.sh`) en cada ambiente. El resto de los roles
   puede activarla voluntariamente desde su cuenta de Keycloak. La política OTP (TOTP, SHA1,
   6 dígitos, 30 s) está en `infra/keycloak/realm-prisma.json`.
-- Política de password: longitud mínima 8 (`passwordPolicy: length(8)`).
+- Política de contraseñas (RF-AUTH-02): 12 caracteres con mayúscula, minúscula, número y símbolo,
+  distinta del email, sin repetir las últimas 5 y sin vencimiento (`passwordPolicy` de
+  `realm-prisma.json`; en ambientes ya existentes se aplica con `make auth-policy`, ver
+  [`SECURITY.md`](../SECURITY.md#política-de-contraseñas-rf-auth-02)).
 - Brute-force protection habilitado (`bruteForceProtected: true`, 10 intentos en 15 min y bloqueo de 15 min, configurable en vivo
   desde la consola de Keycloak sin redeploy).
 - `eventsEnabled: true` — Keycloak audita sus propios eventos de login (éxito/error); el rol

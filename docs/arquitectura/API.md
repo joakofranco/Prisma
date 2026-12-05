@@ -91,7 +91,7 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | PUT | `/profile` | cualquier rol autenticado | `{firstName, lastName}` — corrige el nombre de la cuenta propia (local + Keycloak); no incluye email |
-| PUT | `/password` | cualquier rol autenticado | `{currentPassword, newPassword}` — valida la actual contra Keycloak antes de aceptar la nueva |
+| PUT | `/password` | cualquier rol autenticado | `{currentPassword, newPassword}` — valida la actual contra Keycloak antes de aceptar la nueva. **400** si `newPassword` no cumple la [política de contraseñas](../SECURITY.md#política-de-contraseñas-rf-auth-02) (12 caracteres con mayúscula, minúscula, número y símbolo), es igual a la actual o al email, o repite una de las últimas 5. La misma política (salvo «igual a la actual») rige para `password` en `POST` y `PUT /api/users` |
 | POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña) y justo antes de desloguear, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
 
 ## Catálogo MCU 5.0 — `/api/catalog`
