@@ -257,7 +257,8 @@ classDiagram
 - `MaturityResult` es un **snapshot desnormalizado** (nombres de función/categoría/subcategoría
   copiados al momento del cálculo, no una FK al catálogo) — se recalcula por completo
   (`deleteAllInBatch` + reinsert) cada vez que se llama a `calculateMaturity`, así que no importa
-  que el catálogo cambie después.
+  que el catálogo cambie después. `targetLevel` y `gap` quedan guardados contra el marco completo:
+  el objetivo según el perfil comunitario de la evaluación se resuelve al leer (`MaturityTargets`).
 - `AuditLog` (`audit.audit_logs`, en un schema aparte) **no** tiene relación JPA con estas
   entidades: guarda `user_id`/`tenant_id` como `UUID` sueltos (bitácora de auditoría técnica
   append-only, deliberadamente desacoplada del modelo de dominio — ver

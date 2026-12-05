@@ -591,4 +591,50 @@ class TechnicalReportServiceTest {
     assertTrue(text.contains("Madurez por categoría"));
     assertFalse(text.contains("Escala de 0 a 4"), "sin radar");
   }
+
+  // ---- Objetivo según el perfil ----
+
+  @Test
+  void withAProfileTheTargetIsWhatItsControlsAllowAndTheRestIsNotRequired() throws Exception {
+    CatalogSubcategory other =
+        CatalogSubcategory.builder()
+            .id(UUID.randomUUID())
+            .code("SO.9")
+            .name("Bitácoras")
+            .category(sub.getCategory())
+            .build();
+    CatalogControl outside =
+        CatalogControl.builder()
+            .id(UUID.randomUUID())
+            .code("SO.9-1")
+            .description("Registrar eventos")
+            .targetLevel(1)
+            .subcategories(java.util.Set.of(other))
+            .build();
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2, c3, c4, c5, outside));
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder()
+            .id(UUID.randomUUID())
+            .name("Mínimo")
+            .controls(java.util.Set.of(c1, c2))
+            .build());
+
+    String text = text(service.generate(eval.getId()));
+
+    // Cumple los dos controles de nivel 1 que pide el perfil: alcanza su objetivo (1, no 3).
+    assertTrue(text.contains("Alcanza su nivel objetivo"), text);
+    assertTrue(text.contains("No exigido por el perfil (1)"), text);
+    assertTrue(text.contains("SO.9 · Bitácoras"), text);
+    assertTrue(text.contains("los controles del perfil «Mínimo»"), text);
+  }
+
+  @Test
+  void aTargetOfZeroIsExplainedWithoutClaimingCompliance() {
+    var block =
+        new TechnicalReportService.SubcategoryBlock(
+            "F", "C", "C1", "S", 0, 0, List.of(), List.of());
+
+    assertTrue(TechnicalReportService.whyText(block).startsWith("Su objetivo es 0"));
+    assertNull(TechnicalReportService.nextStepText(block));
+  }
 }

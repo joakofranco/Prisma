@@ -43,6 +43,20 @@ final class MaturityCatalogModel {
       }
       return reached;
     }
+
+    // Objetivo segun el perfil: el nivel mas alto alcanzable cumpliendo SOLO controles del perfil
+    // (mismo modelo acumulativo que el nivel actual). Sin perfil, el maximo del marco. null si el
+    // perfil no incluye ningun control de la subcategoria («No exigido»). 0 si incluye alguno pero
+    // no completa el primer nivel. Los consumidores pasan por MaturityTargets.
+    Integer targetFor(Set<UUID> profileControlIds) {
+      if (profileControlIds == null) {
+        return targetLevel;
+      }
+      boolean required =
+          levels.stream()
+              .anyMatch(g -> g.controlIds().stream().anyMatch(profileControlIds::contains));
+      return required ? levelReached(profileControlIds) : null;
+    }
   }
 
   private final List<Subcategory> subcategories;

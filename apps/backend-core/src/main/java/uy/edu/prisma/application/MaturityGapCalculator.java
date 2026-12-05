@@ -21,14 +21,22 @@ final class MaturityGapCalculator {
 
   private MaturityGapCalculator() {}
 
+  /**
+   * El siguiente nivel a alcanzar y los controles del perfil que faltan para llegar, sin pasar del
+   * objetivo de la subcategoría ({@link MaturityTargets}); {@code targetLevel} null = «No exigido».
+   */
   static Gap compute(
       int currentLevel,
+      Integer targetLevel,
       List<CatalogControl> subcategoryControls,
       Map<UUID, EvaluationResponse> responsesByControl,
       Set<UUID> profileControlIds) {
+    if (targetLevel == null) {
+      return Gap.NONE;
+    }
     TreeSet<Integer> levelsAbove = new TreeSet<>();
     for (CatalogControl control : subcategoryControls) {
-      if (control.getTargetLevel() > currentLevel) {
+      if (control.getTargetLevel() > currentLevel && control.getTargetLevel() <= targetLevel) {
         levelsAbove.add(control.getTargetLevel());
       }
     }

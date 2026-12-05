@@ -20,6 +20,7 @@ import uy.edu.prisma.domain.entity.MaturityResult;
 import uy.edu.prisma.domain.exception.ConflictException;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
+import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogFunctionRepository;
 import uy.edu.prisma.domain.repository.CatalogSubcategoryRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
@@ -52,6 +53,7 @@ public class EvaluationComparisonService {
   private final CatalogFunctionRepository functionRepo;
   private final MaturityTrendService trendService;
   private final CurrentUserService currentUser;
+  private final CatalogControlRepository controlRepo;
 
   public EvaluationComparisonService(
       EvaluationRepository evalRepo,
@@ -59,13 +61,15 @@ public class EvaluationComparisonService {
       CatalogSubcategoryRepository subcategoryRepo,
       CatalogFunctionRepository functionRepo,
       MaturityTrendService trendService,
-      CurrentUserService currentUser) {
+      CurrentUserService currentUser,
+      CatalogControlRepository controlRepo) {
     this.evalRepo = evalRepo;
     this.matRepo = matRepo;
     this.subcategoryRepo = subcategoryRepo;
     this.functionRepo = functionRepo;
     this.trendService = trendService;
     this.currentUser = currentUser;
+    this.controlRepo = controlRepo;
   }
 
   /**
@@ -126,6 +130,9 @@ public class EvaluationComparisonService {
     List<MaturityResult> resultsB = matRepo.findByEvaluationId(b.getId());
     Map<UUID, MaturityResult> byA = bySubcategory(resultsA);
     Map<UUID, MaturityResult> byB = bySubcategory(resultsB);
+    // El objetivo depende del perfil de cada evaluación (null = «No exigido»).
+    Map<UUID, Integer> targetsA = targets(a, resultsA);
+    Map<UUID, Integer> targetsB = targets(b, resultsB);
 
     List<UUID> subcategoryIds = new ArrayList<>(byA.keySet());
     byB.keySet().stream().filter(id -> !byA.containsKey(id)).forEach(subcategoryIds::add);
@@ -153,7 +160,8 @@ public class EvaluationComparisonService {
               levelA,
               levelB,
               levelA != null && levelB != null ? levelB - levelA : null,
-              any.getTargetLevel()));
+              // El de la evaluación B, la que se compara contra la anterior.
+              rb != null ? targetsB.get(id) : targetsA.get(id)));
     }
     rows.sort(
         Comparator.comparing(
@@ -184,6 +192,19 @@ public class EvaluationComparisonService {
         reading(ca, cb, functions),
         functions,
         rows);
+  }
+
+  /** Objetivo por subcategoría según el perfil de la evaluación; sin entrada = «No exigido». */
+  private Map<UUID, Integer> targets(Evaluation e, List<MaturityResult> results) {
+    Map<UUID, Integer> targets = new HashMap<>();
+    for (MaturityTargets.Result r :
+        MaturityTargets.apply(
+            e, results, () -> controlRepo.findByVersionOrdered(e.getCatalogVersion()))) {
+      if (r.required()) {
+        targets.put(r.subcategoryId(), r.targetLevel());
+      }
+    }
+    return targets;
   }
 
   private Evaluation load(UUID id) {

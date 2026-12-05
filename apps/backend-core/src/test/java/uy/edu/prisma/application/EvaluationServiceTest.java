@@ -1118,6 +1118,45 @@ class EvaluationServiceTest {
   }
 
   @Test
+  void getResultsUsesTheProfileTarget() {
+    SubGraph graph = buildSubgraph();
+    CatalogControl c1 = controlAtLevel(graph, 1);
+    CatalogControl c2 = controlAtLevel(graph, 2);
+    MaturityResult result =
+        MaturityResult.builder()
+            .id(UUID.randomUUID())
+            .evaluation(eval)
+            .subcategoryId(graph.subcategory().getId())
+            .currentLevel(0)
+            .targetLevel(2)
+            .gap(2)
+            .build();
+    when(evalRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(matRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(result));
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of(c1)).build());
+    MaturityResultDto required = service.getResults(eval.getId()).get(0);
+
+    assertEquals(1, required.targetLevel());
+    assertEquals(1, required.gap());
+    assertEquals(1, required.nextLevel());
+
+    eval.setCommunityProfile(
+        uy.edu.prisma.domain.entity.CommunityProfile.builder().controls(Set.of()).build());
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(c1, c2));
+    MaturityResultDto notRequired = service.getResults(eval.getId()).get(0);
+
+    assertNull(notRequired.targetLevel());
+    assertNull(notRequired.gap());
+    assertNull(notRequired.nextLevel());
+    assertTrue(notRequired.missingControls().isEmpty());
+    // Lo guardado no se reescribe al leer.
+    assertEquals(2, result.getTargetLevel());
+  }
+
+  @Test
   void calculateMaturityComputesResultsAndGlobalMaturity() {
     // Modelo acumulativo: 4 controles nivel 1-4 en la misma subcategoría. Nivel 1 y 2 cumplidos,
     // nivel 3 no -> la subcategoría se detiene en el nivel 2 (nivel 4 ni se llega a evaluar).

@@ -604,9 +604,11 @@ public class EvaluationService {
 
     Map<UUID, List<CatalogControl>> controlsBySubcategory = new HashMap<>();
     Map<UUID, EvaluationResponse> responsesByControl = new HashMap<>();
-    Set<UUID> profileControlIds = null;
+    Set<UUID> profileControlIds = MaturityTargets.profileControlIds(eval);
+    List<CatalogControl> versionControls = List.of();
     if (!stored.isEmpty()) {
-      for (CatalogControl control : controlRepo.findByVersionOrdered(eval.getCatalogVersion())) {
+      versionControls = controlRepo.findByVersionOrdered(eval.getCatalogVersion());
+      for (CatalogControl control : versionControls) {
         for (CatalogSubcategory sub : control.effectiveSubcategories()) {
           controlsBySubcategory.computeIfAbsent(sub.getId(), k -> new ArrayList<>()).add(control);
         }
@@ -614,19 +616,16 @@ public class EvaluationService {
       for (EvaluationResponse r : respRepo.findByEvaluationId(evaluationId)) {
         responsesByControl.put(r.getControl().getId(), r);
       }
-      if (eval.getCommunityProfile() != null) {
-        profileControlIds =
-            eval.getCommunityProfile().getControls().stream()
-                .map(CatalogControl::getId)
-                .collect(Collectors.toSet());
-      }
     }
 
+    List<CatalogControl> catalog = versionControls;
     List<MaturityResultDto> results = new ArrayList<>();
-    for (MaturityResult m : stored) {
+    for (MaturityTargets.Result target : MaturityTargets.apply(eval, stored, () -> catalog)) {
+      MaturityResult m = target.stored();
       MaturityGapCalculator.Gap gap =
           MaturityGapCalculator.compute(
               m.getCurrentLevel(),
+              target.targetLevel(),
               controlsBySubcategory.getOrDefault(m.getSubcategoryId(), List.of()),
               responsesByControl,
               profileControlIds);
@@ -639,8 +638,8 @@ public class EvaluationService {
               m.getSubcategoryId(),
               m.getSubcategoryName(),
               m.getCurrentLevel(),
-              m.getTargetLevel(),
-              m.getGap(),
+              target.targetLevel(),
+              target.gap(),
               gap.nextLevel(),
               gap.missingControls()));
     }

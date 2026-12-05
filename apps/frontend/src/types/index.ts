@@ -335,8 +335,10 @@ export interface MaturityResult {
   subcategoryName: string;
   /** 0-4: nivel acumulativo alcanzado (0 = ni siquiera el nivel 1 está completo). */
   currentLevel: number;
-  targetLevel: MaturityLevel;
-  gap: number;
+  /** 0-4 según el perfil de la evaluación; null = «No exigido» por el perfil. */
+  targetLevel: number | null;
+  /** null cuando la subcategoría no está exigida. */
+  gap: number | null;
   nextLevel: number | null;
   missingControls: MissingControl[];
 }
@@ -786,6 +788,7 @@ export interface SubcategoryDelta {
   levelA: number | null;
   levelB: number | null;
   delta: number | null;
+  /** Objetivo según el perfil de B (el de A si solo está en A); null = «No exigido». */
   targetLevel: number | null;
 }
 

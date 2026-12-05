@@ -809,6 +809,10 @@ public class Dto {
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
 
   // ---- Maturity Result ----
+  /**
+   * Resultado de una subcategoría. {@code targetLevel} y {@code gap} dependen del perfil de la
+   * evaluación; ambos {@code null} = «No exigido» por el perfil.
+   */
   public record MaturityResultDto(
       UUID functionId,
       String functionName,
@@ -979,7 +983,8 @@ public class Dto {
 
   /**
    * Nivel de una subcategoría en A y en B. {@code levelA} o {@code levelB} null = está en una sola
-   * evaluación (perfiles distintos): sin delta.
+   * evaluación (perfiles distintos): sin delta. {@code targetLevel}: el objetivo según el perfil de
+   * B (el de A si solo está en A); null = «No exigido».
    */
   public record SubcategoryDeltaDto(
       UUID subcategoryId,

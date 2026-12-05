@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.security.access.AccessDeniedException;
+import uy.edu.prisma.domain.entity.CatalogCategory;
+import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogFunction;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.CommunityProfile;
@@ -25,6 +28,7 @@ import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.exception.ConflictException;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
+import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogFunctionRepository;
 import uy.edu.prisma.domain.repository.CatalogSubcategoryRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
@@ -46,6 +50,7 @@ class EvaluationComparisonServiceTest {
   @Mock private CatalogFunctionRepository functionRepo;
   @Mock private MaturityTrendService trendService;
   @Mock private CurrentUserService currentUser;
+  @Mock private CatalogControlRepository controlRepo;
 
   private EvaluationComparisonService service;
   private Organization org;
@@ -65,7 +70,13 @@ class EvaluationComparisonServiceTest {
   void setUp() {
     service =
         new EvaluationComparisonService(
-            evalRepo, matRepo, subcategoryRepo, functionRepo, trendService, currentUser);
+            evalRepo,
+            matRepo,
+            subcategoryRepo,
+            functionRepo,
+            trendService,
+            currentUser,
+            controlRepo);
     org = Organization.builder().id(UUID.randomUUID()).name("Intendencia de Rivera").build();
     estandar = CommunityProfile.builder().id(UUID.randomUUID()).name("Estándar").build();
     a = evaluation("Anual 2025", T0, estandar);
@@ -272,5 +283,41 @@ class EvaluationComparisonServiceTest {
     doThrow(new AccessDeniedException("no")).when(currentUser).assertOrganizationAccess(other);
 
     assertThrows(AccessDeniedException.class, () -> service.candidates(other));
+  }
+
+  @Test
+  void theTargetIsTheOneOfTheProfileOfEvaluationB() {
+    CatalogControl gv1Level1 = controlIn(gv1, 1);
+    CatalogControl gv1Level2 = controlIn(gv1, 2);
+    CatalogControl gv2Level1 = controlIn(gv2, 1);
+    when(controlRepo.findByVersionOrdered("5.0"))
+        .thenReturn(List.of(gv1Level1, gv1Level2, gv2Level1));
+    a.setCommunityProfile(
+        CommunityProfile.builder()
+            .name("Completo")
+            .controls(Set.of(gv1Level1, gv1Level2, gv2Level1))
+            .build());
+    b.setCommunityProfile(
+        CommunityProfile.builder().name("Mínimo").controls(Set.of(gv1Level1)).build());
+
+    List<SubcategoryDeltaDto> rows = service.compare(a.getId(), b.getId()).subcategories();
+
+    // GV.OC-01: B solo pide el nivel 1. GV.RM-02: B no la pide («No exigido»).
+    assertEquals(1, row(rows, "GV.OC-01").targetLevel());
+    assertNull(row(rows, "GV.RM-02").targetLevel());
+    assertEquals(2, row(rows, "GV.RM-02").levelB());
+  }
+
+  private static SubcategoryDeltaDto row(List<SubcategoryDeltaDto> rows, String code) {
+    return rows.stream().filter(r -> code.equals(r.code())).findFirst().orElseThrow();
+  }
+
+  private CatalogControl controlIn(CatalogSubcategory s, int level) {
+    s.setCategory(CatalogCategory.builder().id(UUID.randomUUID()).function_(govern).build());
+    return CatalogControl.builder()
+        .id(UUID.randomUUID())
+        .targetLevel(level)
+        .subcategories(Set.of(s))
+        .build();
   }
 }

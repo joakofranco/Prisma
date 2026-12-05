@@ -18,8 +18,17 @@ import java.util.List;
  */
 final class RadarChart {
 
-  /** Un eje del radar: la función y sus niveles medios (de 0 a {@link #MAX_LEVEL}). */
-  record Axis(String label, double current, double target) {}
+  /**
+   * Un eje del radar: la función y sus niveles medios (de 0 a {@link #MAX_LEVEL}). {@code target}
+   * {@code null} = el perfil no exige ninguna subcategoría del eje.
+   */
+  record Axis(String label, double current, Double target) {
+
+    /** «objetivo 2.0», o «No exigido». */
+    String targetText() {
+      return target == null ? MaturityTargets.NOT_REQUIRED : String.format("objetivo %.1f", target);
+    }
+  }
 
   // La escala de madurez del MCU va de 0 a 4 (el catálogo solo tiene controles de nivel 1 a 4), la
   // misma que muestra la web.
@@ -160,7 +169,8 @@ final class RadarChart {
     }
     for (int i = 0; i < n; i++) {
       Axis axis = axes.get(i);
-      double fraction = clamp(current ? axis.current() : axis.target()) / MAX_LEVEL;
+      double target = axis.target() == null ? 0 : axis.target();
+      double fraction = clamp(current ? axis.current() : target) / MAX_LEVEL;
       float x = px(cx, radius, fraction, angle(i, n));
       float y = py(cy, radius, fraction, angle(i, n));
       if (i == 0) {
@@ -221,7 +231,7 @@ final class RadarChart {
         t.setFontAndSize(font, 7);
         t.showTextAligned(
             align,
-            String.format("actual %.1f · objetivo %.1f", axis.current(), axis.target()),
+            String.format("actual %.1f · %s", axis.current(), axis.targetText()),
             x,
             nameY - 9,
             0);
