@@ -31,3 +31,6 @@ docker node update --label-add app=true --label-add data=true "$NODE_ID" >/dev/n
 
 docker stack deploy --with-registry-auth --resolve-image="${RESOLVE_IMAGE:-changed}" --prune \
   -c docker-stack.yml "$STACK"
+
+# docker-stack.yml es de producción: avisa si los términos siguen sin versión definitiva.
+bash scripts/check-agreement.sh || true

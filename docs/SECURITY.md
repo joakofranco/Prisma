@@ -169,6 +169,25 @@ de `password`, `token`/`accessToken`/`refreshToken`/`secret`/`clientSecret` en f
 logging, no un reemplazo de evitar loguear datos sensibles a propósito — sigue sin estar permitido
 loguear explícitamente un objeto `User`/credenciales completas en el código.
 
+## Aceptación de términos de uso y privacidad (RNF-PRV-02 y 03)
+
+- **Qué se exige.** Todas las cuentas, incluida la del administrador inicial, aceptan en su siguiente
+  ingreso y otra vez con cada versión nueva del texto. Sin aceptar solo se puede leer el texto o cerrar
+  la sesión.
+- **Dónde se controla.** En el backend (`AgreementGateFilter`, ver
+  [`API.md`](arquitectura/API.md#términos-de-uso-y-privacidad--apiagreement)); la pantalla de la web es
+  solo la forma de cumplirlo.
+- **Qué queda registrado.** Una fila en `prisma.agreement_acceptances` por usuario y versión (id del
+  usuario, versión, SHA-256 del texto y fecha) y una entrada `ACCEPT_AGREEMENT` en la bitácora, con la IP
+  y el agente como cualquier otra acción.
+- **Si se elimina el usuario**, la constancia se conserva: la tabla no tiene clave foránea, igual que la
+  bitácora, y no cambia qué usuarios se pueden eliminar. No guarda nombre ni correo. Un usuario creado de
+  nuevo con el mismo correo tiene otro id y vuelve a aceptar.
+- **El texto** está versionado en el repositorio y se sirve sin sesión en `/terminos`, enlazado desde el
+  ingreso (tema `prisma` de Keycloak) y desde todas las pantallas. Se muestra con un intérprete propio de
+  Markdown que no genera HTML a partir del contenido (sin `v-html`) y solo admite enlaces `http`, `https`,
+  `mailto` o rutas del sitio.
+
 ## Pentesting de caja negra (hallazgos y estado)
 
 Batería de pruebas manuales contra el stack local corriendo (puertos expuestos, credenciales por

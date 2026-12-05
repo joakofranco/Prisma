@@ -68,6 +68,7 @@
 | `SessionSettings` | `session_settings` | `prisma` |
 | `PlatformService` | `platform_services` | `prisma` |
 | `AlertSettings` | `alert_settings` | `prisma` |
+| `AgreementAcceptance` | `agreement_acceptances` | `prisma` |
 
 ---
 
@@ -456,6 +457,7 @@ Entidades simples, sin colecciones, agregadas después de las anteriores:
 | `SessionSettings` | Tiempo de inactividad y aviso previo al cierre de sesión. Fila única. | — |
 | `PlatformService` | Servicio de la infraestructura del lanzador de Servicios, con su URL editable. | — |
 | `AlertSettings` | Configuración del correo de alertas de Alertmanager. Fila única; la contraseña SMTP no se persiste. | — |
+| `AgreementAcceptance` | Aceptación de una versión de los términos de uso y privacidad, con el SHA-256 del texto. Única por usuario y versión (V54). | Ninguna: `userId` es un `UUID` suelto, para que la constancia sobreviva a la eliminación del usuario |
 
 Además, `User.organizations` (tabla `user_organizations`) es una relación `@ManyToMany`, igual que
 `CatalogControl` con sus subcategorías (tabla `catalog_control_subcategories`). La tabla `shedlock`

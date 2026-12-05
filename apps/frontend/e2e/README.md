@@ -14,9 +14,10 @@ e2e/
 ├── auth.setup.ts           # login real contra Keycloak, guarda la sesión en .auth/admin.json
 ├── helpers/
 │   ├── keycloak.ts         # loginViaKeycloak() -- completa el formulario real de Keycloak
+│   ├── agreement.ts        # acceptAgreementIfPending() -- acepta los términos si la cuenta no lo hizo
 │   ├── a11y.ts             # assertNoWcagViolations() -- axe-core con los tags WCAG 2.1 AA
 │   └── routes.ts           # rutas autenticadas "estáticas" a recorrer
-├── public/                 # sin sesión (project "public-chromium"): sólo el login de Keycloak
+├── public/                 # sin sesión (project "public-chromium"): login de Keycloak y términos
 └── authenticated/          # con sesión (projects "chromium"/"firefox"/"webkit"): resto del menú
 ```
 
@@ -91,6 +92,17 @@ El realm seedeado (`infra/keycloak/realm-prisma.json`) trae un único usuario:
 contraseña marcada como temporal, así que Keycloak puede pedir cambiarla en el primer login de un
 realm recién importado — `helpers/keycloak.ts` maneja esa pantalla sola. Se puede sobreescribir
 por `E2E_ADMIN_EMAIL` / `E2E_ADMIN_PASSWORD` para correr contra otro realm.
+
+## Términos de uso y privacidad
+
+Una cuenta que no aceptó la versión vigente de los términos no puede usar la aplicación. `auth.setup.ts`
+llama a `acceptAgreementIfPending()` después del login; la aceptación queda registrada a nombre de la
+cuenta, así que usar solo cuentas de prueba. Un spec que ingrese con otro usuario tiene que llamarlo
+también.
+
+`public/agreement.spec.ts` lee `/terminos` sin sesión (necesita backend-core) y comprueba el enlace de la
+pantalla de ingreso (necesita Keycloak con el tema `prisma`). Con Keycloak directo en `localhost:8180` el
+enlace se comprueba, pero seguirlo no lleva a la aplicación: apunta a `/terminos` en el origen de Keycloak.
 
 ## Hallazgos detectados al construir esta suite (no corregidos acá)
 

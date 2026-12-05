@@ -97,6 +97,7 @@ public class AuditLogService {
           Map.entry("UPDATE_STATUS", "Cambio de Estado"),
           Map.entry("UPDATE_PROFILE", "Actualización de Perfil"),
           Map.entry("CHANGE_PASSWORD", "Cambio de Contraseña"),
+          Map.entry("ACCEPT_AGREEMENT", "Aceptación de Términos"),
           Map.entry("LINK_KEYCLOAK_ACCOUNT", "Vinculación de Cuenta"),
           Map.entry("REACTIVATE", "Reactivación"),
           Map.entry("SAVE_RESPONSE", "Respuesta Guardada"),

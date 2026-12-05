@@ -16,10 +16,15 @@ si algo existe. Los DTOs completos (todos los campos, cuáles son opcionales) es
 
 ## Autenticación
 
-Todos los endpoints de `backend-core` (salvo `/actuator/**`, `/swagger-ui/**` y `/api/version`) requieren un JWT de
+Todos los endpoints de `backend-core` (salvo `/actuator/**`, `/swagger-ui/**`, `/api/version` y `GET /api/agreement`) requieren un JWT de
 Keycloak: `Authorization: Bearer <token>`. El token se obtiene vía el flujo normal de Keycloak
 (la SPA usa `keycloak-js` con PKCE); para probar por API directo, ver el flujo ROPC documentado en
 [`Testing.md`](../desarrollo/Testing.md#obtener-un-token-para-probar-la-api-a-mano).
+
+Además del token, la cuenta tiene que haber **aceptado la versión vigente de los términos de uso y la
+política de privacidad**; si no, la API responde `403` con `code: AGREEMENT_REQUIRED` (ver
+[Términos de uso y privacidad](#términos-de-uso-y-privacidad--apiagreement)). Vale también para quien
+prueba la API a mano.
 
 Los endpoints de `backend-ai` (`/api/v1/rag/*`, `/api/v1/evidence/*`) no los llama la SPA — sólo
 `backend-core`, autenticado con el header interno `X-Internal-Api-Key` (`AI_INTERNAL_API_KEY`).
@@ -46,6 +51,7 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | 400 | `INVALID_REQUEST` | Regla de negocio violada (ej. transición de estado inválida, evaluación no editable) |
 | 400 | `VALIDATION_ERROR` | Bean Validation falló — `details` trae el mapa campo → mensajes |
 | 403 | `ACCESS_DENIED` | Rol sin permiso, o `CurrentUserService.assertOrganizationAccess` rechazó por tenant |
+| 403 | `AGREEMENT_REQUIRED` | La cuenta no aceptó la versión vigente de los términos (o el token no corresponde a ningún usuario de PRISMA) |
 | 404 | `NOT_FOUND` | El recurso no existe |
 | 409 | `CONFLICT` | Ej. email duplicado al crear un usuario |
 
@@ -93,6 +99,28 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 | PUT | `/profile` | cualquier rol autenticado | `{firstName, lastName}` — corrige el nombre de la cuenta propia (local + Keycloak); no incluye email |
 | PUT | `/password` | cualquier rol autenticado | `{currentPassword, newPassword}` — valida la actual contra Keycloak antes de aceptar la nueva |
 | POST | `/session-event` | cualquier rol autenticado | `{event}`, `event` ∈ `LOGIN`/`LOGOUT` — el login/logout en sí lo maneja Keycloak directamente (`backend-core` nunca ve ese POST); esto es lo que el frontend llama justo después de autenticarse (una vez por pestaña) y justo antes de desloguear, para que quede una entrada en la bitácora (`GET /api/audit-logs`) |
+
+## Términos de uso y privacidad — `/api/agreement`
+
+| Método | Path | Rol | Notas |
+|---|---|---|---|
+| GET | `/` | **público** (se lee antes de ingresar) | `{version, status, preliminary, content}`; `content` es Markdown. `status` es `preliminar` o `aprobado` |
+| GET | `/status` | cualquier sesión autenticada | `{version, status, accepted, acceptedAt}` del usuario actual frente a la versión vigente |
+| POST | `/acceptance` | cualquier sesión autenticada | `{version}`: la versión que la persona leyó. **409** si ya no es la vigente; **400** si falta o si el token no corresponde a un usuario de PRISMA. Repetirla no cambia la fecha ni vuelve a escribir en la bitácora. Registra `ACCEPT_AGREEMENT` |
+
+**Bloqueo sin aceptación (RNF-PRV-03).** Un filtro de seguridad (`AgreementGateFilter`) rechaza con
+`403 AGREEMENT_REQUIRED` toda petición autenticada de una cuenta que no aceptó la versión vigente,
+cualquiera sea su rol. Deniega por defecto: un endpoint nuevo queda cubierto sin hacer nada. Las
+únicas excepciones son:
+
+- `GET /api/agreement`, `GET /api/agreement/status` y `POST /api/agreement/acceptance`;
+- `GET /api/version`;
+- `GET /api/settings/session` y `POST /api/account/session-event` (sesión: inactividad, ingreso y cierre);
+- lo que ya es público sin token: `/actuator/**`, `/swagger-ui/**` y `/api/v1/docs/**`.
+
+`backend-ai` no llama a `backend-core`, y las tareas programadas y la cola de IA no pasan por HTTP, así
+que no les afecta. Sí les afecta a los scripts que usan la API con el token de un usuario (por ejemplo,
+los de [performance](../desarrollo/PERFORMANCE.md)): esa cuenta tiene que haber aceptado.
 
 ## Catálogo MCU 5.0 — `/api/catalog`
 

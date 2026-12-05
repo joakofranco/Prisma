@@ -640,6 +640,18 @@ El commit y la fecha de construcción los pasa el CI al construir las imágenes 
 `APP_BUILD_TIME`); aparecen al pasar el mouse sobre la versión y en `/api/version` solo con sesión
 iniciada. En una construcción local: `GIT_SHA=$(git rev-parse --short HEAD) docker compose build`.
 
+## Términos de uso y privacidad
+
+Todas las cuentas tienen que aceptarlos para usar la plataforma. El repositorio trae un texto
+**preliminar** (versión `0.1`, con campos `[POR COMPLETAR]`) pensado para desarrollo. Antes de abrir
+producción a usuarios, reemplazarlo por el aprobado (ver
+[`RUNBOOK.md`](RUNBOOK.md#publicar-una-versión-de-los-términos-de-uso-y-privacidad)).
+
+`scripts/check-agreement.sh` muestra un aviso visible cuando el texto no es definitivo. Lo ejecutan
+`make prod-up`, `scripts/deploy-cloudflare.sh` en producción, `scripts/swarm/deploy.sh` y el workflow de
+deploy a producción. No interrumpe el despliegue, y revisa el archivo del código descargado en el servidor:
+si las imágenes se construyeron desde otro commit, comprobar la versión en `GET /api/agreement`.
+
 ## Referencias
 
 - Detalle de cada job del pipeline que dispara estos despliegues: [`CI-CD-Infra.md`](CI-CD-Infra.md)

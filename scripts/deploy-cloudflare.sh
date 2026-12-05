@@ -99,6 +99,12 @@ echo "$ENV_FILE actualizado para $ORIGEN"
 
 [ -n "$BIND_IP" ] || fallar "falta INTERNAL_BIND_IP en $ENV_FILE o en el entorno: es la IP (de la VPN) donde queda publicado NGINX para los administradores. Con 127.0.0.1 solo se entra desde el propio servidor"
 
+# En producción, avisa al terminar (aunque el despliegue falle) si los términos siguen sin versión
+# definitiva.
+if [ "$PROD" = 1 ] || [ "${ENV:-$(valor_env ENV)}" = production ]; then
+  trap 'bash scripts/check-agreement.sh || true' EXIT
+fi
+
 ARCHIVOS=(-f docker-compose.yml)
 [ "$PROD" = 1 ] && ARCHIVOS+=(-f docker-compose.prod.yml)
 ARCHIVOS+=(-f docker-compose.cloudflare.yml)
