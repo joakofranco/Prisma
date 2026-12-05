@@ -133,6 +133,17 @@ jobs:
         working-directory: .
         run: ./scripts/generate-internal-ca.sh --force
 
+      # Cada corrida es una instalación nueva con su propia clave inicial para la cuenta semilla: se
+      # genera en el .env, se enmascara en los logs y se pasa a Playwright.
+      - name: Generar la clave inicial de la cuenta semilla
+        working-directory: .
+        run: |
+          bash scripts/ensure-seed-password.sh
+          inicial="$(grep '^KEYCLOAK_SEED_ADMIN_PASSWORD=' .env | tail -1 | cut -d= -f2-)"
+          [ -n "$inicial" ] || { echo "No se generó la clave inicial" >&2; exit 1; }
+          echo "::add-mask::$inicial"
+          echo "E2E_ADMIN_PASSWORD=$inicial" >> "$GITHUB_ENV"
+
       - name: Levantar Postgres + Redis + backend-core + Keycloak
         working-directory: .
         env:

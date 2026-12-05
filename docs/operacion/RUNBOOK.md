@@ -426,7 +426,16 @@ se verifica con `make auth-policy-status`. En Swarm u otro nombre de contenedor:
 
 - **Nadie queda obligado a cambiar la contraseña** al aplicarla.
 - En un realm **recién importado**, la cuenta semilla sí tiene que cambiarla en el primer ingreso
-  (acción `UPDATE_PASSWORD` en `realm-prisma.json`, con la contraseña inicial guardada hasheada).
+  (acción `UPDATE_PASSWORD` en `realm-prisma.json`). La inicial es la de
+  `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`, propia de cada instalación (ver
+  [`SECURITY.md`](../SECURITY.md#clave-inicial-de-la-cuenta-semilla)).
+- **Keycloak no arranca en una instalación nueva** con `invalidPasswordMin...Message` mientras
+  importa el realm: falta `KEYCLOAK_SEED_ADMIN_PASSWORD` o no cumple la política. Correr
+  `bash scripts/ensure-seed-password.sh` (si hay un valor que no cumple, vaciarlo antes) y volver a
+  levantar; el import fallido no deja el realm a medias.
+- **Se perdió la contraseña de `admin@prisma.local`:** restablecerla en la consola de Keycloak
+  (realm `prisma` → Users → Credentials, con el usuario de `KEYCLOAK_ADMIN`). Cambiar la variable
+  del `.env` no la modifica.
 - «La contraseña no puede repetir ninguna de las últimas 5» al restablecerle la clave a alguien: se
   eligió una que ya usó (la vigente incluida). Generar otra.
 - Un alta con contraseña temporal no se puede volver «permanente» fijando la misma contraseña: la

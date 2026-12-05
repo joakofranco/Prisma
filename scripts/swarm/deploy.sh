@@ -11,6 +11,9 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+# Instalación nueva: sin esta clave Keycloak no importa el realm.
+ENV_FILE="$ENV_FILE" bash scripts/ensure-seed-password.sh
+
 CALLER_ENV="$(export -p)"
 set -a
 . "./$ENV_FILE"

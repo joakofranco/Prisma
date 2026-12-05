@@ -13,12 +13,12 @@ import {
 
 describe('loginSchema', () => {
   it('acepta un email y contraseña válidos', () => {
-    const result = loginSchema.safeParse({ email: 'admin@prisma.local', password: 'Admin1234!' });
+    const result = loginSchema.safeParse({ email: 'admin@prisma.local', password: 'clave-123' });
     expect(result.success).toBe(true);
   });
 
   it('rechaza un email mal formado', () => {
-    const result = loginSchema.safeParse({ email: 'no-es-un-email', password: 'Admin1234!' });
+    const result = loginSchema.safeParse({ email: 'no-es-un-email', password: 'clave-123' });
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.issues[0]?.message).toBe('Email inválido');

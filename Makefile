@@ -40,7 +40,7 @@ DC := docker compose
         test test-frontend test-core test-ai test-e2e lint format \
         migrate backup restore pull-llm sonar security-scan sync-knowledge-base \
         mfa-enable mfa-status mfa-disable mfa-reset-requires-otp auth-policy auth-policy-status \
-        certs certs-force internal-ca restart-nginx \
+        certs certs-force internal-ca restart-nginx seed-password \
         shell-core shell-ai shell-db shell-front \
         prod-secrets prod-up deploy-cloudflare swarm-deploy swarm-ps swarm-down \
         perf-build perf-setup perf-umbrales perf perf-all perf-clean \
@@ -59,15 +59,15 @@ help: ## Mostrar esta ayuda: cada comando con lo que hace y, debajo, sus paráme
 	@awk 'BEGIN {FS = ":.*## "} /^# ---------- .* ----------$$/ {t = $$0; gsub(/^# -+ | -+$$/, "", t); printf "\n$(CYAN)%s$(RESET)\n", t; next} /^[a-zA-Z0-9_-]+:.*## / {printf "  $(GREEN)%-24s$(RESET) %s\n", $$1, $$2; next} /^#> / {sub(/^#> /, ""); printf "  %-24s   $(YELLOW)%s$(RESET)\n", "", $$0; next} /^#! / {pie = substr($$0, 4)} END {printf "\n%s\n\n", pie}' $(MAKEFILE_LIST)
 
 # ---------- CICLO DE VIDA DE LA STACK ----------
-up: ## Levantar toda la stack (perfil full): aplicación, Keycloak, almacenamiento, monitoreo y alertas, Elasticsearch, SonarQube y gestión. Construye las imágenes locales
+up: seed-password ## Levantar toda la stack (perfil full): aplicación, Keycloak, almacenamiento, monitoreo y alertas, Elasticsearch, SonarQube y gestión. Construye las imágenes locales
 	@echo "$(CYAN)Levantando toda la stack...$(RESET)"
-	@mkdir -p .secrets && { [ -s .secrets/portainer_admin_password ] || printf '%s' 'Admin1234!!!' > .secrets/portainer_admin_password; }
+	@mkdir -p .secrets && { [ -s .secrets/portainer_admin_password ] || printf '%s' 'change_me_local' > .secrets/portainer_admin_password; }
 	$(DC) --profile full up -d --build --remove-orphans
 
 up-app: ## Levantar solo la aplicación (perfil app): frontend, backend-core, backend-ai, PostgreSQL, Redis, Ollama y ClamAV
 	$(DC) --profile app up -d --build
 
-up-core: ## Levantar la aplicación con Keycloak, RustFS, nginx y fail2ban (perfiles app y security), sin monitoreo ni SonarQube
+up-core: seed-password ## Levantar la aplicación con Keycloak, RustFS, nginx y fail2ban (perfiles app y security), sin monitoreo ni SonarQube
 	$(DC) --profile app --profile security up -d --build
 
 down: ## Detener y quitar los contenedores de toda la stack. Conserva los volúmenes (datos)
@@ -109,8 +109,12 @@ health: ## Comprobar que backend-core, backend-ai, frontend, Keycloak y RustFS r
 	@echo "$(CYAN)Comprobando la salud de los servicios...$(RESET)"
 	@bash scripts/health-check.sh
 
+seed-password: ## Generar, si falta en .env, la clave inicial de admin@prisma.local propia de esta instalación (KEYCLOAK_SEED_ADMIN_PASSWORD; no la muestra). up, up-core y mvp-up lo corren solos
+#> ENV_FILE=/ruta/.env  archivo de variables a usar
+	@bash scripts/ensure-seed-password.sh
+
 # ---------- STACK MÍNIMO (MVP) ----------
-mvp-up: ## MVP: levantar el stack mínimo (frontend, backend-core, backend-ai ocioso, Keycloak, PostgreSQL, Redis y nginx), sin LLM, RustFS ni monitoreo
+mvp-up: seed-password ## MVP: levantar el stack mínimo (frontend, backend-core, backend-ai ocioso, Keycloak, PostgreSQL, Redis y nginx), sin LLM, RustFS ni monitoreo
 	@echo "$(CYAN)Levantando el stack MVP (sin Ollama/LLM, sin observabilidad)...$(RESET)"
 	$(DC) $(MVP) --profile mvp up -d --build --remove-orphans
 
@@ -150,7 +154,7 @@ test-ai: ## Tests de backend-ai (pytest con cobertura). Necesita el entorno Pyth
 
 test-e2e: ## Pruebas E2E y de accesibilidad con Playwright. Necesita Keycloak y backend-core levantados
 #> E2E_BASE_URL=https://localhost  probar contra un frontend ya levantado (por defecto Playwright arma uno en el puerto 5173)
-#> E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=...  usuario administrador a usar (por defecto, el usuario inicial)
+#> E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=...  administrador a usar (por defecto, admin@prisma.local; en un realm recién importado la clave es KEYCLOAK_SEED_ADMIN_PASSWORD del .env)
 #> E2E_ADMIN_NEW_PASSWORD=...  contraseña para el cambio obligatorio del primer login (realm recién importado; ver apps/frontend/e2e/README.md)
 	cd apps/frontend && npm run test:e2e
 

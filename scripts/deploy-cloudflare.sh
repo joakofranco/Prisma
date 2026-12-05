@@ -99,6 +99,9 @@ echo "$ENV_FILE actualizado para $ORIGEN"
 
 [ -n "$BIND_IP" ] || fallar "falta INTERNAL_BIND_IP en $ENV_FILE o en el entorno: es la IP (de la VPN) donde queda publicado NGINX para los administradores. Con 127.0.0.1 solo se entra desde el propio servidor"
 
+# Instalación nueva: sin esta clave Keycloak no importa el realm.
+ENV_FILE="$ENV_FILE" bash scripts/ensure-seed-password.sh
+
 ARCHIVOS=(-f docker-compose.yml)
 [ "$PROD" = 1 ] && ARCHIVOS+=(-f docker-compose.prod.yml)
 ARCHIVOS+=(-f docker-compose.cloudflare.yml)

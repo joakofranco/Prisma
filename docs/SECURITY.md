@@ -179,15 +179,33 @@ buscarlo del lado de Keycloak. `LoginFailureAuditSyncService` sondea cada 15s (c
   la política está aplicada (la contraseña vigente en ese momento ya cuenta).
 - **Aplicación:** los ambientes nuevos la importan de `infra/keycloak/realm-prisma.json`; en los que
   ya existen hay que correr `make auth-policy`. `make auth-policy-status` muestra la diferencia.
-- **Cuenta semilla:** su contraseña inicial es anterior a la política y más corta. Keycloak aplica la
-  política a las contraseñas en texto plano al importar el realm (y no arranca si no la cumplen), por
-  eso el realm la guarda **hasheada** (PBKDF2-SHA512) y con la acción obligatoria `UPDATE_PASSWORD`:
-  el primer ingreso obliga a elegir una que cumpla la política y que no repita la inicial. La marca
-  `temporary` de las credenciales no sirve para esto: la importación del realm la ignora. El hash
-  **no protege** la contraseña inicial, que es conocida (figura en la documentación y en el historial
-  del repositorio): hay que hacer el primer ingreso antes de exponer un ambiente nuevo. Hasta
-  entonces, los accesos por API con esa cuenta (`grant_type=password`) fallan con
-  `Account is not fully set up`. Los ambientes ya importados no cambian.
+- **Cuenta semilla:** la contraseña inicial es propia de cada instalación, ver abajo.
+
+### Clave inicial de la cuenta semilla
+
+Ningún archivo versionado contiene la contraseña de `admin@prisma.local`. `realm-prisma.json` trae el
+marcador `${KEYCLOAK_SEED_ADMIN_PASSWORD}`, que Keycloak reemplaza **solo al importar el realm por
+primera vez**, y la acción obligatoria `UPDATE_PASSWORD`.
+
+- **Generación:** `scripts/ensure-seed-password.sh` (`make seed-password`) la genera al azar si la
+  variable está vacía y la guarda en el `.env`, sin mostrarla. Lo corren solos `make up`, `up-core`,
+  `mvp-up`, `prod-secrets`, `prod-up`, `deploy-cloudflare`, `swarm-deploy`, el workflow de despliegue
+  y el job de E2E del CI. Antes de un `docker compose up` directo en una instalación nueva hay que
+  correr `bash scripts/ensure-seed-password.sh`.
+- **Dónde se lee:** `KEYCLOAK_SEED_ADMIN_PASSWORD` en el `.env` del equipo o servidor. Sirve para el
+  primer ingreso, que obliga a elegir otra. Hasta entonces, los accesos por API con esa cuenta
+  (`grant_type=password`) fallan con `Account is not fully set up`.
+- **Si falta:** compose pasa un valor que no cumple la política, la importación falla y Keycloak no
+  arranca (`invalidPasswordMin...Message` en su log). No queda una cuenta con contraseña conocida ni
+  vacía. Se genera la clave y se vuelve a levantar. Lo mismo pasa con un valor puesto a mano que no
+  cumpla la política.
+- **Entornos existentes:** el realm no se reimporta, así que la cuenta conserva su contraseña y la
+  variable no se usa (aunque los scripts la agreguen al `.env`).
+- **Después del primer ingreso** el valor ya no sirve y se puede vaciar. Mientras esté definido
+  también lo ve quien pueda inspeccionar el contenedor de Keycloak.
+- **Historial:** la contraseña inicial anterior sigue en el historial del repositorio, que no se
+  reescribe. Un entorno importado antes de este cambio cuya cuenta semilla todavía la tenga hay que
+  asegurarlo a mano: ingresar y cambiarla.
 
 ## Enmascarado de datos sensibles en logs (RNF-10)
 
@@ -211,8 +229,8 @@ está tachado.
 
 **Abiertos — requieren una decisión explícita del equipo, no se tocaron automáticamente porque
 implican rotar secretos/credenciales compartidas o tocar la topología de red del `docker-compose`:**
-- Postgres, RustFS, Grafana, SonarQube y Keycloak (realm `master`) aceptan las credenciales
-  iniciales que trae `.env` (`Admin1234!`, la misma en todos los ambientes que no son producción) —
+- Postgres, RustFS, Grafana, SonarQube y Keycloak (realm `master`) aceptan las credenciales de
+  ejemplo que trae `.env.example` (las mismas en todos los ambientes que no son producción) —
   acceso total en cada caso. **No exponer esos ambientes más allá de una red de confianza.** En
   producción se generan al azar con `make prod-up` (ver [`Ambientes-Despliegue.md`](operacion/Ambientes-Despliegue.md#contraseñas-de-producción)).
 - La mayoría de los servicios de `docker-compose.yml` publican en `0.0.0.0` (toda la red), no en

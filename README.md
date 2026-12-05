@@ -275,6 +275,9 @@ make certs
 make mvp-up     # postgres, redis, keycloak(+db), backend-core, backend-ai, frontend, nginx
 ```
 
+`make up`, `make up-core` y `make mvp-up` generan en el `.env` la clave inicial de
+`admin@prisma.local` (`KEYCLOAK_SEED_ADMIN_PASSWORD`, propia de cada instalación) si todavía no está.
+
 Queda **afuera**: el LLM (`ollama` y el modelo de ~4.7 GB — no se descarga), la subida de
 archivos de evidencia (necesita RustFS) y las funciones de RAG (citas de evidencia y tips de
 remediación degradan sin romper). `backend-ai` se levanta ocioso sólo para que nginx arranque.
@@ -288,7 +291,7 @@ Una vez arriba, las URLs por defecto son (los puertos se pueden cambiar en `.env
 
 | Servicio | URL | Credenciales por defecto |
 |---|---|---|
-| **Frontend PRISMA** | http://localhost:8080 | `admin@prisma.local` / `Admin1234!` (contraseña inicial: en una instalación nueva Keycloak obliga a cambiarla en el primer login por una que cumpla la [política](docs/SECURITY.md#política-de-contraseñas-rf-auth-02)) |
+| **Frontend PRISMA** | http://localhost:8080 | `admin@prisma.local` / valor de `KEYCLOAK_SEED_ADMIN_PASSWORD` en tu `.env` (clave inicial propia de cada instalación: Keycloak obliga a cambiarla en el primer login por una que cumpla la [política](docs/SECURITY.md#política-de-contraseñas-rf-auth-02); ver [cómo se genera](docs/SECURITY.md#clave-inicial-de-la-cuenta-semilla)) |
 | **Backend Core (Swagger)** | http://localhost:8081/swagger-ui | — |
 | **Backend AI (docs)** | http://localhost:8000/docs | — |
 | **Keycloak** | http://localhost:8180/auth | `admin` / valor de `KEYCLOAK_ADMIN_PASSWORD` en tu `.env` |
@@ -389,6 +392,9 @@ Cada `push` y cada `pull request` dispara pipelines automáticos definidos en `.
 Todas las herramientas del stack se levantan con Docker Compose usando **profiles**, así cada dev puede elegir qué encender:
 
 ```bash
+# Instalación nueva y sin make: generar antes la clave inicial de la cuenta semilla
+bash scripts/ensure-seed-password.sh
+
 # Solo la aplicación (rápido, ligero)
 docker compose --profile app up -d
 

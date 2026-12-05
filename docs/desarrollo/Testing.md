@@ -95,8 +95,9 @@ npm run test:e2e      # todo, headless
 npm run test:e2e:ui   # con la UI de Playwright, para depurar
 ```
 
-Contra un realm recién importado hay que definir `E2E_ADMIN_NEW_PASSWORD` (cambio obligatorio de la
-contraseña de la cuenta semilla; ver el README de `e2e/`).
+Contra un realm recién importado hay que definir `E2E_ADMIN_PASSWORD` (la clave inicial de la
+instalación, `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`) y `E2E_ADMIN_NEW_PASSWORD` (cambio
+obligatorio en el primer ingreso; ver el README de `e2e/`).
 
 Necesita Keycloak + backend-core corriendo y **el mismo ajuste de `KEYCLOAK_TRUSTED_ISSUERS`** que
 cualquier acceso directo a Keycloak sin pasar por nginx (ver [`RUNBOOK.md`](../operacion/RUNBOOK.md) y el propio

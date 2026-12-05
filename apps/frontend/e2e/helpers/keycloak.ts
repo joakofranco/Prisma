@@ -5,20 +5,22 @@ import type { Page } from '@playwright/test';
  * sobreescribir por env var para correr contra un realm distinto (p.ej. un ambiente de staging)
  * sin tocar código.
  *
- * El realm lo importa con la required action UPDATE_PASSWORD: el primer login obliga a elegir una
- * contraseña nueva, que se toma de E2E_ADMIN_NEW_PASSWORD (tiene que cumplir la política de
- * RF-AUTH-02; ver e2e/README.md). En las corridas siguientes contra el mismo Keycloak la inicial ya
- * no sirve y se entra con esa misma variable.
+ * Ninguna contraseña está escrita acá. La inicial es propia de cada instalación
+ * (KEYCLOAK_SEED_ADMIN_PASSWORD del .env; ver scripts/ensure-seed-password.sh) y se pasa en
+ * E2E_ADMIN_PASSWORD. El realm la importa con la required action UPDATE_PASSWORD: el primer login
+ * obliga a elegir una nueva, que se toma de E2E_ADMIN_NEW_PASSWORD (tiene que cumplir la política
+ * de RF-AUTH-02; ver e2e/README.md). En las corridas siguientes contra el mismo Keycloak la inicial
+ * ya no sirve y se entra con esa misma variable.
  */
 export const E2E_ADMIN = {
   email: process.env.E2E_ADMIN_EMAIL ?? 'admin@prisma.local',
-  password: process.env.E2E_ADMIN_PASSWORD ?? 'Admin1234!',
+  password: process.env.E2E_ADMIN_PASSWORD || process.env.KEYCLOAK_SEED_ADMIN_PASSWORD || undefined,
   newPassword: process.env.E2E_ADMIN_NEW_PASSWORD || undefined,
 };
 
 interface Credenciales {
   email: string;
-  password: string;
+  password?: string;
   newPassword?: string;
 }
 
@@ -68,7 +70,17 @@ export async function loginViaKeycloak(
   page: Page,
   { email, password, newPassword }: Credenciales = E2E_ADMIN,
 ): Promise<void> {
-  let resultado = await enviarCredenciales(page, email, password);
+  if (!password && !newPassword) {
+    throw new Error(
+      'Falta la contraseña de la cuenta de prueba: definí E2E_ADMIN_PASSWORD (en un realm recién ' +
+        'importado, el valor de KEYCLOAK_SEED_ADMIN_PASSWORD) o E2E_ADMIN_NEW_PASSWORD (ver ' +
+        'e2e/README.md).',
+    );
+  }
+
+  let resultado: ResultadoLogin = password
+    ? await enviarCredenciales(page, email, password)
+    : 'rechazado';
 
   // La contraseña inicial ya se cambió en una corrida anterior contra este mismo Keycloak.
   if (resultado === 'rechazado' && newPassword) {

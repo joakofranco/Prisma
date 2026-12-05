@@ -447,6 +447,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Clave inicial de admin@prisma.local, propia de cada instalación (scripts/ensure-seed-password.sh).
+      # Solo se usa al importar el realm por primera vez. Si falta, el valor por defecto no cumple la
+      # política de contraseñas y la importación falla: no queda una cuenta con clave conocida ni vacía.
+      KEYCLOAK_SEED_ADMIN_PASSWORD: ${KEYCLOAK_SEED_ADMIN_PASSWORD:-FALTA_KEYCLOAK_SEED_ADMIN_PASSWORD}
       # "Hostname v2" en modo DINÁMICO: sin KC_HOSTNAME fijo, Keycloak arma cada URL que genera
       # (login, JWKS, issuer) a partir del Host/esquema de CADA request (via X-Forwarded-Host/
       # -Proto, gracias a KC_PROXY_HEADERS) en vez de forzar siempre un único hostname -- así el

@@ -87,8 +87,7 @@
       "credentials": [
         {
           "type": "password",
-          "secretData": "{\"value\":\"C65cxJKVXpJQwBKlf8fuaVqHgF0y/b6oiFciOirnR2EQUt4UNxmu2c4tgGRyqNqIguJvt+nVQICG+epeuSlmEg==\",\"salt\":\"Q91EtTvRgSIXKcM25In9Ww==\",\"additionalParameters\":{}}",
-          "credentialData": "{\"hashIterations\":210000,\"algorithm\":\"pbkdf2-sha512\",\"additionalParameters\":{}}"
+          "value": "${KEYCLOAK_SEED_ADMIN_PASSWORD}"
         }
       ],
       "requiredActions": ["UPDATE_PASSWORD"],

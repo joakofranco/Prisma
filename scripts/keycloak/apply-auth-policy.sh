@@ -10,7 +10,8 @@
 #   Los mismos valores están en backend-core (PasswordPolicy.java) y en el frontend
 #   (utils/password.ts): no son configurables por variable para que no se desalineen.
 #   realm-prisma.json trae la misma política para los entornos nuevos; ahí la cuenta semilla se
-#   importa con la clave inicial hasheada y obligada a cambiarla en el primer ingreso.
+#   importa con la clave inicial propia de la instalación (KEYCLOAK_SEED_ADMIN_PASSWORD, ver
+#   scripts/ensure-seed-password.sh) y obligada a cambiarla en el primer ingreso.
 #
 # RF-AUTH-05 (PRI-230) — Vigencia del enlace de "¿Olvidaste tu contraseña?": 30 minutos.
 #   Por defecto Keycloak lo deja en 5 minutos. Se fijan los dos ajustes que pueden aplicar:

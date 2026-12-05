@@ -16,8 +16,8 @@ Permite medir tiempos de respuesta, concurrencia, cálculo de madurez, generaci�
    PERF_ADMIN_PASSWORD=<contraseña de esa cuenta>
    ```
    En un realm recién importado la cuenta semilla tiene pendiente el cambio obligatorio de
-   contraseña y el pedido de token falla: ingresar una vez por la web, cambiarla y poner acá la
-   nueva.
+   contraseña y el pedido de token falla: ingresar una vez por la web con la clave inicial
+   (`KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env` de ese entorno), cambiarla y poner acá la nueva.
 2. `make perf-setup`: construye la imagen de JMeter y crea, de forma idempotente, la organización `PERF-ORG`, 20 evaluadores `perf-NN@prisma.local`, un responsable, una evaluación por usuario y la evaluación `PERF-EVAL-COMPLETA` con todo el catálogo respondido. Deja `perf/data/datos.properties` (con las credenciales generadas, ignorado por git).
 3. `make perf CASO=CP-RND-01`.
 
