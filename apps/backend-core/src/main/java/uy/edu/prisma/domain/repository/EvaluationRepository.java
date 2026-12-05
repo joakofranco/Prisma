@@ -97,4 +97,23 @@ public interface EvaluationRepository extends JpaRepository<Evaluation, UUID> {
   long countMaturityResults(@Param("evaluationId") UUID evaluationId);
 
   boolean existsByCatalogVersion(String catalogVersion);
+
+  // Panel, «Madurez por Función»: solo las evaluaciones con resultados calculados. Calcular sin
+  // ninguna respuesta deja las filas en 0 y globalMaturity en null: eso no es un resultado. Qué
+  // archivadas cuentan lo decide DashboardService.
+  String WITH_MATURITY_RESULTS =
+      "SELECT new uy.edu.prisma.domain.repository.EvaluationWithResults("
+          + "e.id, e.name, e.status, e.createdAt, e.approvedAt, o.id, o.name) "
+          + "FROM Evaluation e JOIN e.organization o "
+          + "WHERE e.globalMaturity IS NOT NULL "
+          + "AND EXISTS (SELECT 1 FROM MaturityResult m WHERE m.evaluation.id = e.id)";
+
+  String NEWEST_FIRST = " ORDER BY e.createdAt DESC, e.id";
+
+  @Query(WITH_MATURITY_RESULTS + NEWEST_FIRST)
+  List<EvaluationWithResults> findWithMaturityResults();
+
+  @Query(WITH_MATURITY_RESULTS + " AND o.id IN :organizationIds" + NEWEST_FIRST)
+  List<EvaluationWithResults> findWithMaturityResultsByOrganizationIds(
+      @Param("organizationIds") Collection<UUID> organizationIds);
 }

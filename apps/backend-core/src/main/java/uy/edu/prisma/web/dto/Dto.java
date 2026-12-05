@@ -1022,26 +1022,44 @@ public class Dto {
       long activeOrganizations,
       double avgMaturityLevel,
       long pendingImprovements,
-      Map<String, Long> evaluationsByStatus,
-      List<MaturityByFunctionDto> maturityByFunction) {
+      Map<String, Long> evaluationsByStatus) {
     public DashboardStatsDto {
       evaluationsByStatus =
           evaluationsByStatus == null ? Map.of() : Map.copyOf(evaluationsByStatus);
-      maturityByFunction = maturityByFunction == null ? List.of() : List.copyOf(maturityByFunction);
     }
 
     @Override
     public Map<String, Long> evaluationsByStatus() {
       return Collections.unmodifiableMap(evaluationsByStatus);
     }
-
-    @Override
-    public List<MaturityByFunctionDto> maturityByFunction() {
-      return Collections.unmodifiableList(maturityByFunction);
-    }
   }
 
-  public record MaturityByFunctionDto(String name, int level) {}
+  /** Madurez de una función (0 a 4, un decimal): promedio de sus subcategorías. */
+  public record MaturityByFunctionDto(UUID functionId, String code, String name, double level) {}
+
+  public record MaturityOrganizationOptionDto(UUID id, String name) {}
+
+  public record MaturityEvaluationOptionDto(
+      UUID id, String name, String status, OffsetDateTime createdAt) {}
+
+  /**
+   * Tarjeta «Madurez por Función» del panel. Sin ninguna evaluación con resultados en el alcance,
+   * las listas vienen vacías y la selección en {@code null}: la pantalla oculta la tarjeta.
+   */
+  public record MaturityByFunctionViewDto(
+      UUID organizationId,
+      String organizationName,
+      UUID evaluationId,
+      String evaluationName,
+      List<MaturityOrganizationOptionDto> organizations,
+      List<MaturityEvaluationOptionDto> evaluations,
+      List<MaturityByFunctionDto> functions) {
+    public MaturityByFunctionViewDto {
+      organizations = organizations == null ? List.of() : List.copyOf(organizations);
+      evaluations = evaluations == null ? List.of() : List.copyOf(evaluations);
+      functions = functions == null ? List.of() : List.copyOf(functions);
+    }
+  }
 
   // ---- Evidence ----
   public record EvidenceDto(

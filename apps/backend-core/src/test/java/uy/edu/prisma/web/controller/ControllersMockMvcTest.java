@@ -266,9 +266,7 @@ class ControllersMockMvcTest {
 
   @Test
   void dashboardStats() throws Exception {
-    DashboardStatsDto stats =
-        new DashboardStatsDto(
-            1L, 1L, 3.0, 0L, Map.of("DRAFT", 1L), List.of(new MaturityByFunctionDto("R", 3)));
+    DashboardStatsDto stats = new DashboardStatsDto(1L, 1L, 3.0, 0L, Map.of("DRAFT", 1L));
     when(dashboardService.getStats()).thenReturn(stats);
 
     dashboard
@@ -276,6 +274,31 @@ class ControllersMockMvcTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalEvaluations").value(1))
         .andExpect(jsonPath("$.avgMaturityLevel").value(3.0));
+  }
+
+  @Test
+  void dashboardMaturityByFunction() throws Exception {
+    UUID organizationId = UUID.randomUUID();
+    UUID evaluationId = UUID.randomUUID();
+    when(dashboardService.getMaturityByFunction(organizationId, evaluationId))
+        .thenReturn(
+            new MaturityByFunctionViewDto(
+                organizationId,
+                "Org",
+                evaluationId,
+                "Eval",
+                List.of(),
+                List.of(),
+                List.of(new MaturityByFunctionDto(UUID.randomUUID(), "GV", "Gobernar", 0.0))));
+
+    dashboard
+        .perform(
+            get("/api/dashboard/maturity-by-function")
+                .param("organizationId", organizationId.toString())
+                .param("evaluationId", evaluationId.toString()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.evaluationName").value("Eval"))
+        .andExpect(jsonPath("$.functions[0].level").value(0.0));
   }
 
   // ---------------- Evaluations ----------------

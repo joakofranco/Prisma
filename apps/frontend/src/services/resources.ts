@@ -31,6 +31,7 @@ import type {
   AiSuggestionFeedback,
   MaturityResult,
   DashboardStats,
+  MaturityByFunction,
   PaginatedResponse,
   CommunityProfile,
   CommunityProfileSummary,
@@ -524,6 +525,10 @@ export const comparisonService = {
 export const dashboardService = {
   getStats(tenantId?: string) {
     return apiClient.get<DashboardStats>('/dashboard/stats', { params: { tenantId } });
+  },
+  /** Sin parámetros: la última evaluación con resultados dentro del alcance del usuario. */
+  getMaturityByFunction(params: { organizationId?: string; evaluationId?: string } = {}) {
+    return apiClient.get<MaturityByFunction>('/dashboard/maturity-by-function', { params });
   },
   /** RF-VIZ-07: tendencia de una organización. El responsable no la elige (es la suya). */
   getMaturityTrend(organizationId?: string) {

@@ -57,6 +57,7 @@ class PrismaApplicationIT {
   @Autowired private OrganizationRepository orgRepo;
   @Autowired private EvaluationService evaluationService;
   @Autowired private DashboardService dashboardService;
+  @Autowired private uy.edu.prisma.domain.repository.EvaluationRepository evalRepo;
   @Autowired private OrganizationService organizationService;
   @Autowired private UserService userService;
   @Autowired private CatalogService catalogService;
@@ -270,6 +271,33 @@ class PrismaApplicationIT {
 
     DashboardStatsDto stats = dashboardService.getStats();
     assertTrue(stats.totalEvaluations() >= 1);
+
+    // «Madurez por Función»: una evaluación posterior sin resultados no desplaza a la calculada.
+    evaluationService.create(new CreateEvaluationDto("Sin calcular", org.getId(), "5.0", null));
+    EvaluationDto onlyCalculated =
+        evaluationService.create(
+            new CreateEvaluationDto("Sin respuestas", org.getId(), "5.0", null));
+    evaluationService.calculateMaturity(onlyCalculated.id());
+    MaturityByFunctionViewDto card = dashboardService.getMaturityByFunction(org.getId(), null);
+    assertEquals(created.id(), card.evaluationId());
+    assertEquals(1, card.evaluations().size());
+    assertEquals(
+        List.of("GV", "ID", "PR", "DE", "RS", "RC"),
+        card.functions().stream().map(MaturityByFunctionDto::code).toList());
+    // Archivada sin aprobar: deja de contar.
+    var stored = evalRepo.findById(created.id()).orElseThrow();
+    stored.setStatus(uy.edu.prisma.domain.entity.Evaluation.Status.ARCHIVED);
+    assertTrue(dashboardService.getMaturityByFunction(org.getId(), null).evaluations().isEmpty());
+    stored.setApprovedAt(java.time.OffsetDateTime.now());
+    // Archivada después de aprobarse: vuelve a contar, como en los reportes.
+    assertEquals(
+        created.id(), dashboardService.getMaturityByFunction(org.getId(), null).evaluationId());
+    // La misma consulta acotada por organizaciones (usuarios sin acceso global).
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(false);
+    when(currentUser.organizationIds()).thenReturn(Set.of(org.getId()));
+    assertEquals(created.id(), dashboardService.getMaturityByFunction(null, null).evaluationId());
+    when(currentUser.organizationIds()).thenReturn(Set.of(UUID.randomUUID()));
+    assertTrue(dashboardService.getMaturityByFunction(null, null).organizations().isEmpty());
     assertEquals(TOTAL_CONTROLS, controlRepo.findByVersionOrdered("5.0").size());
   }
 

@@ -133,19 +133,21 @@ class DtoTest {
     assertEquals(1, result.currentLevel());
     assertEquals(4, result.gap());
 
-    MaturityByFunctionDto mf = new MaturityByFunctionDto("F2", 3);
+    MaturityByFunctionDto mf = new MaturityByFunctionDto(id, "GV", "F2", 1.4);
     assertEquals("F2", mf.name());
-    assertEquals(3, mf.level());
+    assertEquals(1.4, mf.level());
+    MaturityByFunctionViewDto view =
+        new MaturityByFunctionViewDto(null, null, null, null, null, null, null);
+    assertTrue(view.organizations().isEmpty());
+    assertTrue(view.evaluations().isEmpty());
+    assertTrue(view.functions().isEmpty());
 
-    DashboardStatsDto stats =
-        new DashboardStatsDto(10L, 4L, 3.5, 2L, Map.of("DRAFT", 1L), List.of(mf));
+    DashboardStatsDto stats = new DashboardStatsDto(10L, 4L, 3.5, 2L, Map.of("DRAFT", 1L));
     assertEquals(10L, stats.totalEvaluations());
     assertEquals(4L, stats.activeOrganizations());
     assertEquals(3.5, stats.avgMaturityLevel());
     assertEquals(2L, stats.pendingImprovements());
     assertEquals(1L, stats.evaluationsByStatus().get("DRAFT"));
-    assertEquals(1, stats.maturityByFunction().size());
-    assertEquals(mf, stats.maturityByFunction().get(0));
   }
 
   @Test

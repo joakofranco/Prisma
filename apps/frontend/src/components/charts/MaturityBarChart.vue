@@ -9,7 +9,7 @@
   import { Bar } from 'vue-chartjs';
   import type { TooltipItem } from 'chart.js';
   import { useThemeStore } from '@/stores/theme';
-  import { describeChart, getMaturityColor } from '@/utils/helpers';
+  import { getMaturityColor } from '@/utils/helpers';
 
   const props = defineProps<{
     items: { name: string; level: number }[];
@@ -20,25 +20,29 @@
   // ilegibles sobre la tarjeta oscura del modo oscuro.
   const themeStore = useThemeStore();
 
+  const formatLevel = (level: number) =>
+    level.toLocaleString('es-UY', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+  // El valor va en la etiqueta de cada barra: una barra en 0 no se ve.
   const chartData = computed(() => ({
-    labels: props.items.map((i) => i.name),
+    labels: props.items.map((i) => `${i.name} · ${formatLevel(i.level)}`),
     datasets: [
       {
         label: 'Nivel de madurez',
         data: props.items.map((i) => i.level),
-        backgroundColor: props.items.map((i) => getMaturityColor(i.level)),
+        // La paleta es por nivel entero: se usa el más cercano.
+        backgroundColor: props.items.map((i) => getMaturityColor(Math.round(i.level))),
         borderRadius: 4,
         maxBarThickness: 28,
       },
     ],
   }));
 
-  const ariaLabel = computed(() =>
-    describeChart(
-      'Madurez por función (nivel 0 a 4)',
-      chartData.value.labels,
-      chartData.value.datasets,
-    ),
+  const ariaLabel = computed(
+    () =>
+      `Madurez por función (nivel 0 a 4). ${props.items
+        .map((i) => `${i.name} ${formatLevel(i.level)}`)
+        .join(', ')}`,
   );
 
   const chartOptions = computed(() => {
@@ -61,7 +65,7 @@
         legend: { display: false },
         tooltip: {
           callbacks: {
-            label: (ctx: TooltipItem<'bar'>) => `Nivel ${ctx.parsed.x}/4`,
+            label: (ctx: TooltipItem<'bar'>) => `Nivel ${formatLevel(ctx.parsed.x ?? 0)} de 4`,
           },
         },
       },
