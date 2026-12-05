@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -17,10 +18,21 @@ public class ClamAvClient {
   private static final Logger log = LoggerFactory.getLogger(ClamAvClient.class);
   private static final int CHUNK_SIZE = 64 * 1024;
   private static final int CONNECT_TIMEOUT_MS = 5_000;
+  private static final int PING_TIMEOUT_MS = 5_000;
+
+  // Alerta de AlertExceedsMax: clamd dejó de mirar parte del archivo porque supera uno de sus
+  // límites (MaxScanSize, MaxFileSize, MaxFiles, MaxRecursion, MaxScanTime, Email*). La llama
+  // FOUND, pero no es una detección. Se compara el nombre completo: el prefijo
+  // «Heuristics.Limits.Exceeded.» lo reserva el motor, y una firma de una base no oficial llega con
+  // el sufijo «.UNOFFICIAL».
+  private static final Pattern LIMITS_EXCEEDED =
+      Pattern.compile("Heuristics\\.Limits\\.Exceeded\\.[A-Za-z0-9]+");
 
   public enum Status {
     CLEAN,
     INFECTED,
+    /** clamd contestó, pero no pudo revisar el archivo entero: no se sabe si está limpio. */
+    NOT_ANALYZABLE,
     ERROR
   }
 
@@ -31,6 +43,12 @@ public class ClamAvClient {
 
     static ScanResult infected(String signature) {
       return new ScanResult(Status.INFECTED, signature, null);
+    }
+
+    /** {@code signature} es la alerta de límites; {@code detail}, el límite superado. */
+    static ScanResult notAnalyzable(String signature) {
+      return new ScanResult(
+          Status.NOT_ANALYZABLE, signature, signature.substring(signature.lastIndexOf('.') + 1));
     }
 
     static ScanResult error(String detail) {
@@ -65,6 +83,24 @@ public class ClamAvClient {
     }
   }
 
+  /**
+   * {@code PING} de clamd, con espera corta. Después de un análisis fallido sirve para distinguir
+   * un antivirus caído (no contesta) de un archivo que el antivirus no puede analizar.
+   */
+  public boolean isAlive() {
+    try (Socket socket = new Socket()) {
+      socket.connect(
+          new InetSocketAddress(properties.host(), properties.port()), CONNECT_TIMEOUT_MS);
+      socket.setSoTimeout(PING_TIMEOUT_MS);
+      socket.getOutputStream().write("zPING\0".getBytes(StandardCharsets.US_ASCII));
+      socket.getOutputStream().flush();
+      return "PONG".equals(readReply(socket.getInputStream()));
+    } catch (IOException e) {
+      log.debug("ClamAV no responde al PING: {}", e.getMessage());
+      return false;
+    }
+  }
+
   private static String readReply(InputStream in) throws IOException {
     return new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\0", "").strip();
   }
@@ -76,7 +112,10 @@ public class ClamAvClient {
     if (reply.endsWith("FOUND")) {
       String body = reply.substring(0, reply.length() - "FOUND".length()).strip();
       int colon = body.indexOf(':');
-      return ScanResult.infected(colon >= 0 ? body.substring(colon + 1).strip() : body);
+      String signature = colon >= 0 ? body.substring(colon + 1).strip() : body;
+      return LIMITS_EXCEEDED.matcher(signature).matches()
+          ? ScanResult.notAnalyzable(signature)
+          : ScanResult.infected(signature);
     }
     return ScanResult.error(reply.isEmpty() ? "Respuesta vacía de ClamAV" : reply);
   }

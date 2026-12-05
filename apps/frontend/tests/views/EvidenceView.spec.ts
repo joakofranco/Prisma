@@ -615,6 +615,23 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(evidenceService.getByEvaluation).toHaveBeenCalledTimes(2);
   });
 
+  it('si supera los límites del antivirus avisa que no se va a poder usar', async () => {
+    evidenceService.upload.mockResolvedValue({
+      data: { scanStatus: 'QUARANTINED', notAnalyzable: true },
+    });
+    await openUploadWithFile();
+    confirmButton().click();
+    await flushPromises();
+
+    expect(notification.warning).toHaveBeenCalledWith(
+      expect.stringContaining('supera sus límites'),
+    );
+    expect(notification.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining('se volverá a intentar'),
+    );
+    expect(notification.success).not.toHaveBeenCalled();
+  });
+
   it('una subida normal sigue avisando que salió bien', async () => {
     evidenceService.upload.mockResolvedValue({ data: { scanStatus: 'CLEAN' } });
     await openUploadWithFile();
@@ -625,7 +642,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(notification.warning).not.toHaveBeenCalled();
   });
 
-  const listWith = async (scanStatus?: string) => {
+  const listWith = async (scanStatus?: string, uploadedAt = '2026-11-10T00:00:00Z') => {
     evidenceService.getByEvaluation.mockResolvedValue({
       data: [
         {
@@ -634,7 +651,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
           fileName: 'politica.pdf',
           fileSize: 10,
           fileType: 'application/pdf',
-          uploadedAt: '2026-11-10T00:00:00Z',
+          uploadedAt,
           aiIndexed: false,
           scanStatus,
         },
@@ -653,6 +670,43 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(downloadButton()).toBeNull();
     expect(viewButton()).toBeNull();
     expect(query('button[title="Eliminar evidencia"]')).not.toBeNull();
+  });
+
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  it('recién puesta en cuarentena solo dice que está pendiente de análisis', async () => {
+    await listWith('QUARANTINED', minutesAgo(10));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('pendiente de análisis');
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
+  });
+
+  it('con más de una hora en cuarentena avisa que no se pudo analizar y qué hacer', async () => {
+    await listWith('QUARANTINED', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('sigue sin analizarse');
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('hace 3 días');
+    expect(notice).toContain('Se sigue reintentando');
+    expect(notice).toContain('Puede eliminarla');
+    expect(downloadButton()).toBeNull();
+  });
+
+  it('si la evaluación ya no admite edición el aviso no propone eliminarla', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: { catalogVersion: '5.0', status: 'IN_AUDIT' },
+    });
+    await listWith('QUARANTINED', minutesAgo(120));
+
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('Avise al administrador');
+    expect(notice).not.toContain('Puede eliminarla');
+  });
+
+  it('una evidencia limpia y vieja no lleva el aviso de cuarentena', async () => {
+    await listWith('CLEAN', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
   });
 
   it('una evidencia rechazada por malware muestra su etiqueta y no se puede descargar', async () => {
@@ -686,6 +740,24 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(query('[data-test="malware-alert"]')).toBeNull();
     expect(query('[data-test="unscanned-confirm"]')).toBeNull();
   });
+
+  it.each([{ code: 'ECONNABORTED' }, { response: { status: 504, data: '<html>' } }])(
+    'si no hay respuesta avisa que puede haberse guardado y actualiza la lista (%j)',
+    async (failure) => {
+      evidenceService.upload.mockRejectedValue(failure);
+      await openUploadWithFile();
+      confirmButton().click();
+      await flushPromises();
+
+      const notice = query('[data-test="upload-unconfirmed"]')!.textContent;
+      expect(notice).toContain('acta.pdf');
+      expect(notice).toContain('Puede que el archivo se haya guardado igual');
+      expect(notification.error).toHaveBeenCalledWith(
+        expect.stringContaining('Puede que el archivo se haya guardado igual'),
+      );
+      expect(evidenceService.getByEvaluation).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('mientras sube muestra que está analizando con el antivirus', async () => {
     let release: (v: unknown) => void = () => {};
@@ -1146,6 +1218,33 @@ describe('EvidenceView: una evidencia en varios controles', () => {
     expect(select.props('disabled')).toBe(true);
     // El vínculo pendiente se puede quitar.
     expect((all('unlink-control')[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('si supera los límites del antivirus lo dice desde el principio, no como una espera', async () => {
+    await mountWith([
+      {
+        ...shared,
+        controls: [first],
+        scanStatus: 'QUARANTINED',
+        notAnalyzable: true,
+        uploadedAt: '2026-11-10T00:00:00Z',
+        indexError: 'En cuarentena: supera el límite MaxScanSize',
+      },
+    ]);
+
+    expect(all('evidence-control')[0].textContent).toContain('(pendiente)');
+    const badge = document.body.querySelector('[data-test="quarantine-badge"]')!;
+    expect(badge.textContent).toContain('no se puede analizar entera');
+    expect(badge.getAttribute('title')).toContain('MaxScanSize');
+    const message = document.body.querySelector('[data-test="quarantine-not-analyzable"]')!;
+    expect(message.textContent).toContain('supera sus límites');
+    expect(message.textContent).toContain('más chico');
+    expect(document.body.querySelector('[data-test="quarantine-stuck"]')).toBeNull();
+    expect(document.body.querySelector('button[title="Descargar evidencia"]')).toBeNull();
+
+    await openModal();
+    expect(all('link-blocked')[0].textContent).toContain('supera los límites');
+    expect((all('link-control')[0] as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('una rechazada por el antivirus tampoco se puede vincular', async () => {

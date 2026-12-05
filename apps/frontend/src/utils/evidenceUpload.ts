@@ -47,6 +47,11 @@ export function malwareRejection(err: unknown): MalwareRejection | null {
   };
 }
 
+/** Para cuando no hubo respuesta (ver isUnconfirmedUpload): evita que se suba dos veces. */
+export function unconfirmedUploadMessage(fileName: string): string {
+  return `No se pudo confirmar la subida de «${fileName}»: la conexión se cortó o el servidor tardó demasiado. Puede que el archivo se haya guardado igual: espere unos minutos, actualice la página y vuelva a subirlo solo si no aparece en la lista.`;
+}
+
 // Un 413 que corta Nginx (por encima de su límite) llega sin el JSON del backend: sin esto el
 // usuario vería «Error al subir la evidencia» sin saber que el problema es el tamaño.
 export function uploadErrorMessage(err: unknown, maxSizeBytes: number): string {

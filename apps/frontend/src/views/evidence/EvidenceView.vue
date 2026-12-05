@@ -86,10 +86,27 @@
             <p
               v-if="ev.scanStatus === 'QUARANTINED'"
               class="mt-2 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-300"
-              title="El antivirus no estaba disponible al subirla: se analizará automáticamente y mientras tanto no se puede descargar ni usar"
+              :title="quarantineTitle(ev)"
               data-test="quarantine-badge"
             >
-              En cuarentena: pendiente de análisis
+              En cuarentena: {{ quarantineLabel(ev) }}
+            </p>
+            <p
+              v-if="ev.notAnalyzable"
+              class="mt-1 text-xs text-amber-800 dark:text-amber-300"
+              data-test="quarantine-not-analyzable"
+            >
+              El antivirus no puede revisar el archivo entero porque supera sus límites (por
+              ejemplo, un comprimido que se expande demasiado, con demasiados archivos o muy
+              anidado). No se puede descargar ni usar. {{ notAnalyzableAdvice }}
+            </p>
+            <p
+              v-else-if="isStuck(ev)"
+              class="mt-1 text-xs text-amber-800 dark:text-amber-300"
+              data-test="quarantine-stuck"
+            >
+              Se subió {{ formatRelativeTime(ev.uploadedAt) }} y el antivirus todavía no pudo
+              analizarla. Se sigue reintentando. {{ stuckAdvice }}
             </p>
             <p
               v-else-if="ev.scanStatus === 'INFECTED'"
@@ -404,6 +421,14 @@
             No se guardó. Revise el archivo o suba otro.
           </p>
         </div>
+        <div
+          v-if="unconfirmed"
+          class="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+          role="alert"
+          data-test="upload-unconfirmed"
+        >
+          {{ unconfirmed }}
+        </div>
       </form>
       <template #footer>
         <BaseButton variant="secondary" @click="showUploadModal = false"> Cancelar </BaseButton>
@@ -419,7 +444,7 @@
   import { ref, reactive, computed, watch, onBeforeUnmount, onMounted } from 'vue';
   import { useRoute } from 'vue-router';
   import { evidenceService, evaluationsService, catalogService } from '@/services/resources';
-  import { formatDate, formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { formatDate, formatFileSize, formatRelativeTime, getErrorMessage } from '@/utils/helpers';
   import { useNotification } from '@/composables/useUtils';
   import { useAuthStore } from '@/stores/auth';
   import { saveBlob } from '@/utils/files';
@@ -427,8 +452,10 @@
   import {
     evidenceFileProblem,
     malwareRejection,
+    unconfirmedUploadMessage,
     uploadErrorMessage,
   } from '@/utils/evidenceUpload';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
@@ -475,6 +502,7 @@
   });
 
   const malware = ref<{ message: string; signature: string } | null>(null);
+  const unconfirmed = ref('');
 
   const controlOptions = ref<{ value: string; label: string }[]>([]);
   // null = respuestas todavía no cargadas: no se señala nada.
@@ -560,8 +588,43 @@
     return !ev.scanStatus || ev.scanStatus === 'CLEAN';
   }
 
+  // Pasado este tiempo en cuarentena ya no es una espera normal (el reanálisis corre cada minuto):
+  // o el antivirus está caído o no puede con ese archivo.
+  const STUCK_QUARANTINE_MS = 60 * 60 * 1000;
+
+  function isStuck(ev: Evidence) {
+    return (
+      ev.scanStatus === 'QUARANTINED' &&
+      Date.now() - new Date(ev.uploadedAt).getTime() > STUCK_QUARANTINE_MS
+    );
+  }
+
+  const stuckAdvice = computed(() =>
+    canModify.value
+      ? 'Puede eliminarla (quien la subió o el responsable de la organización) y volver a subir el archivo; si queda igual, avise al administrador.'
+      : 'Avise al administrador.',
+  );
+
+  // Superar los límites del antivirus no se arregla esperando: se dice qué hacer desde el principio.
+  const notAnalyzableAdvice = computed(() =>
+    canModify.value
+      ? 'Elimínela (quien la subió o el responsable de la organización) y suba un archivo más chico o dividido en partes.'
+      : 'Avise al administrador.',
+  );
+
+  function quarantineLabel(ev: Evidence) {
+    if (ev.notAnalyzable) return 'no se puede analizar entera';
+    return isStuck(ev) ? 'sigue sin analizarse' : 'pendiente de análisis';
+  }
+
+  function quarantineTitle(ev: Evidence) {
+    if (ev.notAnalyzable) return ev.indexError ?? undefined;
+    return 'El antivirus todavía no pudo analizarla: se reintenta automáticamente y mientras tanto no se puede descargar ni usar';
+  }
+
   function validateSelectedFile() {
     malware.value = null;
+    unconfirmed.value = '';
     uploadErrors.file = formatError(fileInput.value?.files?.[0]);
   }
 
@@ -646,6 +709,7 @@
   async function handleUpload() {
     uploadErrors.file = '';
     malware.value = null;
+    unconfirmed.value = '';
     if (!fileInput.value?.files?.[0]) {
       uploadErrors.file = 'Seleccione un archivo';
       return;
@@ -656,6 +720,7 @@
       return;
     }
 
+    const file = fileInput.value.files[0];
     uploading.value = true;
     try {
       const formData = new FormData();
@@ -663,15 +728,19 @@
       // El control es opcional: sin control, la evidencia queda asociada solo a la evaluación.
       if (uploadForm.controlId) formData.append('controlId', uploadForm.controlId);
       formData.append('description', uploadForm.description);
-      formData.append('file', fileInput.value.files[0]);
+      formData.append('file', file);
 
       const { data: uploaded } = await evidenceService.upload(formData);
-      if (uploaded?.scanStatus === 'QUARANTINED') {
+      if (uploaded?.notAnalyzable) {
+        notification.warning(
+          'Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque supera sus límites, así que no se podrá usar. Elimínela y suba un archivo más chico o dividido en partes',
+        );
+      } else if (uploaded?.scanStatus === 'QUARANTINED') {
         const pendingLink = uploadForm.controlId
           ? '. El vínculo con el control queda pendiente hasta que se libere'
           : '';
         notification.warning(
-          `Evidencia subida en cuarentena: se analizará automáticamente cuando el antivirus se restablezca${pendingLink}`,
+          `Evidencia subida en cuarentena: el antivirus no pudo analizarla y se volverá a intentar automáticamente${pendingLink}`,
         );
       } else {
         notification.success('Evidencia subida correctamente');
@@ -682,7 +751,14 @@
       await fetchEvidences();
     } catch (err) {
       malware.value = malwareRejection(err);
-      if (!malware.value) notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      if (isUnconfirmedUpload(err)) {
+        unconfirmed.value = unconfirmedUploadMessage(file.name);
+        // También como aviso: el modal pudo haberse cerrado mientras subía.
+        notification.error(unconfirmed.value);
+        void fetchEvidences();
+      } else if (!malware.value) {
+        notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      }
     } finally {
       uploading.value = false;
     }
@@ -796,6 +872,9 @@
   // Solo un archivo analizado y limpio se puede vincular (el backend lo rechaza igual).
   const linkBlockedReason = computed(() => {
     const status = controlsEvidence.value?.scanStatus;
+    if (controlsEvidence.value?.notAnalyzable) {
+      return 'En cuarentena: supera los límites del antivirus, así que no se puede vincular. Los vínculos que ya tiene siguen pendientes, sin efecto.';
+    }
     if (status === 'QUARANTINED') {
       return 'En cuarentena: se podrá vincular cuando el antivirus libere el archivo. Los vínculos que ya tiene quedan pendientes hasta entonces.';
     }

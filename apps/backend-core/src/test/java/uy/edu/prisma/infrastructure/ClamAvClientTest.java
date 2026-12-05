@@ -2,6 +2,7 @@ package uy.edu.prisma.infrastructure;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +16,8 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import uy.edu.prisma.config.ClamAvConfig.ClamAvProperties;
 
 class ClamAvClientTest {
@@ -85,6 +88,50 @@ class ClamAvClientTest {
     assertEquals("Win.Test.EICAR_HDB-1", result.signature());
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "MaxScanSize",
+        "MaxFileSize",
+        "MaxFiles",
+        "MaxRecursion",
+        "MaxScanTime",
+        "EmailHeaderBytes",
+        "EmailHeaders",
+        "EmailLineFoldCnt",
+        "EmailMIMEArguments",
+        "EmailMIMEPartsPerMessage"
+      })
+  void aLimitsAlertMeansTheFileCouldNotBeAnalyzed(String limit) throws Exception {
+    ClamAvClient client = startFakeClamd("stream: Heuristics.Limits.Exceeded." + limit + " FOUND");
+
+    ClamAvClient.ScanResult result = client.scan(new byte[] {1});
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, result.status());
+    assertEquals("Heuristics.Limits.Exceeded." + limit, result.signature());
+    assertEquals(limit, result.detail());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Eicar-Test-Signature",
+        "Heuristics.Encrypted.Zip",
+        "Heuristics.Broken.Executable",
+        "Heuristics.Limits.Exceeded.MaxScanSize.UNOFFICIAL",
+        "Win.Trojan.Heuristics.Limits.Exceeded.MaxScanSize",
+        "Heuristics.Limits.ExceededX.MaxScanSize",
+        "Heuristics.Limits.Exceeded.Max-Dropper",
+        "heuristics.limits.exceeded.maxscansize",
+        "Win.Test.Limits.Exceeded-1"
+      })
+  void anyOtherSignatureIsStillAnInfection(String signature) {
+    ClamAvClient.ScanResult result = ClamAvClient.parse("stream: " + signature + " FOUND");
+
+    assertEquals(ClamAvClient.Status.INFECTED, result.status());
+    assertEquals(signature, result.signature());
+  }
+
   @Test
   void contentLargerThanOneChunkIsSentIntact() throws Exception {
     byte[] big = new byte[200_000];
@@ -121,6 +168,50 @@ class ClamAvClientTest {
     ClamAvClient.ScanResult result = client.scan(new byte[] {1});
 
     assertEquals(ClamAvClient.Status.ERROR, result.status());
+  }
+
+  private ClamAvClient startFakePingClamd(String reply) throws IOException {
+    server = new ServerSocket(0);
+    serverThread =
+        new Thread(
+            () -> {
+              try (Socket socket = server.accept()) {
+                byte[] cmd = new byte[6];
+                new DataInputStream(socket.getInputStream()).readFully(cmd);
+                command.set(new String(cmd, StandardCharsets.US_ASCII));
+                socket.getOutputStream().write((reply + "\0").getBytes(StandardCharsets.UTF_8));
+              } catch (IOException ignored) {
+                command.set(null);
+              }
+            });
+    serverThread.start();
+    return new ClamAvClient(
+        new ClamAvProperties("localhost", server.getLocalPort(), Duration.ofSeconds(5)));
+  }
+
+  @Test
+  void aPongMeansTheAntivirusIsAlive() throws Exception {
+    assertTrue(startFakePingClamd("PONG").isAlive());
+    serverThread.join();
+
+    assertEquals("zPING\0", command.get());
+  }
+
+  @Test
+  void anyOtherReplyToPingMeansItIsNotAlive() throws Exception {
+    assertFalse(startFakePingClamd("UNKNOWN COMMAND").isAlive());
+  }
+
+  @Test
+  void aServerThatIsNotListeningIsNotAlive() throws Exception {
+    int closedPort;
+    try (ServerSocket probe = new ServerSocket(0)) {
+      closedPort = probe.getLocalPort();
+    }
+
+    assertFalse(
+        new ClamAvClient(new ClamAvProperties("localhost", closedPort, Duration.ofSeconds(1)))
+            .isAlive());
   }
 
   @Test

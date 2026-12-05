@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AxiosInstance, AxiosError } from 'axios';
 import { API_BASE_URL } from '@/utils/constants';
+import { formDataBytes, uploadTimeoutMs } from '@/utils/uploadTimeout';
 import { useAuthStore } from '@/stores/auth';
 import { notifySessionLost } from '@/services/auth';
 
@@ -12,10 +13,17 @@ const apiClient: AxiosInstance = axios.create({
 
 apiClient.interceptors.request.use(async (config) => {
   const authStore = useAuthStore();
+  // Todo envío de archivos tiene su propio plazo; el resto conserva los 30 s de arriba.
+  const isUpload = config.data instanceof FormData;
+  if (isUpload) {
+    config.timeout = uploadTimeoutMs(formDataBytes(config.data));
+  }
   if (authStore.isAuthenticated) {
     // Cubre un equipo suspendido o una pestaña en segundo plano, donde los timers no corrieron.
     // Si la renovación falla no se hace nada acá: la API responde 401 y se resuelve abajo.
-    await authStore.refreshToken(30);
+    // En una subida se renueva siempre: NGINX entrega la petición recién cuando recibió el archivo
+    // entero, y para entonces el token del encabezado tiene que seguir vigente.
+    await authStore.refreshToken(isUpload ? -1 : 30);
   }
   const token = authStore.getAccessToken();
   if (token) {

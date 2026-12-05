@@ -96,6 +96,14 @@
           <span v-if="malware.signature"> Amenaza detectada: {{ malware.signature }}.</span>
           No se guardó.
         </p>
+        <p
+          v-if="unconfirmed"
+          class="text-sm text-amber-800 dark:text-amber-300"
+          role="alert"
+          data-testid="evidence-unconfirmed"
+        >
+          {{ unconfirmed }}
+        </p>
         <BaseButton
           variant="primary"
           :loading="uploading"
@@ -147,10 +155,12 @@
   import {
     evidenceFileProblem,
     malwareRejection,
+    unconfirmedUploadMessage,
     uploadErrorMessage,
     type MalwareRejection,
   } from '@/utils/evidenceUpload';
   import { formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import type { Evidence, IndexStatus } from '@/types';
 
   const props = defineProps<{
@@ -182,6 +192,7 @@
   const description = ref('');
   const toReuse = ref('');
   const malware = ref<MalwareRejection | null>(null);
+  const unconfirmed = ref('');
   const allowedExtensions = ref<string[]>([]);
   const maxSizeBytes = ref(0);
 
@@ -209,6 +220,13 @@
   });
 
   function scanInfo(ev: Evidence) {
+    if (ev.notAnalyzable) {
+      return {
+        label:
+          'En cuarentena: supera los límites del antivirus, así que el vínculo no tendrá efecto',
+        classes: 'text-amber-800 dark:text-amber-300',
+      };
+    }
     if (ev.scanStatus === 'QUARANTINED') {
       return {
         label: 'En cuarentena: el vínculo queda pendiente hasta que el antivirus la libere',
@@ -284,6 +302,7 @@
 
   function validateFile() {
     malware.value = null;
+    unconfirmed.value = '';
     fileError.value = problemOf(fileInput.value?.files?.[0]);
   }
 
@@ -293,6 +312,7 @@
     description.value = '';
     toReuse.value = '';
     malware.value = null;
+    unconfirmed.value = '';
   }
 
   // El archivo elegido para un control no puede terminar adjunto a otro.
@@ -301,6 +321,7 @@
   async function upload() {
     if (busy.value || !props.editable || !props.compliant) return;
     malware.value = null;
+    unconfirmed.value = '';
     const file = fileInput.value?.files?.[0];
     fileError.value = file ? problemOf(file) : 'Seleccione un archivo';
     if (!file || fileError.value) return;
@@ -313,7 +334,11 @@
     uploading.value = true;
     try {
       const { data } = await evidenceService.upload(form);
-      if (data?.scanStatus === 'QUARANTINED') {
+      if (data?.notAnalyzable) {
+        notification.warning(
+          'Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque supera sus límites, así que no se podrá usar. Elimínela desde «Evidencias» y suba un archivo más chico o dividido en partes',
+        );
+      } else if (data?.scanStatus === 'QUARANTINED') {
         notification.warning(
           'Evidencia subida en cuarentena: se analizará automáticamente cuando el antivirus se restablezca. El vínculo con el control queda pendiente hasta que se libere',
         );
@@ -325,7 +350,14 @@
       schedulePolling();
     } catch (err) {
       malware.value = malwareRejection(err);
-      if (!malware.value) notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      if (isUnconfirmedUpload(err)) {
+        unconfirmed.value = unconfirmedUploadMessage(file.name);
+        notification.error(unconfirmed.value);
+        await refresh();
+        schedulePolling();
+      } else if (!malware.value) {
+        notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      }
     } finally {
       uploading.value = false;
       busy.value = false;

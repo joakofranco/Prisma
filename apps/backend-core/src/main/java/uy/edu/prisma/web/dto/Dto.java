@@ -1279,7 +1279,9 @@ public class Dto {
       String indexError,
       // Si quien consulta puede eliminarla por quién es (RF-EVI-08). El estado de la evaluación se
       // evalúa aparte.
-      boolean canDelete) {
+      boolean canDelete,
+      // En cuarentena porque supera los límites del antivirus; indexError dice cuál.
+      boolean notAnalyzable) {
 
     public EvidenceDto {
       controls = controls == null ? List.of() : List.copyOf(controls);
@@ -1318,6 +1320,7 @@ public class Dto {
           scanStatus,
           aiIndexed ? "INDEXED" : "NOT_INDEXABLE",
           null,
+          false,
           false);
     }
   }
@@ -1330,7 +1333,7 @@ public class Dto {
   }
 
   public record UploadEvidenceResponseDto(
-      UUID id, String fileName, Long fileSize, String scanStatus) {}
+      UUID id, String fileName, Long fileSize, String scanStatus, boolean notAnalyzable) {}
 
   // ---- Evidence RAG (citas para el auditor) ----
   // Recuperación pura: ningún campo acá representa un veredicto. location es "Página N"
