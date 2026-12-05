@@ -247,6 +247,25 @@ describe('Cuestionario del Responsable de Organización', () => {
     expect(panel.findAll('[data-testid="linked-evidence"]')).toHaveLength(0);
   });
 
+  it('si la subida queda sin respuesta avisa que puede haberse guardado y actualiza la lista', async () => {
+    evidenceService.upload.mockRejectedValue({ code: 'ECONNABORTED' });
+    const wrapper = await mountView('ORG_RESPONSIBLE');
+    const input = wrapper.find('input[type="file"]');
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['x'], 'acta.pdf')],
+      configurable: true,
+    });
+    evidenceService.getByEvaluation.mockResolvedValue({ data: [evidence('guardada', ['k1'])] });
+
+    await find(wrapper, 'upload-to-control').trigger('click');
+    await tick();
+
+    expect(find(wrapper, 'evidence-unconfirmed').text()).toContain(
+      'Puede que el archivo se haya guardado igual',
+    );
+    expect(find(wrapper, 'linked-evidence').text()).toContain('guardada.pdf');
+  });
+
   it('avisa cuando una evidencia vinculada supera los límites del antivirus', async () => {
     evidenceService.getByEvaluation.mockResolvedValue({
       data: [evidence('enorme', ['k1'], { scanStatus: 'QUARANTINED', notAnalyzable: true })],

@@ -417,6 +417,14 @@
             No se guardó. Revise el archivo o suba otro.
           </p>
         </div>
+        <div
+          v-if="unconfirmed"
+          class="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+          role="alert"
+          data-test="upload-unconfirmed"
+        >
+          {{ unconfirmed }}
+        </div>
       </form>
       <template #footer>
         <BaseButton variant="secondary" @click="showUploadModal = false"> Cancelar </BaseButton>
@@ -440,8 +448,10 @@
   import {
     evidenceFileProblem,
     malwareRejection,
+    unconfirmedUploadMessage,
     uploadErrorMessage,
   } from '@/utils/evidenceUpload';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
@@ -488,6 +498,7 @@
   });
 
   const malware = ref<{ message: string; signature: string } | null>(null);
+  const unconfirmed = ref('');
 
   const controlOptions = ref<{ value: string; label: string }[]>([]);
   // null = respuestas todavía no cargadas: no se señala nada.
@@ -609,6 +620,7 @@
 
   function validateSelectedFile() {
     malware.value = null;
+    unconfirmed.value = '';
     uploadErrors.file = formatError(fileInput.value?.files?.[0]);
   }
 
@@ -693,6 +705,7 @@
   async function handleUpload() {
     uploadErrors.file = '';
     malware.value = null;
+    unconfirmed.value = '';
     if (!fileInput.value?.files?.[0]) {
       uploadErrors.file = 'Seleccione un archivo';
       return;
@@ -703,6 +716,7 @@
       return;
     }
 
+    const file = fileInput.value.files[0];
     uploading.value = true;
     try {
       const formData = new FormData();
@@ -710,7 +724,7 @@
       // El control es opcional: sin control, la evidencia queda asociada solo a la evaluación.
       if (uploadForm.controlId) formData.append('controlId', uploadForm.controlId);
       formData.append('description', uploadForm.description);
-      formData.append('file', fileInput.value.files[0]);
+      formData.append('file', file);
 
       const { data: uploaded } = await evidenceService.upload(formData);
       if (uploaded?.notAnalyzable) {
@@ -733,7 +747,14 @@
       await fetchEvidences();
     } catch (err) {
       malware.value = malwareRejection(err);
-      if (!malware.value) notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      if (isUnconfirmedUpload(err)) {
+        unconfirmed.value = unconfirmedUploadMessage(file.name);
+        // También como aviso: el modal pudo haberse cerrado mientras subía.
+        notification.error(unconfirmed.value);
+        void fetchEvidences();
+      } else if (!malware.value) {
+        notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      }
     } finally {
       uploading.value = false;
     }

@@ -152,6 +152,35 @@ implementar rate-limiting real.
   tamaño, SHA-256 y, si corresponde, la firma detectada. Se registran en una transacción aparte para que un
   rechazo no los borre. Las evidencias anteriores a RNF-09 quedan como `CLEAN` y no se reanalizan.
 
+### 6c. Tiempos de una subida
+
+Valen para todo envío de archivos desde la SPA: evidencias (pantalla «Evidencias» y cuestionario), guía de
+controles y verificación de un PDF. El orden que hay que respetar es **antivirus < proxy < navegador**.
+
+| Tramo | Límite | Qué mide | Dónde |
+|---|---|---|---|
+| Conexión con clamd | 5 s | abrir el socket | `ClamAvClient` |
+| Respuesta de clamd | 60 s | espera una vez enviado el archivo; si vence, la evidencia queda en cuarentena | `CLAMAV_TIMEOUT` |
+| NGINX → `backend-core` | 130 s | espera de la respuesta, desde que le entregó la petición entera | `proxy_read_timeout` (`prisma-locations.inc` y `apps/frontend/nginx.conf`) |
+| Navegador → NGINX | 60 s | pausa máxima entre dos lecturas del cuerpo, no el total | `client_body_timeout` (valor por defecto) |
+| SPA, subidas | 150 s + 8 s por MB (1 Mbit/s); unos 16,5 min con 100 MB | la petición entera, con la transferencia | `utils/uploadTimeout.ts` |
+| SPA, resto | 30 s | la petición entera | `services/api.ts` |
+| Token de acceso | 900 s, más 60 s de tolerancia de Spring | se valida cuando `backend-core` recibe la petición, ya transferido el archivo; por eso la SPA lo renueva al empezar cada subida | `accessTokenLifespan` |
+| Cloudflare (si se publica así) | unos 100 s de respuesta y 100 MB de cuerpo | no se cambia desde el repositorio | [`PUBLICACION-CLOUDFLARE.md`](../operacion/PUBLICACION-CLOUDFLARE.md#límites-de-cloudflare-que-afectan-a-prisma) |
+
+- Si la conexión se corta **mientras el archivo viaja**, NGINX no llega a entregar la petición y no se guarda
+  nada. Si se corta **después** (antivirus, almacenamiento), `backend-core` sigue y la evidencia puede quedar
+  guardada. Por eso, cuando no hay respuesta (plazo vencido, error de red, 502, 504 o 524), las pantallas de
+  evidencia actualizan la lista y piden revisarla antes de repetir la subida. No se detectan duplicados.
+- No hay un plazo total dentro de `backend-core`, y el cliente S3 usa los tiempos por defecto del SDK.
+- Subir `CLAMAV_TIMEOUT` por encima de unos 90 s exige subir también `proxy_read_timeout` y
+  `UPLOAD_SERVER_WAIT_MS` (con Cloudflare no hay margen por encima de su límite). Subir `EVIDENCE_MAX_SIZE`
+  alarga solo el plazo de la SPA, pero la transferencia sigue acotada por la vida del token.
+- Esperar a que termine una subida no cuenta como actividad para el
+  [cierre por inactividad](../SECURITY.md#cierre-de-sesión-por-inactividad-rf-auth-06): si no se toca la
+  pantalla durante más que ese tiempo (30 min por defecto, mínimo 5), la sesión se cierra y la subida en curso
+  se corta.
+
 ### 7. IAM (Keycloak)
 
 - Realm `prisma` con roles: `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR`, `AUDITOR`, `VIEWER`.

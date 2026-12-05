@@ -115,7 +115,7 @@ En la consola de Keycloak (acceso por VPN), realm `prisma` → Clients → `pris
 ## Límites de Cloudflare que afectan a PRISMA
 
 - **Tamaño de subida:** los planes Free y Pro aceptan cuerpos de hasta 100 MB. Las evidencias admiten hasta 100 MB (`EVIDENCE_MAX_SIZE`), así que un archivo cerca del tope puede fallar en Cloudflare antes de llegar a NGINX. Opciones: bajar el máximo a unos 90 MB o usar un plan con límite mayor.
-- **Tiempo de espera:** Cloudflare corta con error 524 las peticiones que tardan más de unos 100 segundos sin respuesta. Las respuestas lentas de la IA podrían superarlo.
+- **Tiempo de espera:** Cloudflare corta con error 524 las peticiones que tardan más de unos 100 segundos sin respuesta. Las respuestas lentas de la IA podrían superarlo. En una subida, una vez recibido el archivo, `backend-core` espera al antivirus hasta 60 s (`CLAMAV_TIMEOUT`): dejarlo bien por debajo de ese corte. Es un límite menor que los 130 s de NGINX y no se cambia desde el repositorio; si salta, la evidencia puede haberse guardado igual (ver [«Tiempos de una subida»](../arquitectura/Arquitectura.md#6c-tiempos-de-una-subida)).
 - **IP del VPS:** mientras exista algún registro (A, MX, histórico) que apunte a la IP del VPS, esa IP puede estar expuesta. Revisarlos y, si se filtró, cambiar la IP del VPS.
 - Los límites exactos de cada plan cambian con el tiempo: confirmarlos en el panel.
 

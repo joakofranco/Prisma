@@ -127,6 +127,7 @@
   import BaseButton from '@/components/common/BaseButton.vue';
   import { reportsService } from '@/services/resources';
   import { formatDateTime, getErrorMessage } from '@/utils/helpers';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import type { ReportSignature, ReportVerification } from '@/types';
 
   const MAX_BYTES = 50 * 1024 * 1024;
@@ -199,7 +200,9 @@
       const { data } = await reportsService.verify(file.value);
       result.value = data;
     } catch (error) {
-      errorMessage.value = getErrorMessage(error, 'No se pudo verificar el documento');
+      errorMessage.value = isUnconfirmedUpload(error)
+        ? 'No se pudo verificar el documento: la conexión se cortó o el servidor tardó demasiado. Vuelva a intentarlo.'
+        : getErrorMessage(error, 'No se pudo verificar el documento');
     } finally {
       verifying.value = false;
     }

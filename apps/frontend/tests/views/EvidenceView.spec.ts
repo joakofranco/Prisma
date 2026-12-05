@@ -741,6 +741,24 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(query('[data-test="unscanned-confirm"]')).toBeNull();
   });
 
+  it.each([{ code: 'ECONNABORTED' }, { response: { status: 504, data: '<html>' } }])(
+    'si no hay respuesta avisa que puede haberse guardado y actualiza la lista (%j)',
+    async (failure) => {
+      evidenceService.upload.mockRejectedValue(failure);
+      await openUploadWithFile();
+      confirmButton().click();
+      await flushPromises();
+
+      const notice = query('[data-test="upload-unconfirmed"]')!.textContent;
+      expect(notice).toContain('acta.pdf');
+      expect(notice).toContain('Puede que el archivo se haya guardado igual');
+      expect(notification.error).toHaveBeenCalledWith(
+        expect.stringContaining('Puede que el archivo se haya guardado igual'),
+      );
+      expect(evidenceService.getByEvaluation).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('mientras sube muestra que está analizando con el antivirus', async () => {
     let release: (v: unknown) => void = () => {};
     evidenceService.upload.mockReturnValue(

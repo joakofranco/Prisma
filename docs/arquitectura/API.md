@@ -228,6 +228,11 @@ importar el rol que normalmente le correspondería.
 
 ## Evidencia — `/api/evidence`
 
+La subida responde recién después del antivirus (hasta 60 s de espera con el archivo ya recibido), así que un
+cliente tiene que esperar más que la transferencia más esa respuesta. Si corta después de haber enviado el
+archivo, la evidencia puede quedar guardada igual: consultar el listado antes de repetir. Ver
+[«Tiempos de una subida»](Arquitectura.md#6c-tiempos-de-una-subida).
+
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/allowed-formats` | cualquiera autenticado | reglas de carga vigentes: `{ allowedExtensions: ["pdf", "zip", ...], maxSizeBytes }`, con las extensiones sin punto. Salen de `prisma.evidence.allowed-extensions` y `prisma.evidence.max-size` (variables `EVIDENCE_ALLOWED_EXTENSIONS` y `EVIDENCE_MAX_SIZE`); la pantalla la usa para el selector y para avisar antes de enviar |

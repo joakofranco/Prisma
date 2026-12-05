@@ -96,6 +96,14 @@
           <span v-if="malware.signature"> Amenaza detectada: {{ malware.signature }}.</span>
           No se guardó.
         </p>
+        <p
+          v-if="unconfirmed"
+          class="text-sm text-amber-800 dark:text-amber-300"
+          role="alert"
+          data-testid="evidence-unconfirmed"
+        >
+          {{ unconfirmed }}
+        </p>
         <BaseButton
           variant="primary"
           :loading="uploading"
@@ -147,10 +155,12 @@
   import {
     evidenceFileProblem,
     malwareRejection,
+    unconfirmedUploadMessage,
     uploadErrorMessage,
     type MalwareRejection,
   } from '@/utils/evidenceUpload';
   import { formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import type { Evidence, IndexStatus } from '@/types';
 
   const props = defineProps<{
@@ -182,6 +192,7 @@
   const description = ref('');
   const toReuse = ref('');
   const malware = ref<MalwareRejection | null>(null);
+  const unconfirmed = ref('');
   const allowedExtensions = ref<string[]>([]);
   const maxSizeBytes = ref(0);
 
@@ -291,6 +302,7 @@
 
   function validateFile() {
     malware.value = null;
+    unconfirmed.value = '';
     fileError.value = problemOf(fileInput.value?.files?.[0]);
   }
 
@@ -300,6 +312,7 @@
     description.value = '';
     toReuse.value = '';
     malware.value = null;
+    unconfirmed.value = '';
   }
 
   // El archivo elegido para un control no puede terminar adjunto a otro.
@@ -308,6 +321,7 @@
   async function upload() {
     if (busy.value || !props.editable || !props.compliant) return;
     malware.value = null;
+    unconfirmed.value = '';
     const file = fileInput.value?.files?.[0];
     fileError.value = file ? problemOf(file) : 'Seleccione un archivo';
     if (!file || fileError.value) return;
@@ -336,7 +350,14 @@
       schedulePolling();
     } catch (err) {
       malware.value = malwareRejection(err);
-      if (!malware.value) notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      if (isUnconfirmedUpload(err)) {
+        unconfirmed.value = unconfirmedUploadMessage(file.name);
+        notification.error(unconfirmed.value);
+        await refresh();
+        schedulePolling();
+      } else if (!malware.value) {
+        notification.error(uploadErrorMessage(err, maxSizeBytes.value));
+      }
     } finally {
       uploading.value = false;
       busy.value = false;
