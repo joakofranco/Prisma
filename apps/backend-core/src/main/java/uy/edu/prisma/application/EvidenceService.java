@@ -24,6 +24,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -171,7 +172,8 @@ public class EvidenceService {
     // RF-EVI-05: hash SHA-256 del contenido real recibido, no de metadata declarada por el
     // cliente, para poder detectar alteraciones posteriores del archivo en el almacenamiento.
     String fileHash = sha256Hex(content);
-    boolean quarantined = scanForMalware(eval, file, fileHash, content);
+    ClamAvClient.ScanResult scan = scanForMalware(eval, file, fileHash, content);
+    boolean quarantined = scan.status() != ClamAvClient.Status.CLEAN;
     try {
       s3Client.putObject(
           PutObjectRequest.builder()
@@ -202,6 +204,9 @@ public class EvidenceService {
     if (control != null) {
       evidence.getControls().add(control);
     }
+    if (scan.status() == ClamAvClient.Status.NOT_ANALYZABLE) {
+      evidence.markNotAnalyzable(scan.detail());
+    }
     Evidence saved = evidenceRepo.save(evidence);
 
     // Best-effort: la evidencia ya quedó guardada aunque esto falle o backend-ai esté caído.
@@ -214,19 +219,22 @@ public class EvidenceService {
     indexService.enqueue(saved);
 
     return new UploadEvidenceResponseDto(
-        saved.getId(), saved.getFileName(), saved.getFileSize(), saved.getScanStatus().name());
+        saved.getId(),
+        saved.getFileName(),
+        saved.getFileSize(),
+        saved.getScanStatus().name(),
+        saved.isNotAnalyzable());
   }
 
-  private boolean scanForMalware(
+  /** Registra el resultado del antivirus; un archivo infectado se rechaza acá. */
+  private ClamAvClient.ScanResult scanForMalware(
       Evaluation eval, MultipartFile file, String fileHash, byte[] content) {
     ClamAvClient.ScanResult result = clamAv.scan(content);
     String resource = "evaluation:" + eval.getId();
     switch (result.status()) {
-      case CLEAN -> {
-        auditLog.recordIndependently(
-            "EVIDENCE_SCAN_CLEAN", resource, scanPayload(file, fileHash, null, null));
-        return false;
-      }
+      case CLEAN ->
+          auditLog.recordIndependently(
+              "EVIDENCE_SCAN_CLEAN", resource, scanPayload(file, fileHash, null, null));
       case INFECTED -> {
         auditLog.recordIndependently(
             "EVIDENCE_SCAN_INFECTED",
@@ -234,12 +242,21 @@ public class EvidenceService {
             scanPayload(file, fileHash, result.signature(), null));
         throw new MalwareDetectedException(result.signature());
       }
-      default -> {
-        auditLog.recordIndependently(
-            "EVIDENCE_QUARANTINED", resource, scanPayload(file, fileHash, null, result.detail()));
-        return true;
-      }
+      case NOT_ANALYZABLE ->
+          auditLog.recordIndependently(
+              "EVIDENCE_QUARANTINED",
+              resource,
+              scanPayload(file, fileHash, null, notAnalyzableDetail(result)));
+      default ->
+          auditLog.recordIndependently(
+              "EVIDENCE_QUARANTINED", resource, scanPayload(file, fileHash, null, result.detail()));
     }
+    return result;
+  }
+
+  // Va como «detail» y no como «signature»: en la bitácora no se tiene que leer como una detección.
+  private static String notAnalyzableDetail(ClamAvClient.ScanResult result) {
+    return "No analizable entero: " + result.signature();
   }
 
   public List<UUID> quarantinedIds() {
@@ -264,7 +281,12 @@ public class EvidenceService {
             + jsonString(evidence.getFileName())
             + ",\"sha256\":"
             + jsonString(evidence.getFileHash())
-            + (result.signature() != null ? ",\"signature\":" + jsonString(result.signature()) : "")
+            + (result.status() == ClamAvClient.Status.INFECTED
+                ? ",\"signature\":" + jsonString(result.signature())
+                : "")
+            + (result.status() == ClamAvClient.Status.NOT_ANALYZABLE
+                ? ",\"detail\":" + jsonString(notAnalyzableDetail(result))
+                : "")
             + "}";
     switch (result.status()) {
       case CLEAN -> {
@@ -280,9 +302,34 @@ public class EvidenceService {
         auditLog.recordSystemEvent(
             "EVIDENCE_QUARANTINE_INFECTED", resource, payload, uploaderId, organizationId);
       }
-      default -> log.debug("ClamAV sigue sin responder; la evidencia {} queda en cuarentena", id);
+      case NOT_ANALYZABLE -> {
+        // Sigue en cuarentena y el archivo se conserva. A la bitácora va solo la primera vez, no en
+        // cada reintento.
+        boolean alreadyKnown = evidence.isNotAnalyzable();
+        evidence.markNotAnalyzable(result.detail());
+        if (!alreadyKnown) {
+          auditLog.recordSystemEvent(
+              "EVIDENCE_QUARANTINED", resource, payload, uploaderId, organizationId);
+        }
+        log.warn(
+            "ClamAV no puede analizar entera la evidencia {}, que sigue en cuarentena: {}",
+            id,
+            result.signature());
+      }
+      default ->
+          log.warn(
+              "ClamAV no pudo analizar la evidencia {}, que sigue en cuarentena: {}",
+              id,
+              result.detail());
     }
     return result.status();
+  }
+
+  /** El registro existe pero su archivo no está en el almacenamiento: no hay nada que analizar. */
+  public static class StoredObjectMissingException extends RuntimeException {
+    public StoredObjectMissingException(String storageKey, Throwable cause) {
+      super("No existe el objeto " + storageKey + " en el almacenamiento", cause);
+    }
   }
 
   private byte[] readStoredContent(Evidence evidence) {
@@ -293,6 +340,8 @@ public class EvidenceService {
                 .key(evidence.getStorageKey())
                 .build())) {
       return object.readAllBytes();
+    } catch (NoSuchKeyException e) {
+      throw new StoredObjectMissingException(evidence.getStorageKey(), e);
     } catch (Exception e) {
       throw new RuntimeException("No se pudo leer la evidencia en cuarentena", e);
     }
@@ -311,6 +360,9 @@ public class EvidenceService {
   }
 
   private static void assertAvailable(Evidence evidence) {
+    if (evidence.isNotAnalyzable()) {
+      throw new ConflictException(evidence.getIndexError());
+    }
     if (evidence.getScanStatus() == Evidence.ScanStatus.QUARANTINED) {
       throw new ConflictException(
           "La evidencia está en cuarentena: se podrá usar cuando el antivirus la analice.");
@@ -386,7 +438,8 @@ public class EvidenceService {
   public EvidenceDto linkControl(UUID id, UUID controlId) {
     Evidence evidence = editableEvidence(id, "vincular controles a la evidencia");
     // Solo un archivo analizado y limpio se puede vincular: ni en cuarentena ni rechazado.
-    if (evidence.getScanStatus() == Evidence.ScanStatus.QUARANTINED) {
+    if (evidence.getScanStatus() == Evidence.ScanStatus.QUARANTINED
+        && !evidence.isNotAnalyzable()) {
       throw new ConflictException(
           "La evidencia está en cuarentena: se puede vincular a un control cuando el antivirus la"
               + " libere.");
@@ -727,6 +780,7 @@ public class EvidenceService {
         e.isAiIndexed(),
         e.getScanStatus().name(),
         e.getIndexStatus().name(),
-        e.getIndexError());
+        e.getIndexError(),
+        e.isNotAnalyzable());
   }
 }

@@ -681,7 +681,8 @@ class ControllersMockMvcTest {
   void evidenceUpload() throws Exception {
     UUID evalId = UUID.randomUUID();
     when(evidenceService.upload(eq(evalId), any(), any(), any()))
-        .thenReturn(new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN"));
+        .thenReturn(
+            new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN", false));
 
     evidence
         .perform(
@@ -1274,11 +1275,13 @@ class ControllersMockMvcTest {
                     false,
                     "CLEAN",
                     "ERROR",
-                    "No se pudo indexar")));
+                    "No se pudo indexar",
+                    false)));
 
     evidence
         .perform(get("/api/evidence/evaluation/{e}", evalId))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].notAnalyzable").value(false))
         .andExpect(jsonPath("$[0].indexStatus").value("ERROR"))
         .andExpect(jsonPath("$[0].indexError").value("No se pudo indexar"));
   }

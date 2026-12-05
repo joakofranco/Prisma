@@ -4,6 +4,59 @@
 > Cuando agregues uno nuevo: síntoma → causa raíz → cómo se resolvió, en ese orden — es lo que
 > alguien busca a las 2am, no una explicación teórica.
 
+## Despliegue de la alerta de límites del antivirus
+
+Sin la alerta, clamd contestaba `OK` aunque hubiera dejado de mirar parte del archivo, y PRISMA lo marcaba
+`CLEAN`. `docker-compose.yml` y `docker-stack.yml` activan `AlertExceedsMax` y suben `MaxFileSize` a `220M`
+(por encima de `MaxScanSize`, `210M`). No hay migración.
+
+- **`backend-core` primero, o junto con `clamav`; nunca `clamav` solo.** Un `backend-core` anterior toma
+  `Heuristics.Limits.Exceeded.*` como malware: rechaza la subida y, en el reanálisis, **borra el archivo**.
+  Antes de desplegar, confirmar que la imagen de `backend-core` incluye este cambio (en producción se
+  descarga la de `TAG`).
+- **Vuelta atrás:** si `backend-core` vuelve a la versión anterior (también por la vuelta atrás automática de
+  Swarm), volver atrás `clamav` en el momento (quitar `CLAMD_CONF_AlertExceedsMax` y recrearlo).
+- **Hay que recrear el contenedor `clamav`.** `docker compose up -d` y `make swarm-deploy` lo recrean al ver
+  el entorno cambiado; actualizar solo `backend-core` (o reiniciar `clamav` sin recrearlo) no alcanza. Si no
+  se recrea, la aplicación arranca igual, **no lo detecta** y el problema sigue.
+- Con un clamd externo, poner en su `clamd.conf` `AlertExceedsMax yes` y `MaxFileSize` mayor que `MaxScanSize`.
+
+Comprobarlo después de cada despliegue (en Swarm, reemplazar `prisma-clamav` por el contenedor del servicio):
+
+```bash
+# Tiene que mostrar AlertExceedsMax yes, MaxScanSize 210M y MaxFileSize 220M
+docker exec prisma-clamav grep -E '^(AlertExceedsMax|MaxScanSize|MaxFileSize) ' /etc/clamav/clamd.conf
+# Prueba de punta a punta: 250 MB de ceros comprimidos. Tiene que responder
+# «stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND». Si responde OK, la configuración no está aplicada.
+docker exec prisma-clamav sh -c 'dd if=/dev/zero bs=1M count=250 2>/dev/null | gzip | clamdscan --no-summary -'
+```
+
+### Evidencias ya marcadas como limpias
+
+El despliegue **no cambia datos**: las evidencias `CLEAN` no se vuelven a analizar, y alguna pudo quedar
+limpia sin haberse revisado entera (las anteriores al antivirus, además, nunca se analizaron). La base no
+guarda si un archivo superó un límite; los candidatos son los formatos que se descomprimen:
+
+```sql
+SELECT id, evaluation_id, file_name, file_type, file_size, uploaded_at, storage_key
+FROM prisma.evidence
+WHERE scan_status = 'CLEAN'
+  AND file_type IN ('application/zip', 'application/pdf',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+ORDER BY uploaded_at;
+```
+
+Cada candidato se revisa sin tocar la base, con la configuración nueva ya aplicada: bajar el archivo (desde
+Evidencias o desde el almacenamiento, por `storage_key`) y pasarlo por clamd:
+
+```bash
+docker exec -i prisma-clamav clamdscan --no-summary - < archivo
+```
+
+`OK`: nada que hacer. `Heuristics.Limits.Exceeded.*`: no se revisó entero; acordar con la organización
+reemplazarlo por uno más chico. Cualquier otro `FOUND`: tratarlo como incidente. No cambiar `scan_status` a
+mano.
+
 ## Despliegue de «una evidencia en varios controles» (migración V50)
 
 - `backend-core` y `backend-ai` se despliegan **juntos**: cambió el contrato de `/api/v1/evidence/citations`
@@ -391,6 +444,36 @@ perdió el acceso es el **único** `PRISMA_ADMIN`, el mismo borrado se puede hac
 que no está sujeto a esta política.
 
 **Para apagar la MFA por rol** (p. ej. un ambiente de demo): `make mfa-disable`.
+
+### Evidencias que siguen en cuarentena
+
+**Síntoma:** la pantalla Evidencias avisa que un archivo lleva más de una hora sin analizarse, o
+`prisma_evidence_quarantine_oldest_age_seconds` crece.
+
+1. `docker logs prisma-backend-core` y buscar `cuarentena`. El historial de intentos está en memoria:
+   reiniciar `backend-core` reintenta todo de inmediato.
+2. Según el mensaje:
+
+| Mensaje | Causa | Qué hacer |
+|---|---|---|
+| `ClamAV no responde` | clamd caído, arrancando o sin firmas | revisar el contenedor `clamav`; al volver se reanaliza solo |
+| `ClamAV no pudo analizar la evidencia …: Read timed out` | el análisis tarda más que `CLAMAV_TIMEOUT` (60 s) | subir `CLAMAV_TIMEOUT` (pocos minutos como máximo) y recrear `backend-core` |
+| `ClamAV no pudo analizar la evidencia …` con `size limit exceeded`, o `Broken pipe` / `Connection reset` | el archivo supera `CLAMD_CONF_StreamMaxLength` (105M) | subir ese límite (y `EVIDENCE_MAX_SIZE` si corresponde), o eliminar la evidencia y subir un archivo más chico |
+| `ClamAV no puede analizar entera la evidencia …: Heuristics.Limits.Exceeded.<límite>` | el archivo, descomprimido, supera un límite de clamd; no es una detección | lo normal: eliminar la evidencia y subir uno más chico o dividido. Si el archivo es legítimo y hay que admitirlo, subir ese límite (`CLAMD_CONF_<límite>`, con `MaxFileSize` siempre por encima de `MaxScanSize`) y recrear `clamav`; luego reiniciar `backend-core`, porque si no el próximo intento puede demorar hasta 1 día. `MaxScanTime` puede deberse a carga del servidor y se reintenta solo |
+| `… no se puede reanalizar: No existe el objeto …` | el archivo falta en el almacenamiento | restaurarlo desde el respaldo; si no se puede, eliminar la evidencia y volver a subirla |
+
+Listado (solo lectura):
+
+```sql
+SELECT id, evaluation_id, file_name, file_size, storage_key, uploaded_at
+FROM prisma.evidence WHERE scan_status = 'QUARANTINED' ORDER BY uploaded_at;
+```
+
+Las que superan los límites se reconocen por `index_error` (`En cuarentena: el antivirus no puede analizar el
+archivo entero …`) y las cuenta `prisma_evidence_quarantine_not_analyzable`. Siguen contando en
+`prisma_evidence_quarantine_oldest_age_seconds` hasta que se eliminen.
+
+No cambiar `scan_status` a mano: una evidencia sale de la cuarentena solo con un análisis completo.
 
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 

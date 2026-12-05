@@ -37,6 +37,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
@@ -649,6 +650,21 @@ class EvidenceServiceTest {
   }
 
   @Test
+  void rescanReportsAMissingStoredObjectAndKeepsTheQuarantine() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    when(s3Client.getObject(any(GetObjectRequest.class)))
+        .thenThrow(NoSuchKeyException.builder().message("no existe").build());
+
+    assertThrows(
+        EvidenceService.StoredObjectMissingException.class,
+        () -> service.rescanQuarantined(e.getId()));
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    verify(clamAv, never()).scan(any());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+  }
+
+  @Test
   void rescanIgnoresEvidenceThatIsNotInQuarantine() {
     Evidence e = storedEvidence(Evidence.ScanStatus.CLEAN);
 
@@ -656,6 +672,98 @@ class EvidenceServiceTest {
     assertNull(service.rescanQuarantined(UUID.randomUUID()));
 
     verify(clamAv, never()).scan(any());
+  }
+
+  private static ClamAvClient.ScanResult overLimits() {
+    return new ClamAvClient.ScanResult(
+        ClamAvClient.Status.NOT_ANALYZABLE,
+        "Heuristics.Limits.Exceeded.MaxScanSize",
+        "MaxScanSize");
+  }
+
+  @Test
+  void anUploadOverTheAntivirusLimitsIsStoredInQuarantineWithTheReason() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any())).thenReturn(overLimits());
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, pdfFile());
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertTrue(result.notAnalyzable());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertEquals(Evidence.ScanStatus.QUARANTINED, saved.getValue().getScanStatus());
+    assertTrue(saved.getValue().getIndexError().contains("MaxScanSize"));
+    verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+    ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+    verify(auditLog).recordIndependently(eq("EVIDENCE_QUARANTINED"), any(), payload.capture());
+    assertTrue(payload.getValue().contains("Heuristics.Limits.Exceeded.MaxScanSize"));
+    // En la bitácora no se presenta como una detección.
+    assertFalse(payload.getValue().contains("\"signature\""));
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_INFECTED"), any(), any());
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
+  void anUploadQuarantinedBecauseTheAntivirusFailedIsNotReportedAsOverTheLimits() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.ERROR, null));
+
+    assertFalse(service.upload(eval.getId(), null, null, pdfFile()).notAnalyzable());
+  }
+
+  @Test
+  void rescanKeepsAFileOverTheLimitsInQuarantineAndNeverDeletesIt() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    when(clamAv.scan(any())).thenReturn(overLimits());
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, service.rescanQuarantined(e.getId()));
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    service.rescanQuarantined(e.getId());
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    assertTrue(e.isNotAnalyzable());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    verify(indexService, never()).enqueue(any());
+    // Una sola entrada en la bitácora, no una por reintento.
+    verify(auditLog, times(1))
+        .recordSystemEvent(
+            eq("EVIDENCE_QUARANTINED"),
+            any(),
+            contains("Heuristics.Limits.Exceeded.MaxScanSize"),
+            any(),
+            any());
+  }
+
+  @Test
+  void aFileOverTheLimitsIsReleasedWhenALaterScanCoversItWhole() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    e.markNotAnalyzable("MaxScanSize");
+    stubObject("x".getBytes(StandardCharsets.US_ASCII));
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.CLEAN, null));
+
+    service.rescanQuarantined(e.getId());
+
+    assertEquals(Evidence.ScanStatus.CLEAN, e.getScanStatus());
+    assertFalse(e.isNotAnalyzable());
+    verify(indexService).enqueue(e);
+  }
+
+  @Test
+  void aFileOverTheLimitsCannotBeUsedAndTheMessageSaysWhy() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    e.markNotAnalyzable("MaxFiles");
+
+    ConflictException download =
+        assertThrows(ConflictException.class, () -> service.download(e.getId()));
+    ConflictException link =
+        assertThrows(
+            ConflictException.class, () -> service.linkControl(e.getId(), UUID.randomUUID()));
+
+    assertTrue(download.getMessage().contains("MaxFiles"));
+    assertEquals(download.getMessage(), link.getMessage());
+    verify(s3Client, never()).getObject(any(GetObjectRequest.class));
   }
 
   @Test

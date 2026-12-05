@@ -116,7 +116,37 @@ implementar rate-limiting real.
   Mientras está en cuarentena no se puede descargar, ver ni indexar en el asistente de IA; sí se puede
   eliminar. Una tarea programada (`EvidenceRescanScheduler`, cada `CLAMAV_RESCAN_INTERVAL_MS`, 60 s por
   defecto) la reanaliza apenas ClamAV responde: si está limpia pasa a `CLEAN` y se indexa; si tiene
-  malware pasa a `INFECTED` y se borra el archivo del almacenamiento.
+  malware pasa a `INFECTED` y se borra el archivo del almacenamiento. Solo un análisis completo saca una
+  evidencia de la cuarentena.
+- Archivo que supera los límites de clamd: **no analizable**. clamd corre con `AlertExceedsMax yes`; sin esa
+  alerta contesta `OK` aunque haya dejado de mirar parte del archivo. Sus respuestas
+  `Heuristics.Limits.Exceeded.<límite>` (`MaxScanSize`, `MaxFileSize`, `MaxFiles`, `MaxRecursion`,
+  `MaxScanTime`, `Email*`) las llama `FOUND`, pero `backend-core` no las trata como malware: la evidencia queda
+  en cuarentena con el motivo (`index_error`), no se borra y nunca pasa a `CLEAN`. Se reconoce solo el nombre
+  completo con ese prefijo, que es del motor; cualquier otra firma sigue siendo una infección.
+  - Límites (`docker-compose.yml` y `docker-stack.yml`): `StreamMaxLength 105M`, `MaxScanSize 210M`,
+    `MaxFileSize 220M`; el resto, los de la imagen (10.000 archivos, 17 niveles). `MaxFileSize` tiene que quedar
+    **por encima** de `MaxScanSize`: la imagen 1.4 recorta sin alerta una entrada comprimida de un ZIP que
+    supera `MaxFileSize`.
+  - Fuera de alcance: lo que clamd no sabe abrir (contenido cifrado, por ejemplo un PDF con contraseña, o un
+    método de compresión que no soporta) no genera alerta y se informa limpio.
+- Reanálisis y fallos:
+  - Antes de leer nada se manda `PING` a clamd; si no contesta, la pasada no hace nada.
+  - Si un archivo no se puede analizar (clamd responde error o vence `CLAMAV_TIMEOUT`) o su objeto falta en
+    el almacenamiento, se sigue con los demás. Ese archivo pasa al final de la fila y se reintenta cada vez
+    más espaciado (1, 2, 4… minutos, hasta 1 hora). Si tras el fallo clamd no contesta el `PING`, además se
+    corta la pasada.
+  - El que supera los límites se reintenta mucho más espaciado (1, 2, 4… horas, hasta 1 día): solo cambia si
+    cambian los límites. No cuenta como fallo del antivirus ni corta la pasada.
+  - Ante otros errores (almacenamiento o base) se sigue con el siguiente; tres seguidos cortan la pasada.
+  - Una pasada no empieza otro archivo después de 30 s, porque comparte el hilo de las tareas programadas.
+  - El historial de intentos está en memoria de cada réplica: al reiniciar se reintenta todo desde cero.
+- La pantalla Evidencias avisa cuando una evidencia lleva más de 1 hora en cuarentena y, desde el primer
+  momento, cuando no se puede analizar entera. No hay reanálisis manual: el automático no se abandona nunca.
+  Métricas en `/actuator/prometheus`: `prisma_evidence_quarantined`,
+  `prisma_evidence_quarantine_not_analyzable`, `prisma_evidence_quarantine_oldest_age_seconds` y
+  `prisma_evidence_rescan_failures_total{reason}` (`scan_error`, `limits_exceeded`, `antivirus_unavailable`,
+  `missing_object`, `other`). Qué hacer: [`RUNBOOK.md`](../operacion/RUNBOOK.md#evidencias-que-siguen-en-cuarentena).
 - Cada resultado queda en la bitácora de auditoría: `EVIDENCE_SCAN_CLEAN`, `EVIDENCE_SCAN_INFECTED`,
   `EVIDENCE_QUARANTINED`, `EVIDENCE_QUARANTINE_RELEASED` y `EVIDENCE_QUARANTINE_INFECTED`, con nombre,
   tamaño, SHA-256 y, si corresponde, la firma detectada. Se registran en una transacción aparte para que un

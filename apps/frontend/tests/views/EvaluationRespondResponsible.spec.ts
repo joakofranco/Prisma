@@ -247,6 +247,15 @@ describe('Cuestionario del Responsable de Organización', () => {
     expect(panel.findAll('[data-testid="linked-evidence"]')).toHaveLength(0);
   });
 
+  it('avisa cuando una evidencia vinculada supera los límites del antivirus', async () => {
+    evidenceService.getByEvaluation.mockResolvedValue({
+      data: [evidence('enorme', ['k1'], { scanStatus: 'QUARANTINED', notAnalyzable: true })],
+    });
+    const wrapper = await mountView('ORG_RESPONSIBLE');
+
+    expect(find(wrapper, 'evidence-scan').text()).toContain('supera los límites del antivirus');
+  });
+
   it('en un control que no está en «Cumple» conserva los vínculos y no deja adjuntar', async () => {
     evaluationsService.getResponses.mockResolvedValue({
       data: [{ controlId: 'k1', compliant: false }],

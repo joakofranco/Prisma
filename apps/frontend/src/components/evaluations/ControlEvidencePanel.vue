@@ -209,6 +209,13 @@
   });
 
   function scanInfo(ev: Evidence) {
+    if (ev.notAnalyzable) {
+      return {
+        label:
+          'En cuarentena: supera los límites del antivirus, así que el vínculo no tendrá efecto',
+        classes: 'text-amber-800 dark:text-amber-300',
+      };
+    }
     if (ev.scanStatus === 'QUARANTINED') {
       return {
         label: 'En cuarentena: el vínculo queda pendiente hasta que el antivirus la libere',
@@ -313,7 +320,11 @@
     uploading.value = true;
     try {
       const { data } = await evidenceService.upload(form);
-      if (data?.scanStatus === 'QUARANTINED') {
+      if (data?.notAnalyzable) {
+        notification.warning(
+          'Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque supera sus límites, así que no se podrá usar. Elimínela desde «Evidencias» y suba un archivo más chico o dividido en partes',
+        );
+      } else if (data?.scanStatus === 'QUARANTINED') {
         notification.warning(
           'Evidencia subida en cuarentena: se analizará automáticamente cuando el antivirus se restablezca. El vínculo con el control queda pendiente hasta que se libere',
         );
