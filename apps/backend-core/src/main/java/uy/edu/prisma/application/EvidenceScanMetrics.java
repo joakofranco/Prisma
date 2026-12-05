@@ -15,15 +15,18 @@ import org.springframework.stereotype.Component;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Evidence.ScanStatus;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
+import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
 
 /**
- * Métricas de la cuarentena del antivirus, expuestas por /actuator/prometheus. Los indicadores se
- * leen de la base, así que valen lo mismo en todas las réplicas.
+ * Métricas del antivirus de evidencias, expuestas por /actuator/prometheus. Los indicadores de la
+ * cuarentena se leen de la base, así que valen lo mismo en todas las réplicas.
  *
  * <p>Nombres (Prometheus): {@code prisma_evidence_quarantined}, {@code
  * prisma_evidence_quarantine_not_analyzable} (de las anteriores, las que superan los límites del
- * antivirus), {@code prisma_evidence_quarantine_oldest_age_seconds} y {@code
- * prisma_evidence_rescan_failures_total{reason}}.
+ * antivirus), {@code prisma_evidence_quarantine_oldest_age_seconds}, {@code
+ * prisma_evidence_rescan_failures_total{reason}} y {@code
+ * prisma_evidence_antivirus_limits_alert{state}} (vale 1 el estado de la última comprobación de
+ * {@link AntivirusLimitsAlertCheck} en esta réplica; antes de la primera, {@code unknown}).
  */
 @Component
 public class EvidenceScanMetrics {
@@ -39,6 +42,7 @@ public class EvidenceScanMetrics {
   }
 
   private final Map<Reason, Counter> failures = new EnumMap<>(Reason.class);
+  private volatile LimitsAlert limitsAlert = LimitsAlert.UNKNOWN;
 
   public EvidenceScanMetrics(MeterRegistry registry, EvidenceRepository repo) {
     Gauge.builder(
@@ -67,10 +71,20 @@ public class EvidenceScanMetrics {
               .tag("reason", reason.name().toLowerCase(Locale.ROOT))
               .register(registry));
     }
+    for (LimitsAlert state : LimitsAlert.values()) {
+      Gauge.builder("prisma.evidence.antivirus.limits.alert", () -> limitsAlert == state ? 1 : 0)
+          .description("Estado de la alerta de límites de clamd: 1 en el estado actual")
+          .tag("state", state.name().toLowerCase(Locale.ROOT))
+          .register(registry);
+    }
   }
 
   public void recordFailure(Reason reason) {
     failures.get(reason).increment();
+  }
+
+  public void recordLimitsAlert(LimitsAlert state) {
+    limitsAlert = state;
   }
 
   private static double oldestAge(EvidenceRepository repo) {

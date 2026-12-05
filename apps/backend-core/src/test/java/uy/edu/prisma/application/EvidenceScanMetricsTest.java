@@ -11,6 +11,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
+import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
 
 class EvidenceScanMetricsTest {
 
@@ -37,6 +38,29 @@ class EvidenceScanMetricsTest {
     assertEquals(2, gauge("prisma.evidence.quarantined"));
     assertEquals(1, gauge("prisma.evidence.quarantine.not.analyzable"));
     assertTrue(gauge("prisma.evidence.quarantine.oldest.age") >= 7200);
+  }
+
+  @Test
+  void theLimitsAlertStateStartsUnknownAndOnlyOneStateIsSet() {
+    EvidenceScanMetrics metrics = new EvidenceScanMetrics(registry, repo);
+
+    assertEquals(1, limitsAlert("unknown"));
+    assertEquals(0, limitsAlert("active"));
+    assertEquals(0, limitsAlert("missing"));
+
+    metrics.recordLimitsAlert(LimitsAlert.MISSING);
+
+    assertEquals(0, limitsAlert("unknown"));
+    assertEquals(0, limitsAlert("active"));
+    assertEquals(1, limitsAlert("missing"));
+  }
+
+  private double limitsAlert(String state) {
+    return registry
+        .get("prisma.evidence.antivirus.limits.alert")
+        .tag("state", state)
+        .gauge()
+        .value();
   }
 
   @Test

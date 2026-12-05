@@ -128,6 +128,10 @@ implementar rate-limiting real.
     `MaxFileSize 220M`; el resto, los de la imagen (10.000 archivos, 17 niveles). `MaxFileSize` tiene que quedar
     **por encima** de `MaxScanSize`: la imagen 1.4 recorta sin alerta una entrada comprimida de un ZIP que
     supera `MaxFileSize`.
+  - `backend-core` comprueba con una muestra inofensiva que el clamd en uso tenga la alerta
+    (`AntivirusLimitsAlertCheck`) y avisa por log y por la métrica
+    `prisma_evidence_antivirus_limits_alert{state}` (`active`, `missing`, `unknown`), sin bloquear subidas.
+    Detalle: [`RUNBOOK.md`](../operacion/RUNBOOK.md#clamav-sin-la-alerta-de-límites).
   - Fuera de alcance: lo que clamd no sabe abrir (contenido cifrado, por ejemplo un PDF con contraseña, o un
     método de compresión que no soporta) no genera alerta y se informa limpio.
 - Reanálisis y fallos:

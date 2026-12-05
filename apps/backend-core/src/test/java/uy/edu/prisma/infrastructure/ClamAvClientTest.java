@@ -3,6 +3,7 @@ package uy.edu.prisma.infrastructure;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,6 +14,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -212,6 +214,72 @@ class ClamAvClientTest {
     assertFalse(
         new ClamAvClient(new ClamAvProperties("localhost", closedPort, Duration.ofSeconds(1)))
             .isAlive());
+  }
+
+  @Test
+  void aLimitsAlertForTheSampleMeansTheAlertIsActive() throws Exception {
+    ClamAvClient client =
+        startFakeClamd("stream: Heuristics.Limits.Exceeded.EmailMIMEArguments FOUND");
+
+    ClamAvClient.LimitsAlertCheck check = client.checkLimitsAlert();
+    serverThread.join();
+
+    assertEquals(ClamAvClient.LimitsAlert.ACTIVE, check.state());
+    assertEquals("zINSTREAM\0", command.get());
+    assertTrue(received.get().length < 16 * 1024);
+  }
+
+  @Test
+  void aCleanReplyToTheSampleMeansTheAlertIsMissing() throws Exception {
+    assertEquals(
+        ClamAvClient.LimitsAlert.MISSING, startFakeClamd("stream: OK").checkLimitsAlert().state());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "stream: Win.Test.Other-1 FOUND",
+        "INSTREAM size limit exceeded. ERROR",
+        "UNKNOWN COMMAND",
+        ""
+      })
+  void anyOtherReplyToTheSampleIsInconclusive(String reply) throws Exception {
+    ClamAvClient.LimitsAlertCheck check = startFakeClamd(reply).checkLimitsAlert();
+
+    assertEquals(ClamAvClient.LimitsAlert.UNKNOWN, check.state());
+    assertNotNull(check.detail());
+  }
+
+  @Test
+  void theAlertCannotBeCheckedWithoutAnAntivirus() throws Exception {
+    int closedPort;
+    try (ServerSocket probe = new ServerSocket(0)) {
+      closedPort = probe.getLocalPort();
+    }
+
+    assertEquals(
+        ClamAvClient.LimitsAlert.UNKNOWN,
+        new ClamAvClient(new ClamAvProperties("localhost", closedPort, Duration.ofSeconds(1)))
+            .checkLimitsAlert()
+            .state());
+  }
+
+  @Test
+  void theAlertCannotBeCheckedIfTheAntivirusDoesNotAnswer() throws Exception {
+    // Acepta la conexión (queda en la cola) pero nunca contesta.
+    server = new ServerSocket(0);
+
+    assertEquals(
+        ClamAvClient.LimitsAlert.UNKNOWN,
+        new ClamAvClient(
+                new ClamAvProperties("localhost", server.getLocalPort(), Duration.ofMillis(300)))
+            .checkLimitsAlert()
+            .state());
+  }
+
+  @Test
+  void eachSampleIsDifferentSoTheAntivirusCannotAnswerFromItsCache() {
+    assertFalse(Arrays.equals(ClamAvClient.limitsAlertSample(), ClamAvClient.limitsAlertSample()));
   }
 
   @Test
