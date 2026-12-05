@@ -186,6 +186,39 @@ public class UserService {
     }
   }
 
+  // El controlador autoriza por los roles del token, que sigue sirviendo hasta que vence aunque la
+  // ficha haya cambiado. Por eso toda escritura sobre usuarios exige además lo guardado en
+  // prisma.users: que quien la pide siga habilitado y sea PRISMA_ADMIN, o ORG_RESPONSIBLE con
+  // organización. Va antes de leer o tocar nada: si no, un responsable degradado podría devolverse
+  // el rol. El alcance de cada rol lo acotan después las reglas de cada operación.
+  private void assertActorMayManageUsers() {
+    boolean allowed =
+        enabledActor()
+            .map(
+                actor ->
+                    actor.getRoles().contains(UserRole.PRISMA_ADMIN)
+                        || (actor.getRoles().contains(UserRole.ORG_RESPONSIBLE)
+                            && !actor.getOrganizations().isEmpty()))
+            .orElse(false);
+    if (!allowed) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Tu cuenta ya no tiene permiso para gestionar usuarios");
+    }
+  }
+
+  /** Lo mismo, para las operaciones reservadas al administrador de la plataforma. */
+  private void assertActorIsStoredPlatformAdmin() {
+    if (!enabledActor().map(a -> a.getRoles().contains(UserRole.PRISMA_ADMIN)).orElse(false)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "Solo un administrador de la plataforma habilitado puede hacer esta operación");
+    }
+  }
+
+  /** La ficha de quien pide, si existe y está habilitada. */
+  private Optional<User> enabledActor() {
+    return currentUser.currentUser().filter(actor -> Boolean.TRUE.equals(actor.getEnabled()));
+  }
+
   // Para MODIFICAR o borrar a otro usuario (no solo verlo) un ORG_RESPONSIBLE necesita que TODAS
   // las
   // organizaciones del objetivo sean suyas: si no, podría pisar o eliminar a alguien que también
@@ -211,6 +244,7 @@ public class UserService {
   }
 
   public UserDto create(CreateUserDto dto) {
+    assertActorMayManageUsers();
     if (userRepo.existsByEmail(dto.email())) {
       throw new ConflictException("Ya existe un usuario con ese email: " + dto.email());
     }
@@ -290,6 +324,7 @@ public class UserService {
    * borra y la excepción hace rollback de la fila local.
    */
   public UserDto invite(InviteUserDto dto) {
+    assertActorMayManageUsers();
     if (userRepo.existsByEmail(dto.email())) {
       throw new ConflictException("Ya existe un usuario con ese email: " + dto.email());
     }
@@ -351,6 +386,7 @@ public class UserService {
    * perderse). Mismo alcance que editarlo: un ORG_RESPONSIBLE solo reenvía las de su organización.
    */
   public UserDto resendInvitation(UUID id) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     if (!currentUser.isPrismaAdmin()) {
@@ -407,6 +443,7 @@ public class UserService {
   }
 
   public UserDto update(UUID id, CreateUserDto dto) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     // Se resuelve antes de modificar nada: la identidad sale del email del JWT, así que si alguien
@@ -577,12 +614,10 @@ public class UserService {
    * @return {@code true} si había intentos fallidos o un bloqueo que se limpiaron
    */
   public boolean unlock(UUID id) {
+    // El controlador exige PRISMA_ADMIN según el token; esto lo contrasta con la ficha.
+    assertActorIsStoredPlatformAdmin();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
-    // El controlador exige PRISMA_ADMIN según el token; esto lo contrasta con la ficha.
-    if (!currentUser.isPrismaAdmin()) {
-      assertNotPlatformAdmin(user);
-    }
     if (user.getKeycloakId() == null) {
       throw new InvalidRequestException(
           "El usuario no tiene una cuenta de acceso todavía: no hay nada que desbloquear");
@@ -604,6 +639,7 @@ public class UserService {
       UUID.fromString("b0000000-0000-0000-0000-000000000001");
 
   public void delete(UUID id) {
+    assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
     // Antes no se chequeaba ninguna de las dos cosas: un PRISMA_ADMIN podía borrarse a sí mismo

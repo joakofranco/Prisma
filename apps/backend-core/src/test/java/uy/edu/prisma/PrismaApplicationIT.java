@@ -23,6 +23,7 @@ import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogVersionRepository;
 import uy.edu.prisma.domain.repository.OrganizationRepository;
+import uy.edu.prisma.domain.repository.UserRepository;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
 import uy.edu.prisma.web.dto.Dto.*;
 
@@ -59,6 +60,7 @@ class PrismaApplicationIT {
   @Autowired private DashboardService dashboardService;
   @Autowired private OrganizationService organizationService;
   @Autowired private UserService userService;
+  @Autowired private UserRepository userRepo;
   @Autowired private CatalogService catalogService;
 
   // Este test no pasa por el filtro de seguridad HTTP, asi que no hay un JWT autenticado en el
@@ -107,6 +109,9 @@ class PrismaApplicationIT {
 
     PaginatedDto<OrganizationDto> organizations = organizationService.list("Acme", 0, 10);
     assertTrue(organizations.data().stream().anyMatch(dto -> dto.id().equals(org.id())));
+
+    // Gestionar usuarios exige la ficha guardada de quien pide: la de la cuenta semilla.
+    when(currentUser.currentUser()).thenReturn(userRepo.findByEmail("admin@prisma.local"));
 
     UserDto user =
         userService.create(

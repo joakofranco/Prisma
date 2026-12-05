@@ -100,6 +100,15 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    transacción. Antes la borraba primero, y un rechazo de la base dejaba la ficha sin cuenta de
    acceso. Si lo que falla es el borrado en Keycloak, queda una cuenta sin ficha (se registra en
    el log).
+   **Rol guardado en la gestión de usuarios:** el `@PreAuthorize` mira los roles del token, que
+   sigue sirviendo hasta que vence (900 s en `realm-prisma.json`) aunque la ficha haya cambiado.
+   Por eso `UserService` exige además, antes de leer o modificar nada, que la ficha de quien pide
+   exista, esté habilitada y tenga guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` con una
+   organización (alta, invitación, reenvío, edición y baja; el desbloqueo exige `PRISMA_ADMIN`
+   guardado). Si no, responde 403 sin tocar la base ni Keycloak. Antes un responsable degradado
+   podía devolverse el rol, y un administrador degradado o deshabilitado seguía gestionando
+   usuarios. Una ficha todavía sin vincular a Keycloak no se ve afectada. **Alcance:** el control
+   es de la gestión de usuarios; no revoca el token ni se aplica al resto de la API.
 8. **IP spoofeable en la bitácora** — nginx (el reverse-proxy principal y el del contenedor
    frontend) usaba `$proxy_add_x_forwarded_for`, que **hereda y antepone** cualquier
    `X-Forwarded-For` que mande el propio cliente en vez de reemplazarlo — un cliente que mandara

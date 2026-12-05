@@ -74,6 +74,11 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 
 ## Usuarios — `/api/users`
 
+Las operaciones que modifican usuarios no se conforman con el rol del token: la ficha de quien pide
+tiene que existir, estar habilitada y tener guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` con una
+organización (`POST /{id}/unlock`: solo `PRISMA_ADMIN`). Si el rol, la organización o el estado
+cambiaron después de emitido el token, responden **403** (`ACCESS_DENIED`) sin hacer cambios.
+
 | Método | Path | Rol | Notas |
 |---|---|---|---|
 | GET | `/` | cualquiera autenticado | mismo criterio de scoping que Organizaciones (por tenant/auditadas/todas). `?search=` busca en el email, en «Nombre Apellido» y en el nombre de cualquiera de sus organizaciones, sin distinguir mayúsculas, tildes ni puntos (`ana.perez` y `anaperez` coinciden). Cada usuario trae `locked` (`true` = su cuenta está bloqueada por intentos fallidos ahora; `false` = no; `null` = sin cuenta en Keycloak o Keycloak no respondió) y `lockedUntil` (hasta cuándo, solo si `locked`). También `systemAccount` (es la cuenta semilla `admin@prisma.local`) y `ownAccount` (es la cuenta de quien consulta; el `id` de la ficha no es el `sub` del token) |
