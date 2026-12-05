@@ -2373,4 +2373,181 @@ class UserServiceTest {
 
     assertEquals(Set.of(UserRole.ORG_RESPONSIBLE), legacy.getRoles());
   }
+
+  // ---- Quien no es PRISMA_ADMIN no se da a sí mismo el rol de evaluador interno ----
+
+  /** La cuenta de quien actúa: la ficha del correo del token y la cuenta de Keycloak del token. */
+  private User ownAccountWith(String roles) {
+    User me = storedWith(roles);
+    actAsResponsibleOf(tenant);
+    when(currentUser.currentUserId()).thenReturn(me.getId());
+    when(currentUser.currentKeycloakSubject()).thenReturn(Optional.of(me.getKeycloakId()));
+    return me;
+  }
+
+  private void assertSelfGrantRejected(User target, CreateUserDto dto) {
+    Set<UserRole> before = Set.copyOf(target.getRoles());
+    String email = target.getEmail();
+
+    assertForbidden(() -> service.update(target.getId(), dto));
+
+    assertEquals(before, target.getRoles());
+    assertEquals(email, target.getEmail());
+    assertEquals("Lucía", target.getFirstName());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"solo el rol", "reemplazando el propio", "con correo nuevo", "con contraseña"})
+  void aResponsibleCannotGiveThemselvesTheEvaluatorRole(String change) {
+    User me = ownAccountWith("ORG_RESPONSIBLE");
+    Set<String> roles =
+        "reemplazando el propio".equals(change)
+            ? Set.of("INTERNAL_EVALUATOR")
+            : Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR");
+    String email = "con correo nuevo".equals(change) ? "otro@test.com" : me.getEmail();
+    String password = "con contraseña".equals(change) ? "OtraClave1234!" : null;
+
+    assertSelfGrantRejected(me, updateOf(me, email, "Otra", roles, password, null));
+  }
+
+  // Cuenta anterior sin vincular a Keycloak: se la reconoce por la ficha del correo del token, y el
+  // rechazo llega antes de que la contraseña le cree una cuenta de acceso con el rol.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = "OtraClave1234!")
+  void anUnlinkedAccountCannotGiveItselfTheEvaluatorRoleEither(String password) {
+    User me = ownAccountWith("ORG_RESPONSIBLE");
+    me.setKeycloakId(null);
+
+    assertSelfGrantRejected(
+        me,
+        updateOf(
+            me,
+            me.getEmail(),
+            "Otra",
+            Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR"),
+            password,
+            null));
+  }
+
+  // Token emitido antes de cambiar el correo propio, que ahora tiene otra ficha: por el correo la
+  // cuenta propia pasa por ajena, y la delata la cuenta de Keycloak.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullSource
+  @org.junit.jupiter.params.provider.ValueSource(strings = "b0000000-0000-0000-0000-0000000000ff")
+  void theOwnAccountIsAlsoRecognisedByTheTokenSubject(UUID resolvedByEmail) {
+    User me = ownAccountWith("ORG_RESPONSIBLE");
+    when(currentUser.currentUserId()).thenReturn(resolvedByEmail);
+
+    assertSelfGrantRejected(
+        me,
+        updateOf(
+            me,
+            me.getEmail(),
+            "Otra",
+            Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR"),
+            null,
+            null));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(
+      strings = {"ORG_RESPONSIBLE", "ORG_RESPONSIBLE,INTERNAL_EVALUATOR"})
+  void aResponsibleStillEditsTheirOtherDataKeepingTheirRoles(String roles) {
+    User me = ownAccountWith(roles);
+
+    service.update(
+        me.getId(),
+        updateOf(me, "nuevo@test.com", "Otra", Set.of(roles.split(",")), "OtraClave1234!", null));
+
+    assertEquals("Otra", me.getFirstName());
+    assertEquals("nuevo@test.com", me.getEmail());
+    assertEquals(rolesOf(roles), me.getRoles());
+    verify(keycloakAdmin).setPermanentPassword(me.getKeycloakId(), "OtraClave1234!");
+  }
+
+  @Test
+  void aResponsibleCanStillRemoveTheEvaluatorRoleFromThemselvesButNotTakeItBack() {
+    User me = ownAccountWith("ORG_RESPONSIBLE,INTERNAL_EVALUATOR");
+
+    service.update(
+        me.getId(),
+        updateOf(me, me.getEmail(), me.getFirstName(), Set.of("ORG_RESPONSIBLE"), null, null));
+
+    assertEquals(Set.of(UserRole.ORG_RESPONSIBLE), me.getRoles());
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () ->
+            service.update(
+                me.getId(),
+                updateOf(
+                    me,
+                    me.getEmail(),
+                    me.getFirstName(),
+                    Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR"),
+                    null,
+                    null)));
+    assertEquals(Set.of(UserRole.ORG_RESPONSIBLE), me.getRoles());
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void aResponsibleStillGivesTheEvaluatorRoleToOtherUsers(boolean linked) {
+    User member = storedWith("VIEWER");
+    if (!linked) {
+      member.setKeycloakId(null);
+    }
+    actAsResponsibleOf(tenant);
+    when(currentUser.currentUserId()).thenReturn(UUID.randomUUID());
+    when(currentUser.currentKeycloakSubject()).thenReturn(Optional.of(UUID.randomUUID()));
+
+    service.update(
+        member.getId(),
+        updateOf(member, member.getEmail(), "Otra", Set.of("INTERNAL_EVALUATOR"), null, null));
+
+    assertEquals(Set.of(UserRole.INTERNAL_EVALUATOR), member.getRoles());
+  }
+
+  @Test
+  void aPlatformAdminCanGiveThemselvesTheEvaluatorRole() {
+    User me = ownAccountWith("PRISMA_ADMIN");
+    when(currentUser.isPrismaAdmin()).thenReturn(true);
+
+    service.update(
+        me.getId(),
+        updateOf(
+            me, me.getEmail(), "Otra", Set.of("PRISMA_ADMIN", "INTERNAL_EVALUATOR"), null, null));
+
+    assertEquals(Set.of(UserRole.PRISMA_ADMIN, UserRole.INTERNAL_EVALUATOR), me.getRoles());
+  }
+
+  // Alta e invitación no son un camino para sumarse el rol: el correo propio ya existe.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"alta", "invitación"})
+  void creatingOrInvitingTheOwnEmailIsRejected(String path) {
+    actAsResponsibleOf(tenant);
+    when(userRepo.existsByEmail("lucia@test.com")).thenReturn(true);
+
+    assertThrows(
+        ConflictException.class,
+        () -> {
+          if ("alta".equals(path)) {
+            service.create(
+                new CreateUserDto(
+                    "lucia@test.com",
+                    "Lucía",
+                    "Fernández",
+                    null,
+                    Set.of("INTERNAL_EVALUATOR"),
+                    "OtraClave1234!",
+                    null));
+          } else {
+            service.invite(new InviteUserDto("lucia@test.com", "Lucía", "Fernández", null));
+          }
+        });
+
+    verify(userRepo, never()).save(any());
+    verifyNoInteractions(keycloakAdmin);
+  }
 }

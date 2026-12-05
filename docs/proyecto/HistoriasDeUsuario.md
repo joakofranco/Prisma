@@ -166,10 +166,14 @@ multi-tenant en cada capa.
 - Independencia del auditor: no puede crear auditores ni dar o quitar el rol `AUDITOR` (tampoco a
   sí mismo), ni cambiar el correo o la contraseña de quien lo tiene, ni habilitarlo, deshabilitarlo
   o eliminarlo; eso es de `PRISMA_ADMIN`.
+- No puede darse a sí mismo el rol "Evaluador Interno". Si ya lo tiene, lo conserva al editar sus
+  datos y puede quitárselo; volver a dárselo es de `PRISMA_ADMIN`. A otros usuarios de su
+  organización sí se lo puede asignar.
 - No puede modificar a ningún usuario que tenga `PRISMA_ADMIN`.
-- La UI oculta el rol "Administrador", deshabilita el rol "Auditor" y el correo y la contraseña de
-  un auditor (con el motivo) y bloquea el selector de organización a la propia, para no invitar a un
-  intento que el backend igual rechaza.
+- La UI oculta el rol "Administrador", deshabilita el rol "Auditor", el rol "Evaluador Interno" en
+  la cuenta propia que no lo tiene y el correo y la contraseña de un auditor (con el motivo) y
+  bloquea el selector de organización a la propia, para no invitar a un intento que el backend igual
+  rechaza.
 - **Implementado en:** `UserService.create/update/delete` (acotamiento vía
   `CurrentUserService.assertOrganizationAccess`), `UsersView.vue`.
 

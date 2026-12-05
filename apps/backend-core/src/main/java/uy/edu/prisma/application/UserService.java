@@ -434,6 +434,7 @@ public class UserService {
     if (!currentUser.isPrismaAdmin()) {
       assertCanManage(user);
       assertRolesAssignableByOrgAdmin(dto.roles());
+      assertEvaluatorRoleNotSelfGranted(user, dto.roles(), actorId);
       assertAuditorRoleUnchanged(user.getRoles(), dto.roles());
       assertAuditorCredentialsUnchanged(user, dto);
       assertAuditorEnabledUnchanged(user, dto);
@@ -740,6 +741,32 @@ public class UserService {
       throw new org.springframework.security.access.AccessDeniedException(
           "No podés asignar el rol de administrador de la plataforma");
     }
+  }
+
+  // Responder la autoevaluación es del evaluador interno: un responsable que pudiera darse ese rol
+  // esquivaría los límites del suyo. Quien no es PRISMA_ADMIN no se lo agrega a su propia cuenta;
+  // conservarlo o quitárselo sigue permitido, igual que dárselo a otros.
+  private void assertEvaluatorRoleNotSelfGranted(User target, Set<String> requested, UUID actorId) {
+    if (!target.getRoles().contains(UserRole.INTERNAL_EVALUATOR)
+        && requested.contains(UserRole.INTERNAL_EVALUATOR.name())
+        && isCallersAccount(target, actorId)) {
+      throw new org.springframework.security.access.AccessDeniedException(
+          "No podés darte el rol de evaluador interno: solo un administrador de la plataforma puede"
+              + " asignártelo");
+    }
+  }
+
+  // Es la cuenta de quien pide si es la ficha que corresponde al correo del token (`actorId`) o la
+  // vinculada a la cuenta de Keycloak del token (`sub`). Lo segundo cubre un token que todavía
+  // lleva un correo anterior, que ya puede ser el de otra ficha. Una ficha sin vincular solo se
+  // reconoce por lo primero.
+  private boolean isCallersAccount(User target, UUID actorId) {
+    return target.getId().equals(actorId)
+        || (target.getKeycloakId() != null
+            && currentUser
+                .currentKeycloakSubject()
+                .filter(target.getKeycloakId()::equals)
+                .isPresent());
   }
 
   // Independencia del auditor: quien no es PRISMA_ADMIN no da ni quita el rol AUDITOR, ni a otros

@@ -75,6 +75,16 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    otros datos, con los límites de organización de siempre. Antes podía darse `AUDITOR` y auditar
    su propia organización, o apropiarse de la cuenta de un auditor. Las asignaciones que ya
    existían no se modifican.
+   **Evaluador interno sobre la cuenta propia:** quien no es `PRISMA_ADMIN` no puede agregarse
+   `INTERNAL_EVALUATOR` (403, `UserService.assertEvaluatorRoleNotSelfGranted`); con ese rol un
+   responsable esquivaría los límites del suyo sobre la autoevaluación. La cuenta propia se reconoce por la
+   ficha del correo del token y también por su cuenta de Keycloak (`sub`), cuando está vinculada.
+   Quien ya tiene el rol lo conserva, edita sus datos con normalidad y puede quitárselo (volver a
+   dárselo ya es de `PRISMA_ADMIN`). `PUT /api/users/{id}` es el único camino que cambia los roles
+   de una cuenta existente: el alta y la invitación con el correo propio responden 409, y
+   `/api/account` no recibe roles. **Riesgo aceptado:** un `ORG_RESPONSIBLE` sigue pudiendo crear o
+   invitar evaluadores, dar ese rol a otros usuarios de su organización y restablecerles la
+   contraseña, por lo que puede actuar a través de otra cuenta.
    **Responsable y auditor no se combinan:** nadie puede asignar ambos roles a un usuario, ni al
    darlo de alta ni al editarlo, tampoco junto con `PRISMA_ADMIN` (409,
    `UserService.assertResponsibleAuditorNotIntroduced`; la invitación solo crea evaluadores). Las

@@ -426,6 +426,13 @@
             Solo un administrador de la plataforma puede dar o quitar el rol de auditor.
           </p>
           <p
+            v-if="ownEvaluatorRoleHint"
+            class="mt-2 text-xs text-slate-500 dark:text-slate-400"
+            data-testid="own-evaluator-role-hint"
+          >
+            {{ ownEvaluatorRoleHint }}
+          </p>
+          <p
             v-if="roleCombinationHint"
             class="mt-2 text-xs text-slate-500 dark:text-slate-400"
             data-testid="role-combination-hint"
@@ -738,8 +745,25 @@
       : undefined;
   });
 
+  // Quien no es PRISMA_ADMIN no se da a sí mismo el rol de evaluador interno (mismo criterio que
+  // UserService.assertEvaluatorRoleNotSelfGranted). Si su ficha ya lo tiene, el casillero queda
+  // libre: puede conservarlo o quitárselo.
+  const managesOwnEvaluatorRole = computed(
+    () => !isPlatformAdmin.value && isEditingOwnAccount.value,
+  );
+  const ownEvaluatorRoleLocked = computed(
+    () => managesOwnEvaluatorRole.value && !originalRoles.value.includes('INTERNAL_EVALUATOR'),
+  );
+  const ownEvaluatorRoleHint = computed(() => {
+    if (!managesOwnEvaluatorRole.value) return undefined;
+    return ownEvaluatorRoleLocked.value
+      ? 'No podés darte el rol de evaluador interno: solo un administrador de la plataforma puede asignártelo.'
+      : 'Si te quitás el rol de evaluador interno y guardás, solo un administrador de la plataforma puede volver a dártelo.';
+  });
+
   function isRoleLocked(roleValue: string): boolean {
     if (roleValue === 'PRISMA_ADMIN') return isEditingSystemAccount.value;
+    if (roleValue === 'INTERNAL_EVALUATOR' && ownEvaluatorRoleLocked.value) return true;
     // Dar o quitar AUDITOR es solo de PRISMA_ADMIN: el casillero queda como esté.
     if (roleValue === 'AUDITOR' && !isPlatformAdmin.value) return true;
     if (introducesRoleCombination(roleValue)) return true;
