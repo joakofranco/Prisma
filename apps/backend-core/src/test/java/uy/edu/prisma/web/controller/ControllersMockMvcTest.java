@@ -702,7 +702,7 @@ class ControllersMockMvcTest {
     UUID evalId = UUID.randomUUID();
     when(evidenceService.upload(eq(evalId), any(), any(), any()))
         .thenReturn(
-            new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN", false));
+            new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN", false, null));
 
     evidence
         .perform(
@@ -1296,7 +1296,8 @@ class ControllersMockMvcTest {
                     "CLEAN",
                     "ERROR",
                     "No se pudo indexar",
-                    false)));
+                    false,
+                    null)));
 
     evidence
         .perform(get("/api/evidence/evaluation/{e}", evalId))

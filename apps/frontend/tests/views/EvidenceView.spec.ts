@@ -632,6 +632,22 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(notification.success).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['ENCRYPTED', 'cifrado o protegido', 'sin contraseña'],
+    ['UNREADABLE', 'comprimido que no puede abrir', 'Deflate'],
+  ])('al subir algo no analizable (%s) aconseja según el motivo', async (cause, why, fix) => {
+    evidenceService.upload.mockResolvedValue({
+      data: { scanStatus: 'QUARANTINED', notAnalyzable: true, notAnalyzableCause: cause },
+    });
+    await openUploadWithFile();
+    confirmButton().click();
+    await flushPromises();
+
+    expect(notification.warning).toHaveBeenCalledWith(expect.stringContaining(why));
+    expect(notification.warning).toHaveBeenCalledWith(expect.stringContaining(fix));
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.stringContaining('más chico'));
+  });
+
   it('una subida normal sigue avisando que salió bien', async () => {
     evidenceService.upload.mockResolvedValue({ data: { scanStatus: 'CLEAN' } });
     await openUploadWithFile();
@@ -1227,6 +1243,26 @@ describe('EvidenceView: una evidencia en varios controles', () => {
     await openModal();
     expect(all('link-blocked')[0].textContent).toContain('supera los límites');
     expect((all('link-control')[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('con contenido cifrado no aconseja achicar el archivo', async () => {
+    await mountWith([
+      {
+        ...shared,
+        controls: [first],
+        scanStatus: 'QUARANTINED',
+        notAnalyzable: true,
+        notAnalyzableCause: 'ENCRYPTED',
+        indexError: 'En cuarentena: tiene contenido cifrado o protegido: PDF',
+      },
+    ]);
+
+    const message = document.body.querySelector('[data-test="quarantine-not-analyzable"]')!;
+    expect(message.textContent).toContain('contenido cifrado o protegido');
+    expect(message.textContent).toContain('sin contraseña');
+    expect(message.textContent).not.toContain('más chico');
+    await openModal();
+    expect(all('link-blocked')[0].textContent).toContain('cifrado o protegido');
   });
 
   it('una rechazada por el antivirus tampoco se puede vincular', async () => {

@@ -57,6 +57,37 @@ docker exec -i prisma-clamav clamdscan --no-summary - < archivo
 reemplazarlo por uno más chico. Cualquier otro `FOUND`: tratarlo como incidente. No cambiar `scan_status` a
 mano.
 
+## Despliegue de la alerta de contenido cifrado del antivirus
+
+Sin la alerta, clamd contestaba `OK` ante un ZIP, 7z o PDF cifrado que no podía abrir, y PRISMA lo marcaba
+`CLEAN`. `docker-compose.yml` y `docker-stack.yml` activan `AlertEncrypted`, y `backend-core` revisa además lo
+que clamd no abre ni avisa (LZMA y otros métodos, Office con contraseña dentro de un ZIP). No hay migración.
+
+- **El mismo orden que con la alerta de límites:** `backend-core` primero o junto con `clamav`; nunca `clamav`
+  solo. Un `backend-core` anterior (incluido el que ya conoce la alerta de límites) toma
+  `Heuristics.Encrypted.*` como malware: rechaza la subida y, en el reanálisis, **borra el archivo**.
+- **Vuelta atrás:** si `backend-core` vuelve atrás, quitar `CLAMD_CONF_AlertEncrypted` y recrear `clamav` en el
+  momento.
+- **Hay que recrear `clamav`.** Si no se recrea, los PDF, 7z y RAR cifrados siguen figurando como limpios y la
+  aplicación no lo detecta.
+- Con un clamd externo, agregar `AlertEncrypted yes` a su `clamd.conf`.
+- Un PDF protegido que antes entraba limpio ahora queda en cuarentena: avisar a los usuarios.
+
+Comprobarlo después de cada despliegue (en Swarm, reemplazar `prisma-clamav` por el contenedor del servicio):
+
+```bash
+docker exec prisma-clamav grep -E '^AlertEncrypted' /etc/clamav/clamd.conf
+# ZIP inofensivo marcado como cifrado. Tiene que responder «stream: Heuristics.Encrypted.Zip FOUND».
+docker exec prisma-clamav sh -c 'echo UEsDBBQAAQAAALRchV1DHnFGBgAAAAYAAAAFAAAAYS50eHRwcnVlYmFQSwECFAAUAAEAAAC0XIVdQx5xRgYAAAAGAAAABQAAAAAAAAAAAAAAgAEAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKQAAAAAA | base64 -d | clamdscan --no-summary -'
+```
+
+**Evidencias ya marcadas como limpias:** el despliegue no las vuelve a analizar. Los candidatos son los de la
+consulta de la sección anterior y se revisan igual, con `clamdscan` y la configuración nueva. `clamdscan` no
+avisa por los métodos de compresión que no abre ni por un Office con contraseña dentro de un ZIP: en los `.zip`,
+mirar además el listado (`7z l -slt archivo`: `Method` distinto de `Store`, `Deflate`, `Deflate64` o `BZip2`,
+y los comprimidos o documentos que lleve adentro). No cambiar `scan_status` a mano ni poner en cuarentena en
+bloque.
+
 ## Despliegue de «una evidencia en varios controles» (migración V50)
 
 - `backend-core` y `backend-ai` se despliegan **juntos**: cambió el contrato de `/api/v1/evidence/citations`
@@ -460,6 +491,8 @@ que no está sujeto a esta política.
 | `ClamAV no pudo analizar la evidencia …: Read timed out` | el análisis tarda más que `CLAMAV_TIMEOUT` (60 s) | subir `CLAMAV_TIMEOUT` (pocos minutos como máximo) y recrear `backend-core` |
 | `ClamAV no pudo analizar la evidencia …` con `size limit exceeded`, o `Broken pipe` / `Connection reset` | el archivo supera `CLAMD_CONF_StreamMaxLength` (105M) | subir ese límite (y `EVIDENCE_MAX_SIZE` si corresponde), o eliminar la evidencia y subir un archivo más chico |
 | `ClamAV no puede analizar entera la evidencia …: Heuristics.Limits.Exceeded.<límite>` | el archivo, descomprimido, supera un límite de clamd; no es una detección | lo normal: eliminar la evidencia y subir uno más chico o dividido. Si el archivo es legítimo y hay que admitirlo, subir ese límite (`CLAMD_CONF_<límite>`, con `MaxFileSize` siempre por encima de `MaxScanSize`) y recrear `clamav`; luego reiniciar `backend-core`, porque si no el próximo intento puede demorar hasta 1 día. `MaxScanTime` puede deberse a carga del servidor y se reintenta solo |
+| `ClamAV no puede analizar entera la evidencia …: Heuristics.Encrypted.<formato>` o `PRISMA.Encrypted.*` | contenido cifrado o protegido; no es una detección | eliminar la evidencia y subir una copia sin contraseña ni protección. No se libera sola |
+| `ClamAV no puede analizar entera la evidencia …: PRISMA.Unreadable.*` o `PRISMA.Limits.*` | un ZIP anidado dañado, un método de compresión no admitido (LZMA y otros), o demasiados niveles o entradas | eliminar la evidencia, volver a comprimir con Deflate (el método estándar) y subirla |
 | `… no se puede reanalizar: No existe el objeto …` | el archivo falta en el almacenamiento | restaurarlo desde el respaldo; si no se puede, eliminar la evidencia y volver a subirla |
 
 Listado (solo lectura):
@@ -469,7 +502,7 @@ SELECT id, evaluation_id, file_name, file_size, storage_key, uploaded_at
 FROM prisma.evidence WHERE scan_status = 'QUARANTINED' ORDER BY uploaded_at;
 ```
 
-Las que superan los límites se reconocen por `index_error` (`En cuarentena: el antivirus no puede analizar el
+Las no analizables (límites, cifrado o comprimido que no se abre) se reconocen por `index_error` (`En cuarentena: el antivirus no puede analizar el
 archivo entero …`) y las cuenta `prisma_evidence_quarantine_not_analyzable`. Siguen contando en
 `prisma_evidence_quarantine_oldest_age_seconds` hasta que se eliminen.
 

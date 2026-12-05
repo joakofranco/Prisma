@@ -357,6 +357,9 @@ export interface EvidenceRules {
   maxSizeBytes: number;
 }
 
+/** Por qué el antivirus no puede revisar entera una evidencia. */
+export type NotAnalyzableCause = 'LIMITS' | 'ENCRYPTED' | 'UNREADABLE';
+
 /** Control al que está vinculada una evidencia. */
 export interface EvidenceControl {
   id: string;
@@ -381,8 +384,10 @@ export interface Evidence {
   aiIndexed: boolean;
   /** Resultado del antivirus (RNF-09): CLEAN, QUARANTINED (a la espera del análisis) o INFECTED. */
   scanStatus?: 'CLEAN' | 'QUARANTINED' | 'INFECTED';
-  /** En cuarentena porque supera los límites del antivirus; `indexError` dice cuál. */
+  /** En cuarentena porque el antivirus no puede revisarla entera; `indexError` dice por qué. */
   notAnalyzable?: boolean;
+  /** Tipo del motivo cuando `notAnalyzable`. */
+  notAnalyzableCause?: NotAnalyzableCause | null;
   /** Estado de la indexación para el asistente de IA (C7). */
   indexStatus?: IndexStatus;
   /** Por qué falló o por qué no se indexa (para mostrarlo). */

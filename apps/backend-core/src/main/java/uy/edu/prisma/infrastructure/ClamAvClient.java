@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import uy.edu.prisma.config.ClamAvConfig.ClamAvProperties;
+import uy.edu.prisma.domain.entity.Evidence;
 
 @Component
 public class ClamAvClient {
@@ -27,6 +28,9 @@ public class ClamAvClient {
   // el sufijo «.UNOFFICIAL».
   private static final Pattern LIMITS_EXCEEDED =
       Pattern.compile("Heuristics\\.Limits\\.Exceeded\\.[A-Za-z0-9]+");
+  // Alerta de AlertEncrypted: contenido cifrado o protegido (Zip, 7Zip, RAR, PDF), que clamd no
+  // puede revisar. También la llama FOUND y se compara entera por lo mismo.
+  private static final Pattern ENCRYPTED = Pattern.compile("Heuristics\\.Encrypted\\.[A-Za-z0-9]+");
 
   public enum Status {
     CLEAN,
@@ -45,10 +49,23 @@ public class ClamAvClient {
       return new ScanResult(Status.INFECTED, signature, null);
     }
 
-    /** {@code signature} es la alerta de límites; {@code detail}, el límite superado. */
-    static ScanResult notAnalyzable(String signature) {
+    /**
+     * {@code signature} es la alerta (de clamd o propia, con el prefijo {@code PRISMA.}); {@code
+     * detail}, su última parte: el límite superado, el formato cifrado o lo que no se puede abrir.
+     */
+    public static ScanResult notAnalyzable(String signature) {
       return new ScanResult(
           Status.NOT_ANALYZABLE, signature, signature.substring(signature.lastIndexOf('.') + 1));
+    }
+
+    /** Por qué no se pudo revisar entero. Solo tiene sentido con {@link Status#NOT_ANALYZABLE}. */
+    public Evidence.NotAnalyzableCause cause() {
+      if (signature.contains(".Limits.")) {
+        return Evidence.NotAnalyzableCause.LIMITS;
+      }
+      return signature.contains(".Encrypted.")
+          ? Evidence.NotAnalyzableCause.ENCRYPTED
+          : Evidence.NotAnalyzableCause.UNREADABLE;
     }
 
     static ScanResult error(String detail) {
@@ -113,7 +130,7 @@ public class ClamAvClient {
       String body = reply.substring(0, reply.length() - "FOUND".length()).strip();
       int colon = body.indexOf(':');
       String signature = colon >= 0 ? body.substring(colon + 1).strip() : body;
-      return LIMITS_EXCEEDED.matcher(signature).matches()
+      return LIMITS_EXCEEDED.matcher(signature).matches() || ENCRYPTED.matcher(signature).matches()
           ? ScanResult.notAnalyzable(signature)
           : ScanResult.infected(signature);
     }

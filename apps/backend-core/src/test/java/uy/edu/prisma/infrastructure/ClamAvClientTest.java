@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import uy.edu.prisma.config.ClamAvConfig.ClamAvProperties;
+import uy.edu.prisma.domain.entity.Evidence;
 
 class ClamAvClientTest {
 
@@ -116,7 +117,7 @@ class ClamAvClientTest {
   @ValueSource(
       strings = {
         "Eicar-Test-Signature",
-        "Heuristics.Encrypted.Zip",
+        "heuristics.encrypted.zip",
         "Heuristics.Broken.Executable",
         "Heuristics.Limits.Exceeded.MaxScanSize.UNOFFICIAL",
         "Win.Trojan.Heuristics.Limits.Exceeded.MaxScanSize",
@@ -130,6 +131,53 @@ class ClamAvClientTest {
 
     assertEquals(ClamAvClient.Status.INFECTED, result.status());
     assertEquals(signature, result.signature());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Zip", "7Zip", "RAR", "PDF"})
+  void anEncryptedContentAlertMeansTheFileCouldNotBeAnalyzed(String format) throws Exception {
+    ClamAvClient client = startFakeClamd("stream: Heuristics.Encrypted." + format + " FOUND");
+
+    ClamAvClient.ScanResult result = client.scan("x".getBytes(StandardCharsets.UTF_8));
+    serverThread.join();
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, result.status());
+    assertEquals(format, result.detail());
+    assertEquals(Evidence.NotAnalyzableCause.ENCRYPTED, result.cause());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Heuristics.Encrypted.PDF.UNOFFICIAL",
+        "Win.Trojan.Heuristics.Encrypted.Zip",
+        "Heuristics.EncryptedX.Zip",
+        "Heuristics.Encrypted.Zip-Dropper"
+      })
+  void aSignatureThatOnlyLooksLikeTheEncryptedAlertIsAnInfection(String signature)
+      throws Exception {
+    ClamAvClient client = startFakeClamd("stream: " + signature + " FOUND");
+
+    ClamAvClient.ScanResult result = client.scan("x".getBytes(StandardCharsets.UTF_8));
+    serverThread.join();
+
+    assertEquals(ClamAvClient.Status.INFECTED, result.status());
+  }
+
+  @Test
+  void eachNotAnalyzableSignatureHasItsCause() {
+    assertEquals(
+        Evidence.NotAnalyzableCause.LIMITS,
+        ClamAvClient.ScanResult.notAnalyzable("Heuristics.Limits.Exceeded.MaxFiles").cause());
+    assertEquals(
+        Evidence.NotAnalyzableCause.LIMITS,
+        ClamAvClient.ScanResult.notAnalyzable("PRISMA.Limits.ZipDepth").cause());
+    assertEquals(
+        Evidence.NotAnalyzableCause.ENCRYPTED,
+        ClamAvClient.ScanResult.notAnalyzable("PRISMA.Encrypted.Office").cause());
+    assertEquals(
+        Evidence.NotAnalyzableCause.UNREADABLE,
+        ClamAvClient.ScanResult.notAnalyzable("PRISMA.Unreadable.ZipMethod14").cause());
   }
 
   @Test
