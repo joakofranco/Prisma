@@ -319,7 +319,8 @@ export interface EvaluationResponse {
   evaluationId: string;
   controlId: string;
   /** ¿Se cumple este control puntual? Cada control es un ítem de checklist, no una
-   * autoevaluación 1-5 -- ver MaturityLevel. */
+   * autoevaluación de madurez: el nivel (0 a 4) se calcula por subcategoría -- ver
+   * MaturityResult.currentLevel. */
   compliant: boolean;
   observations?: string;
   respondedBy: string;
