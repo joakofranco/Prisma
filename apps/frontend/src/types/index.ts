@@ -295,6 +295,10 @@ export interface CommunityProfileSummary {
   description?: string;
   catalogVersion: string;
   controlCount: number;
+  /** Lo usa una evaluación aprobada: solo se puede editar la descripción. */
+  locked: boolean;
+  /** Lo usa alguna evaluación: no se le puede cambiar la versión de catálogo. */
+  inUse: boolean;
 }
 
 export interface CommunityProfile {
@@ -304,6 +308,8 @@ export interface CommunityProfile {
   catalogVersion: string;
   controlIds: string[];
   createdAt: string;
+  locked: boolean;
+  inUse: boolean;
 }
 
 /** Comentario del evaluador sobre una subcategoría completa (RF-EVA-06). */

@@ -183,9 +183,10 @@ public class EvaluationService {
     String catalogVersion = dto.catalogVersion() != null ? dto.catalogVersion() : "5.0";
     CommunityProfile profile = null;
     if (dto.communityProfileId() != null) {
+      // Con bloqueo: la versión que se valida no puede cambiar antes de guardar la evaluación.
       profile =
           profileRepo
-              .findById(dto.communityProfileId())
+              .findByIdForUse(dto.communityProfileId())
               .orElseThrow(
                   () ->
                       new ResourceNotFoundException(
@@ -238,7 +239,7 @@ public class EvaluationService {
     if (profileId != null) {
       profile =
           profileRepo
-              .findById(profileId)
+              .findByIdForUse(profileId)
               .orElseThrow(() -> new ResourceNotFoundException("Perfil comunitario", profileId));
       if (!profile.getCatalogVersion().equals(eval.getCatalogVersion())) {
         throw new InvalidRequestException(
@@ -297,6 +298,12 @@ public class EvaluationService {
           "No se puede pasar de " + current + " a " + target + ": transición no permitida");
     }
     assertRoleCanTransitionTo(target);
+    if (target == Evaluation.Status.APPROVED && eval.getCommunityProfile() != null) {
+      // Desde la aprobación el perfil queda bloqueado (ver CommunityProfileService): se espera a un
+      // cambio en curso del perfil, y los que lleguen después esperan a que esta aprobación
+      // termine.
+      profileRepo.findByIdForUse(eval.getCommunityProfile().getId());
+    }
     eval.setStatus(target);
     if (target == Evaluation.Status.APPROVED) {
       sealApproval(eval);

@@ -114,11 +114,25 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 
 | Método | Path | Rol | Notas |
 |---|---|---|---|
-| GET | `/` | cualquiera autenticado | catálogo de referencia compartido, no por tenant |
-| GET | `/{id}` | cualquiera autenticado | incluye `controlIds` (el resumen de la lista no) |
+| GET | `/` | cualquiera autenticado | catálogo de referencia compartido, no por tenant. Cada perfil trae `locked` e `inUse` |
+| GET | `/{id}` | cualquiera autenticado | incluye `controlIds` (el resumen de la lista no), `locked` e `inUse` |
 | POST | `/` | `PRISMA_ADMIN` | `controlIds` no puede ser vacío |
-| PUT | `/{id}` | `PRISMA_ADMIN` | — |
-| DELETE | `/{id}` | `PRISMA_ADMIN` | — |
+| PUT | `/{id}` | `PRISMA_ADMIN` | si lo usa alguna evaluación (`inUse`), `catalogVersion` debe venir igual; con el perfil bloqueado solo admite cambiar `description`: `name`, `catalogVersion` y `controlIds` deben venir iguales (409 si no) |
+| DELETE | `/{id}` | `PRISMA_ADMIN` | 409 si está bloqueado; 400 si lo usa cualquier otra evaluación |
+
+**Versión de catálogo de un perfil en uso (`inUse`).** Con cualquier evaluación que lo use, en el estado que sea,
+cambiar `catalogVersion` se rechaza (409, en `details.catalogVersion`): la evaluación conserva su versión y quedaría con
+un perfil de otra. Para otra versión se crea un perfil nuevo. Crear una evaluación con el perfil o asignárselo se
+serializa con la edición. Los desajustes que ya existieran en la base no se corrigen solos.
+
+**Perfil bloqueado (`locked`).** Lo está el perfil que usa al menos una evaluación `APPROVED`, o `ARCHIVED` después de
+haber sido aprobada (el mismo criterio que habilita el reporte final). El objetivo y la brecha se calculan al leer (ver
+«Nivel objetivo y brecha»), así que cambiar sus controles o su nombre cambiaría los reportes de esa evaluación. Una
+evaluación aprobada solo puede pasar a `ARCHIVED` y no admite cambio de perfil, por lo que el bloqueo no se levanta
+desde la aplicación. Para modificarlo se crea otro perfil (en la pantalla, «Nuevo Perfil» y «Partir de un perfil
+existente»). El bloqueo alcanza también a las evaluaciones sin aprobar que usan ese perfil: siguen igual, pero ya no se
+les puede cambiar su definición. La aprobación y la edición o el borrado del perfil se serializan con un bloqueo de
+fila. La regla es de la aplicación: no la imponen restricciones de la base ante SQL ejecutado a mano o migraciones.
 
 ## Evaluaciones — `/api/evaluations`
 

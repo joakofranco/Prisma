@@ -136,6 +136,9 @@ graph LR
 - **Endpoints:** `GET/POST/PUT/DELETE /api/community-profiles`.
 - **Descripción:** subconjunto curado de controles del catálogo (p.ej. "Básico", "Estándar",
   "Avanzado") para acotar una evaluación a lo relevante de un sector, en vez del catálogo completo.
+- **Restricción:** un perfil usado por una evaluación aprobada no admite cambios de nombre, versión ni
+  controles, y no se elimina; para modificarlo se crea otro a partir de él. Un perfil usado por
+  cualquier evaluación no cambia de versión de catálogo.
 
 ### UC4 — Administrar catálogo MCU
 - **Actor:** `PRISMA_ADMIN`.

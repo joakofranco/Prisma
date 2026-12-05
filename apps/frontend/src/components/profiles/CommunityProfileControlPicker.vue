@@ -27,35 +27,37 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-xs">
-      <button
-        type="button"
-        class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
-        @click="selectVisible"
-      >
-        Seleccionar visibles ({{ visibleControls.length }})
-      </button>
-      <button
-        type="button"
-        class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
-        @click="clearVisible"
-      >
-        Limpiar visibles
-      </button>
-      <span class="mx-1 text-slate-300 dark:text-slate-600">|</span>
-      <button
-        type="button"
-        class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
-        @click="selectAll"
-      >
-        Seleccionar todo ({{ controls.length }})
-      </button>
-      <button
-        type="button"
-        class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
-        @click="clearAll"
-      >
-        Limpiar todo
-      </button>
+      <template v-if="!readonly">
+        <button
+          type="button"
+          class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
+          @click="selectVisible"
+        >
+          Seleccionar visibles ({{ visibleControls.length }})
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
+          @click="clearVisible"
+        >
+          Limpiar visibles
+        </button>
+        <span class="mx-1 text-slate-300 dark:text-slate-600">|</span>
+        <button
+          type="button"
+          class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
+          @click="selectAll"
+        >
+          Seleccionar todo ({{ controls.length }})
+        </button>
+        <button
+          type="button"
+          class="px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600"
+          @click="clearAll"
+        >
+          Limpiar todo
+        </button>
+      </template>
       <span class="ml-auto font-medium text-slate-700 dark:text-slate-200">
         {{ selectedSet.size }} seleccionados
       </span>
@@ -84,6 +86,7 @@
             :aria-label="`Seleccionar todos los controles de ${grp.domain}`"
             class="rounded border-slate-300 text-blue-600 dark:text-blue-400 dark:border-slate-600"
             :checked="grp.selectedCount > 0 && grp.selectedCount === grp.controls.length"
+            :disabled="readonly"
             :indeterminate.prop="grp.selectedCount > 0 && grp.selectedCount < grp.controls.length"
             @change="toggleDomain(grp)"
           />
@@ -108,12 +111,14 @@
           <label
             v-for="c in grp.controls"
             :key="c.id"
-            class="flex items-start gap-2 py-0.5 cursor-pointer"
+            class="flex items-start gap-2 py-0.5"
+            :class="readonly ? '' : 'cursor-pointer'"
           >
             <input
               type="checkbox"
               class="mt-0.5 rounded border-slate-300 dark:border-slate-500 text-blue-600 focus:ring-blue-500 dark:text-blue-400"
               :checked="selectedSet.has(c.id)"
+              :disabled="readonly"
               @change="toggleControl(c.id)"
             />
             <span class="text-xs text-slate-600 dark:text-slate-300">
@@ -140,6 +145,8 @@
     controls: CatalogControlFlat[];
     modelValue: string[];
     loading?: boolean;
+    /** Solo consulta: se puede buscar y desplegar, no cambiar la selección. */
+    readonly?: boolean;
   }>();
 
   const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>();
