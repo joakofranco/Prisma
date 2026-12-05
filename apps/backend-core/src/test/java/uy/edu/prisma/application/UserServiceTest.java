@@ -2418,12 +2418,11 @@ class UserServiceTest {
 
   // ---- Quien no es PRISMA_ADMIN no se da a sí mismo el rol de evaluador interno ----
 
-  /** La cuenta de quien actúa: la ficha del correo del token y la cuenta de Keycloak del token. */
+  /** La cuenta de quien actúa: la ficha en la que se resuelve su token. */
   private User ownAccountWith(String roles) {
     User me = storedWith(roles);
     actAsResponsibleOf(tenant);
     when(currentUser.currentUserId()).thenReturn(me.getId());
-    when(currentUser.currentKeycloakSubject()).thenReturn(Optional.of(me.getKeycloakId()));
     return me;
   }
 
@@ -2453,8 +2452,9 @@ class UserServiceTest {
     assertSelfGrantRejected(me, updateOf(me, email, "Otra", roles, password, null));
   }
 
-  // Cuenta anterior sin vincular a Keycloak: se la reconoce por la ficha del correo del token, y el
-  // rechazo llega antes de que la contraseña le cree una cuenta de acceso con el rol.
+  // Cuenta anterior sin vincular a Keycloak: el rechazo llega antes de que la contraseña le cree
+  // una
+  // cuenta de acceso con el rol.
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.NullSource
   @org.junit.jupiter.params.provider.ValueSource(strings = "OtraClave1234!")
@@ -2470,26 +2470,6 @@ class UserServiceTest {
             "Otra",
             Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR"),
             password,
-            null));
-  }
-
-  // Token emitido antes de cambiar el correo propio, que ahora tiene otra ficha: por el correo la
-  // cuenta propia pasa por ajena, y la delata la cuenta de Keycloak.
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.NullSource
-  @org.junit.jupiter.params.provider.ValueSource(strings = "b0000000-0000-0000-0000-0000000000ff")
-  void theOwnAccountIsAlsoRecognisedByTheTokenSubject(UUID resolvedByEmail) {
-    User me = ownAccountWith("ORG_RESPONSIBLE");
-    when(currentUser.currentUserId()).thenReturn(resolvedByEmail);
-
-    assertSelfGrantRejected(
-        me,
-        updateOf(
-            me,
-            me.getEmail(),
-            "Otra",
-            Set.of("ORG_RESPONSIBLE", "INTERNAL_EVALUATOR"),
-            null,
             null));
   }
 
@@ -2542,7 +2522,6 @@ class UserServiceTest {
     }
     actAsResponsibleOf(tenant);
     when(currentUser.currentUserId()).thenReturn(UUID.randomUUID());
-    when(currentUser.currentKeycloakSubject()).thenReturn(Optional.of(UUID.randomUUID()));
 
     service.update(
         member.getId(),

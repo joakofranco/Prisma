@@ -96,5 +96,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
   Optional<User> findByEmail(String email);
 
+  // Lista y no Optional: la columna no tiene restricción de unicidad (ver CurrentUserService).
+  List<User> findByKeycloakId(UUID keycloakId);
+
   boolean existsByEmail(String email);
 }

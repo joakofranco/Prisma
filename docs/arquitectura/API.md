@@ -21,6 +21,10 @@ Keycloak: `Authorization: Bearer <token>`. El token se obtiene vía el flujo nor
 (la SPA usa `keycloak-js` con PKCE); para probar por API directo, ver el flujo ROPC documentado en
 [`Testing.md`](../desarrollo/Testing.md#obtener-un-token-para-probar-la-api-a-mano).
 
+La ficha de usuario de la sesión es la vinculada a la cuenta de Keycloak del token (`sub`); el correo
+solo vale, si viene verificado, para una ficha todavía sin vincular
+([detalle](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
+
 Los endpoints de `backend-ai` (`/api/v1/rag/*`, `/api/v1/evidence/*`) no los llama la SPA — sólo
 `backend-core`, autenticado con el header interno `X-Internal-Api-Key` (`AI_INTERNAL_API_KEY`).
 Llamarlos sin ese header da `401`.

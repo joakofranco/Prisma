@@ -278,13 +278,13 @@ mfa-reset-requires-otp: ## Hacer que «¿Olvidaste tu contraseña?» pida el OTP
 	./scripts/keycloak/enable-mfa.sh --require-otp-on-reset
 
 # ---------- KEYCLOAK: POLÍTICA DE AUTENTICACIÓN (recuperación y bloqueo) ----------
-auth-policy: ## Aplicar en Keycloak la política de autenticación: enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, tema de login y SMTP si está en .env. Idempotente
+auth-policy: ## Aplicar en Keycloak la política de autenticación: enlace de recuperación de 30 min, bloqueo de 15 min tras 10 intentos fallidos, correo y usuario editables solo por administradores, tema de login y SMTP si está en .env. Idempotente
 #> RESET_LINK_LIFESPAN_SECONDS=1800  vigencia del enlace de recuperación
 #> LOCKOUT_FAILURES=10  LOCKOUT_WINDOW_SECONDS=900  LOCKOUT_DURATION_SECONDS=900  intentos, ventana y duración del bloqueo
 #> En .env: SMTP_HOST, SMTP_PORT, SMTP_FROM, SMTP_USER, SMTP_PASSWORD, SMTP_STARTTLS, SMTP_SSL (sin SMTP_HOST no toca el correo)
 	./scripts/keycloak/apply-auth-policy.sh
 
-auth-policy-status: ## Mostrar la vigencia del enlace de recuperación y los parámetros de bloqueo vigentes en Keycloak, comparados con los esperados
+auth-policy-status: ## Mostrar la vigencia del enlace de recuperación, los parámetros de bloqueo y quién edita correo y usuario en Keycloak, comparados con los esperados
 	./scripts/keycloak/apply-auth-policy.sh --status
 
 # ---------- TLS / CERTIFICADOS ----------

@@ -88,6 +88,7 @@ class AuditConflictOfInterestTest {
         Jwt.withTokenValue("t")
             .header("alg", "none")
             .claim("email", actor.getEmail())
+            .claim("email_verified", true)
             .issuedAt(Instant.now())
             .expiresAt(Instant.now().plusSeconds(60))
             .build();

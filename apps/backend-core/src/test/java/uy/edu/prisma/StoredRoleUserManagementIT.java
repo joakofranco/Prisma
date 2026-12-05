@@ -71,7 +71,7 @@ class StoredRoleUserManagementIT {
 
   private UUID organization;
 
-  private record Account(UUID id, String email) {}
+  private record Account(UUID id, String email, UUID keycloakId) {}
 
   @BeforeEach
   void setUp() {
@@ -93,13 +93,14 @@ class StoredRoleUserManagementIT {
   private Account account(boolean enabled, boolean member, String... roles) {
     UUID id = UUID.randomUUID();
     String email = "u" + id + "@prisma.test";
+    UUID keycloakId = UUID.randomUUID();
     jdbc.update(
         "INSERT INTO prisma.users (id, email, first_name, last_name, enabled, keycloak_id,"
             + " invited_at) VALUES (?, ?, 'Ana', 'Perez', ?, ?, now())",
         id,
         email,
         enabled,
-        UUID.randomUUID());
+        keycloakId);
     for (String role : roles) {
       jdbc.update("INSERT INTO prisma.user_roles (user_id, role) VALUES (?, ?)", id, role);
     }
@@ -109,7 +110,7 @@ class StoredRoleUserManagementIT {
           id,
           organization);
     }
-    return new Account(id, email);
+    return new Account(id, email, keycloakId);
   }
 
   private String userJson(String email, String roles, Boolean enabled) {
@@ -128,13 +129,17 @@ class StoredRoleUserManagementIT {
         + "}";
   }
 
-  private int status(MockHttpServletRequestBuilder request, String email, String tokenRole)
+  private int status(MockHttpServletRequestBuilder request, Account actor, String tokenRole)
       throws Exception {
     return mockMvc
         .perform(
             request.with(
                 jwt()
-                    .jwt(j -> j.claim("email", email))
+                    .jwt(
+                        j ->
+                            j.subject(actor.keycloakId().toString())
+                                .claim("email", actor.email())
+                                .claim("email_verified", true))
                     .authorities(new SimpleGrantedAuthority("ROLE_" + tokenRole))))
         .andReturn()
         .getResponse()
@@ -189,7 +194,7 @@ class StoredRoleUserManagementIT {
     List<Map<String, Object>> before = snapshot();
     clearInvocations(keycloakAdmin);
 
-    assertEquals(403, status(operation(name, actor, target), actor.email(), tokenRole), name);
+    assertEquals(403, status(operation(name, actor, target), actor, tokenRole), name);
 
     assertEquals(before, snapshot());
     assertEquals(0, mockingDetails(keycloakAdmin).getInvocations().size());
@@ -233,7 +238,9 @@ class StoredRoleUserManagementIT {
   @Test
   void aTokenWithoutAStoredRecordCannotManageUsers() throws Exception {
     assertRejected(
-        new Account(UUID.randomUUID(), "nadie@prisma.test"), "PRISMA_ADMIN", "eliminacion");
+        new Account(UUID.randomUUID(), "nadie@prisma.test", UUID.randomUUID()),
+        "PRISMA_ADMIN",
+        "eliminacion");
   }
 
   @ParameterizedTest
@@ -242,7 +249,7 @@ class StoredRoleUserManagementIT {
     Account actor = account(true, true, "ORG_RESPONSIBLE");
     Account target = account(true, true, "VIEWER");
 
-    int result = status(operation(name, actor, target), actor.email(), "ORG_RESPONSIBLE");
+    int result = status(operation(name, actor, target), actor, "ORG_RESPONSIBLE");
 
     assertEquals(name.equals("eliminacion") ? 204 : 200, result);
   }
@@ -253,7 +260,9 @@ class StoredRoleUserManagementIT {
   void anAccountNotYetLinkedStillManagesUsers(String name) throws Exception {
     jdbc.update("UPDATE prisma.users SET keycloak_id = NULL WHERE email = ?", SEED_EMAIL);
 
+    Account seed = new Account(null, SEED_EMAIL, UUID.randomUUID());
+
     // Alta e invitación no usan ni actor ni destino.
-    assertEquals(200, status(operation(name, null, null), SEED_EMAIL, "PRISMA_ADMIN"));
+    assertEquals(200, status(operation(name, null, null), seed, "PRISMA_ADMIN"));
   }
 }

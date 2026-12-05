@@ -205,8 +205,9 @@ Si persiste, reiniciar Docker Desktop antes de reintentar.
 del id de quien hizo el borrado.
 
 **Causa raíz — no es un bug de la bitácora, es la firma de un self-delete:** `AuditLogService`
-resuelve "quién hizo esto" buscando al usuario actual por email **después** de que la operación ya
-corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
+resuelve "quién hizo esto" buscando la ficha de la sesión
+([por su cuenta de Keycloak](#vínculo-entre-fichas-y-cuentas-de-keycloak)) **después** de que la
+operación ya corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
 fue un usuario borrándose **a sí mismo**, esa búsqueda ya no encuentra la fila (se acaba de borrar,
 en la misma transacción) y el actor queda en blanco. Este patrón fue exactamente cómo se detectó
 en la práctica el bug real de "un usuario podía borrarse a sí mismo o borrar al administrador
@@ -402,6 +403,64 @@ Se puede correr dentro del contenedor, con las variables que ya tiene definidas:
 **Para regularizar una cuenta,** un `PRISMA_ADMIN` le quita uno de los dos roles desde
 **Usuarios**; después no se puede volver a sumar. Sus otros datos se pueden editar sin tocar los
 roles. El control es de la aplicación: no asignar la combinación desde la consola de Keycloak.
+
+## Vínculo entre fichas y cuentas de Keycloak
+
+La ficha de quien usa la aplicación es la vinculada a su cuenta de Keycloak (`keycloak_id`). El
+correo solo vale para una ficha sin vincular, habilitada y con el correo verificado en Keycloak (ver
+[`SECURITY.md`](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
+
+**Al actualizar un entorno existente:** desplegar `backend-core` y correr `make auth-policy` (sin ese
+paso las personas siguen pudiendo cambiar su correo en Keycloak). Conviene hacer estas revisiones,
+todas de solo lectura, antes del despliegue.
+
+**En la base** (`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`):
+
+```sql
+-- 1. Una cuenta de Keycloak vinculada a más de una ficha: no va a resolver ninguna.
+SELECT keycloak_id, string_agg(email, ', ') AS fichas
+  FROM prisma.users WHERE keycloak_id IS NOT NULL
+ GROUP BY keycloak_id HAVING count(*) > 1;
+
+-- 2. Fichas sin vincular: se van a vincular en el próximo ingreso con el correo verificado.
+SELECT email, enabled, created_at FROM prisma.users WHERE keycloak_id IS NULL ORDER BY email;
+
+-- 3. Vínculos actuales, para comparar con la lista de cuentas de Keycloak.
+SELECT keycloak_id, email, enabled FROM prisma.users WHERE keycloak_id IS NOT NULL ORDER BY email;
+
+-- 4. Vínculos que se crearon al ingresar (lo esperable es la semilla y altas antiguas).
+SELECT created_at, resource, ip_address FROM audit.audit_logs
+ WHERE action = 'LINK_KEYCLOAK_ACCOUNT' ORDER BY created_at;
+```
+
+**En Keycloak:**
+
+```bash
+KC="docker exec -it prisma-keycloak /opt/keycloak/bin/kcadm.sh"
+# Pide la contraseña del administrador de Keycloak.
+$KC config credentials --server http://localhost:8080/auth --realm master --user <administrador>
+# Cuentas del realm: id, usuario, correo, verificado, habilitado.
+$KC get users -r prisma -q max=1000 --fields id,username,email,emailVerified,enabled --format csv --noquotes
+# Cambios de perfil hechos por las propias personas (Keycloak guarda los eventos 30 días): mirar los
+# que traigan previous_email / updated_email.
+$KC get events -r prisma -q type=UPDATE_PROFILE -q max=1000
+$KC get events -r prisma -q type=UPDATE_EMAIL -q max=1000
+```
+
+**Qué corregir:**
+
+| Caso | Qué pasa | Cómo se regulariza |
+|---|---|---|
+| El `keycloak_id` de una ficha no es el `id` de la cuenta que usa esa persona (p. ej. se recreó la base de Keycloak y no la de PRISMA, o la cuenta se rehízo en la consola) | No puede usar la aplicación | Confirmar de quién es la cuenta y poner `keycloak_id = NULL` en esa ficha: se vincula en el próximo ingreso |
+| Ficha sin vincular cuya cuenta tiene el correo sin verificar | No puede usar la aplicación | Confirmar de quién es la cuenta y marcar «Email verified» en la consola de Keycloak |
+| Una cuenta vinculada a varias fichas | No resuelve ninguna | Dejar el `keycloak_id` solo en la ficha de su dueño y `NULL` en las demás; revisar qué se hizo con ellas en la bitácora |
+| El correo o el usuario de la cuenta no coinciden con los de su ficha | La persona entra a su ficha, pero con otro correo | Averiguar quién lo cambió; guardar la ficha desde **Usuarios** vuelve a copiar a Keycloak el correo de PRISMA |
+
+El `UPDATE` de `keycloak_id` es manual y solo con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET keycloak_id = NULL WHERE email = '<correo de la ficha>';
+```
 
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 

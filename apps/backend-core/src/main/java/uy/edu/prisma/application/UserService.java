@@ -446,9 +446,12 @@ public class UserService {
     assertActorMayManageUsers();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));
-    // Se resuelve antes de modificar nada: la identidad sale del email del JWT, así que si alguien
-    // cambia su propio email acá, después de aplicarlo ya no se la podría encontrar.
+    // Quién pide y con qué alcance se resuelve antes de modificar nada: a una ficha sin vincular se
+    // la reconoce por el correo del token, así que si cambia el propio, después de aplicarlo ya no
+    // se
+    // la encontraría.
     UUID actorId = currentUser.currentUserId();
+    boolean byPlatformAdmin = currentUser.isPrismaAdmin();
     // Mismo criterio que delete(): deshabilitarse a uno mismo deja fuera del sistema en el acto,
     // sin nadie que pueda revertirlo desde la app (ni siquiera volviendo a loguearse); y
     // deshabilitar al administrador global sembrado podría dejar la plataforma sin ningún
@@ -468,7 +471,7 @@ public class UserService {
     // Mismo criterio que create(): un ORG_RESPONSIBLE solo puede editar usuarios cuyas
     // organizaciones sean todas suyas, no puede reubicarlos en otra, y no puede otorgar (ni quitar
     // de sí mismo, aunque no debería tenerlo) el rol global PRISMA_ADMIN.
-    if (!currentUser.isPrismaAdmin()) {
+    if (!byPlatformAdmin) {
       assertCanManage(user);
       assertRolesAssignableByOrgAdmin(dto.roles());
       assertEvaluatorRoleNotSelfGranted(user, dto.roles(), actorId);
@@ -500,7 +503,7 @@ public class UserService {
     // Solo PRISMA_ADMIN cambia las organizaciones de un usuario (un ORG_RESPONSIBLE no puede
     // moverlo ni quitarle las que tiene en otras organizaciones). null = sin cambios; un set vacío
     // = quitarle todas ("sin organización").
-    if (currentUser.isPrismaAdmin() && dto.organizationIds() != null) {
+    if (byPlatformAdmin && dto.organizationIds() != null) {
       Set<Organization> requested = resolveOrganizations(dto.organizationIds());
       // Las que el usuario YA tenía no se vuelven a chequear (puede seguir en una organización que
       // después quedó inactiva); solo se rechaza SUMARLE una inactiva.
@@ -785,24 +788,11 @@ public class UserService {
   private void assertEvaluatorRoleNotSelfGranted(User target, Set<String> requested, UUID actorId) {
     if (!target.getRoles().contains(UserRole.INTERNAL_EVALUATOR)
         && requested.contains(UserRole.INTERNAL_EVALUATOR.name())
-        && isCallersAccount(target, actorId)) {
+        && target.getId().equals(actorId)) {
       throw new org.springframework.security.access.AccessDeniedException(
           "No podés darte el rol de evaluador interno: solo un administrador de la plataforma puede"
               + " asignártelo");
     }
-  }
-
-  // Es la cuenta de quien pide si es la ficha que corresponde al correo del token (`actorId`) o la
-  // vinculada a la cuenta de Keycloak del token (`sub`). Lo segundo cubre un token que todavía
-  // lleva un correo anterior, que ya puede ser el de otra ficha. Una ficha sin vincular solo se
-  // reconoce por lo primero.
-  private boolean isCallersAccount(User target, UUID actorId) {
-    return target.getId().equals(actorId)
-        || (target.getKeycloakId() != null
-            && currentUser
-                .currentKeycloakSubject()
-                .filter(target.getKeycloakId()::equals)
-                .isPresent());
   }
 
   // Independencia del auditor: quien no es PRISMA_ADMIN no da ni quita el rol AUDITOR, ni a otros

@@ -77,8 +77,8 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    existían no se modifican.
    **Evaluador interno sobre la cuenta propia:** quien no es `PRISMA_ADMIN` no puede agregarse
    `INTERNAL_EVALUATOR` (403, `UserService.assertEvaluatorRoleNotSelfGranted`); con ese rol un
-   responsable esquivaría los límites del suyo sobre la autoevaluación. La cuenta propia se reconoce por la
-   ficha del correo del token y también por su cuenta de Keycloak (`sub`), cuando está vinculada.
+   responsable esquivaría los límites del suyo sobre la autoevaluación. La cuenta propia es la ficha
+   en la que se resuelve el token ([identidad de la sesión](#identidad-de-la-sesión-a-quién-corresponde-un-token)).
    Quien ya tiene el rol lo conserva, edita sus datos con normalidad y puede quitárselo (volver a
    dárselo ya es de `PRISMA_ADMIN`). `PUT /api/users/{id}` es el único camino que cambia los roles
    de una cuenta existente: el alta y la invitación con el correo propio responden 409, y
@@ -144,6 +144,42 @@ código) — se documentan con su causa para que un patrón similar se evite en 
     completar el intercambio por un token. Para un despliegue con un dominio fijo conocido de
     antemano (el caso real de producción, no de un ambiente de pruebas con IP variable), lo
     correcto es volver a una lista explícita de hosts en vez de `"*"`.
+
+## Identidad de la sesión (a quién corresponde un token)
+
+**Hallazgo (corregido).** `backend-core` buscaba la ficha de `prisma.users` por el correo del token,
+y el realm dejaba que cada persona cambiara su correo y su nombre de usuario desde la consola de
+cuenta de Keycloak, la API de cuenta o la pantalla «actualizar perfil», sin verificar el correo
+nuevo. Quien pusiera en su cuenta el correo de una ficha que ninguna cuenta de Keycloak tuviera
+(sin cuenta, o con otro correo en Keycloak) pasaba a ser esa ficha: un `ORG_RESPONSIBLE` que tomara
+así la de un administrador podía darse `PRISMA_ADMIN`, y al ingresar la ficha quedaba vinculada a su
+cuenta.
+
+**Regla actual** (`CurrentUserService.userFor`, el único lugar donde se decide):
+
+1. Manda la cuenta de Keycloak: si hay una ficha con ese `keycloak_id` (claim `sub`), es esa, diga
+   lo que diga el correo del token. Si hubiera más de una, no se resuelve ninguna y queda en el log.
+2. El correo solo sirve para llegar a una ficha **sin vincular** (la semilla antes de su primer
+   ingreso, o altas anteriores al vínculo), y únicamente si el token trae `email_verified: true` y la
+   ficha está habilitada. El vínculo se guarda en el primer ingreso (`LINK_KEYCLOAK_ACCOUNT` en la
+   bitácora) y desde ahí no se reemplaza.
+3. Una ficha vinculada a otra cuenta no se alcanza nunca por el correo.
+
+**En Keycloak,** el correo y el nombre de usuario solo los edita un administrador: en el perfil de
+usuario del realm, los permisos de edición de `email` y `username` son `["admin"]`. Está en
+`infra/keycloak/realm-prisma.json` (entornos nuevos) y en los existentes se aplica con
+`make auth-policy`. `editUsernameAllowed` sigue en `true` a propósito: con `false` Keycloak rechaza
+también el cambio de correo que hace PRISMA cuando lo pide un administrador (verificado en 26.7).
+Nombre y apellido siguen siendo editables.
+
+**Sin Keycloak** (decodificador con `JWT_SECRET`, desarrollo y pruebas) rige la misma regla: el
+token tiene que traer en `sub` el `keycloak_id` de la ficha, o corresponder a una ficha sin vincular
+con `email` y `email_verified: true`.
+
+**Al desplegar** conviene [revisar los vínculos](operacion/RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak):
+quien tenga una ficha vinculada a una cuenta que ya no es la suya deja de poder usar la aplicación.
+
+**Alcance:** los permisos del `@PreAuthorize` siguen saliendo de los roles del token.
 
 ## MFA (TOTP) obligatoria por rol
 

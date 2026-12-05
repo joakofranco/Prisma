@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =====================================================================
-# Política de autenticación del realm "prisma": recuperación de contraseña y bloqueo de cuenta
+# Política de autenticación del realm "prisma": recuperación de contraseña, bloqueo de cuenta y
+# correo y usuario de cada cuenta
 # ---------------------------------------------------------------------
 # RF-AUTH-05 (PRI-230) — Vigencia del enlace de "¿Olvidaste tu contraseña?": 30 minutos.
 #   Por defecto Keycloak lo deja en 5 minutos. Se fijan los dos ajustes que pueden aplicar:
@@ -17,6 +18,13 @@
 #   NO se tocan minimumQuickLoginWaitSeconds / quickLoginCheckMilliSeconds (acceso rápido): dos
 #   fallos con menos de 1 s de diferencia bloquean 60 s antes de llegar a los 10 intentos. Se dejó
 #   así a propósito; --status los muestra para tenerlos presentes.
+#
+# Correo y nombre de usuario: solo los cambia un administrador (desde PRISMA o la consola de
+#   administración de Keycloak). La persona los ve pero no los edita desde la consola de cuenta ni
+#   desde «actualizar perfil»: se quita "user" de los permisos de edición de username y email en el
+#   perfil de usuario del realm, sin tocar el resto del perfil. editUsernameAllowed queda en true:
+#   con false Keycloak rechaza también el cambio de correo que hace backend-core a pedido de un
+#   administrador.
 #
 # Ojo con el límite de Nginx (RNF-07): infra/nginx/conf.d/prisma-locations.inc deja pasar 5 POST de
 # login por minuto por IP (burst=2). Los intentos que Nginx rechaza no llegan a Keycloak y no
@@ -87,6 +95,32 @@ json_value() {  # json clave
   printf '%s\n' "$1" | grep -F "\"$2\"" | head -1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[",[:space:]]//g'
 }
 
+# Para recorrer el JSON de `kcadm get users/profile` línea por línea (el host no tiene por qué tener
+# jq): recuerda a qué atributo pertenece cada bloque por su "name".
+AWK_ATTRIBUTE='/"name"[[:space:]]*:/ { name = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", name); sub(/".*/, "", name) }'
+
+# Quiénes pueden editar un atributo del perfil de usuario, p. ej. "admin,user".
+profile_editors() {  # json atributo
+  printf '%s\n' "$1" | awk -v wanted="$2" "$AWK_ATTRIBUTE"'
+    name == wanted && /"edit"[[:space:]]*:/ { sub(/^[^[]*\[/, ""); sub(/\].*/, ""); gsub(/[" ]/, ""); editors = $0 }
+    END { print editors }'
+}
+
+# Deja username y email editables solo por administradores; el resto del perfil queda igual.
+lock_identity() {
+  local profile
+  profile="$(kcadm get users/profile -r "$REALM")"
+  printf '%s\n' "$profile" | awk "$AWK_ATTRIBUTE"'
+    (name == "username" || name == "email") && /"edit"[[:space:]]*:/ { sub(/\[[^]]*\]/, "[ \"admin\" ]") }
+    { print }' |
+    docker exec -i "$KC_CONTAINER" /opt/keycloak/bin/kcadm.sh update users/profile -r "$REALM" -f -
+  profile="$(kcadm get users/profile -r "$REALM")"
+  if [ "$(profile_editors "$profile" email)" != admin ] || [ "$(profile_editors "$profile" username)" != admin ]; then
+    echo "❌ No se pudo restringir la edición del correo y el usuario en el realm '$REALM'." >&2
+    exit 1
+  fi
+}
+
 DRIFT=0
 row() {  # etiqueta clave-actual valor-esperado
   local mark="✅"
@@ -95,7 +129,7 @@ row() {  # etiqueta clave-actual valor-esperado
 }
 
 show_status() {
-  local realm
+  local realm profile
   # Se lee el realm completo: con --fields, kcadm muestra los objetos anidados (attributes) vacíos
   # aunque tengan valores.
   realm="$(kcadm get "realms/$REALM")"
@@ -112,6 +146,11 @@ show_status() {
   row "Espera máxima (s)" "$(json_value "$realm" maxFailureWaitSeconds)" "$LOCKOUT_DURATION"
   # Tema de login con el texto del error que explica el bloqueo (infra/keycloak/themes/prisma/login).
   row "Tema de login (texto del error de bloqueo)" "$(json_value "$realm" loginTheme)" "prisma"
+  profile="$(kcadm get users/profile -r "$REALM")"
+  echo "Correo y usuario de cada cuenta:"
+  row "Quién edita el correo" "$(profile_editors "$profile" email)" "admin"
+  row "Quién edita el nombre de usuario" "$(profile_editors "$profile" username)" "admin"
+  row "Cambio de usuario permitido (a administradores)" "$(json_value "$realm" editUsernameAllowed)" "true"
   echo "Acceso rápido (no se modifica):"
   printf '  ℹ️  minimumQuickLoginWaitSeconds=%s quickLoginCheckMilliSeconds=%s\n' \
     "$(json_value "$realm" minimumQuickLoginWaitSeconds)" "$(json_value "$realm" quickLoginCheckMilliSeconds)"
@@ -129,6 +168,7 @@ apply_policy() {
     -s "waitIncrementSeconds=$LOCKOUT_DURATION" \
     -s "maxFailureWaitSeconds=$LOCKOUT_DURATION" \
     -s loginTheme=prisma \
+    -s editUsernameAllowed=true \
     -s internationalizationEnabled=true \
     -s 'supportedLocales=["es"]' \
     -s defaultLocale=es
@@ -155,7 +195,7 @@ apply_smtp() {
   fi
   kcadm update "realms/$REALM" "${args[@]}"
   local sa
-  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d "")"
+  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d '\r')"
   if [ -n "$sa" ]; then
     kcadm update "users/$sa" -r "$REALM" -s "email=$SMTP_FROM" -s emailVerified=true
   fi
@@ -164,7 +204,7 @@ apply_smtp() {
 
 MODE="${1:-apply}"
 case "$MODE" in
-  apply|--apply)    login; apply_policy; apply_smtp; show_status ;;
+  apply|--apply)    login; lock_identity; apply_policy; apply_smtp; show_status ;;
   --status)         login; show_status ;;
   --check)          login; show_status; if [ "$DRIFT" -ne 0 ]; then echo "❌ La política vigente difiere de la esperada."; exit 1; fi ;;
   -h|--help)        sed -n '2,/^# =====/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' ;;
