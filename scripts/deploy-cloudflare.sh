@@ -186,6 +186,9 @@ if [ "$PROD" = 1 ] || [ "${ENV:-$(valor_env ENV)}" = production ]; then
   trap 'bash scripts/check-agreement.sh || true' EXIT
 fi
 
+# Instalación nueva: sin esta clave Keycloak no importa el realm.
+ENV_FILE="$ENV_FILE" bash scripts/ensure-seed-password.sh
+
 ARCHIVOS=(-f docker-compose.yml)
 [ "$PROD" = 1 ] && ARCHIVOS+=(-f docker-compose.prod.yml)
 ARCHIVOS+=(-f docker-compose.cloudflare.yml)

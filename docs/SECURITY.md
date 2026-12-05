@@ -309,6 +309,54 @@ buscarlo del lado de Keycloak. `LoginFailureAuditSyncService` sondea cada 15s (c
 - El **bloqueo** de la cuenta lo sigue haciendo Keycloak solo (`failureFactor`, ver la tabla de
   arriba) — este mecanismo sólo agrega visibilidad, no reemplaza ni reimplementa el lockout.
 
+## Política de contraseñas (RF-AUTH-02)
+
+| Regla | Regla del realm (`passwordPolicy`) |
+|---|---|
+| 12 caracteres como mínimo | `length(12)` |
+| Con mayúscula, minúscula, número y símbolo | `upperCase(1)`, `lowerCase(1)`, `digits(1)`, `specialChars(1)` |
+| Distinta del usuario y del email | `notUsername`, `notEmail` |
+| Sin repetir las últimas 5, incluida la actual | `passwordHistory(5)` |
+| Sin vencimiento periódico | no se usa `forceExpiredPasswordChange` |
+
+- **Quién la hace cumplir:** el realm, en todos los caminos (alta con contraseña temporal, cambio en
+  el primer ingreso, invitación, «¿Olvidaste tu contraseña?», restablecimiento por un administrador,
+  «Mi cuenta» y la consola de Keycloak). `backend-core` (`PasswordPolicy`) y el frontend
+  (`utils/password.ts`) repiten complejidad e igualdad con el email para avisar antes; el historial
+  solo lo conoce Keycloak. «Mi cuenta» además rechaza que la nueva sea igual a la actual.
+- **Las contraseñas existentes siguen valiendo** hasta el próximo cambio: no se bloquea el ingreso,
+  no se pide cambiarlas y editar el resto de la ficha no las revisa. El historial se guarda desde que
+  la política está aplicada (la contraseña vigente en ese momento ya cuenta).
+- **Aplicación:** los ambientes nuevos la importan de `infra/keycloak/realm-prisma.json`; en los que
+  ya existen hay que correr `make auth-policy`. `make auth-policy-status` muestra la diferencia.
+- **Cuenta semilla:** la contraseña inicial es propia de cada instalación, ver abajo.
+
+### Clave inicial de la cuenta semilla
+
+Ningún archivo versionado contiene la contraseña de `admin@prisma.local`. `realm-prisma.json` trae el
+marcador `${KEYCLOAK_SEED_ADMIN_PASSWORD}`, que Keycloak reemplaza **solo al importar el realm por
+primera vez**, y la acción obligatoria `UPDATE_PASSWORD`.
+
+- **Generación:** `scripts/ensure-seed-password.sh` (`make seed-password`) la genera al azar si la
+  variable está vacía y la guarda en el `.env`, sin mostrarla. Lo corren solos `make up`, `up-core`,
+  `mvp-up`, `prod-secrets`, `prod-up`, `deploy-cloudflare`, `swarm-deploy`, el workflow de despliegue
+  y el job de E2E del CI. Antes de un `docker compose up` directo en una instalación nueva hay que
+  correr `bash scripts/ensure-seed-password.sh`.
+- **Dónde se lee:** `KEYCLOAK_SEED_ADMIN_PASSWORD` en el `.env` del equipo o servidor. Sirve para el
+  primer ingreso, que obliga a elegir otra. Hasta entonces, los accesos por API con esa cuenta
+  (`grant_type=password`) fallan con `Account is not fully set up`.
+- **Si falta:** compose pasa un valor que no cumple la política, la importación falla y Keycloak no
+  arranca (`invalidPasswordMin...Message` en su log). No queda una cuenta con contraseña conocida ni
+  vacía. Se genera la clave y se vuelve a levantar. Lo mismo pasa con un valor puesto a mano que no
+  cumpla la política.
+- **Entornos existentes:** el realm no se reimporta, así que la cuenta conserva su contraseña y la
+  variable no se usa (aunque los scripts la agreguen al `.env`).
+- **Después del primer ingreso** el valor ya no sirve y se puede vaciar. Mientras esté definido
+  también lo ve quien pueda inspeccionar el contenedor de Keycloak.
+- **Historial:** la contraseña inicial anterior sigue en el historial del repositorio, que no se
+  reescribe. Un entorno importado antes de este cambio cuya cuenta semilla todavía la tenga hay que
+  asegurarlo a mano: ingresar y cambiarla.
+
 ## Enmascarado de datos sensibles en logs (RNF-10)
 
 `backend-core` trae un `logback-spring.xml` propio cuyo appender de consola usa
@@ -350,8 +398,8 @@ está tachado.
 
 **Abiertos — requieren una decisión explícita del equipo, no se tocaron automáticamente porque
 implican rotar secretos/credenciales compartidas o tocar la topología de red del `docker-compose`:**
-- Postgres, RustFS, Grafana, SonarQube y Keycloak (realm `master`) aceptan las credenciales
-  iniciales que trae `.env` (`Admin1234!`, la misma en todos los ambientes que no son producción) —
+- Postgres, RustFS, Grafana, SonarQube y Keycloak (realm `master`) aceptan las credenciales de
+  ejemplo que trae `.env.example` (las mismas en todos los ambientes que no son producción) —
   acceso total en cada caso. **No exponer esos ambientes más allá de una red de confianza.** En
   producción se generan al azar con `make prod-up` (ver [`Ambientes-Despliegue.md`](operacion/Ambientes-Despliegue.md#contraseñas-de-producción)).
 - La mayoría de los servicios de `docker-compose.yml` publican en `0.0.0.0` (toda la red), no en

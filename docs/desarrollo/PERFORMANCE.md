@@ -15,6 +15,9 @@ Permite medir tiempos de respuesta, concurrencia, cálculo de madurez, generaci�
    PERF_ADMIN_USER=admin@prisma.local
    PERF_ADMIN_PASSWORD=<contraseña de esa cuenta>
    ```
+   En un realm recién importado la cuenta semilla tiene pendiente el cambio obligatorio de
+   contraseña y el pedido de token falla: ingresar una vez por la web con la clave inicial
+   (`KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env` de ese entorno), cambiarla y poner acá la nueva.
    La cuenta tiene que haber aceptado los términos de uso vigentes (ingresando una vez por la web). Si es una
    cuenta solo de pruebas, se puede agregar `PERF_ACEPTAR_TERMINOS=1` para que la acepten los scripts. Las
    cuentas `perf-` los aceptan en `make perf-setup`; hay que repetirlo cuando cambia la versión del texto.

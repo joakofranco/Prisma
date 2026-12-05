@@ -30,7 +30,7 @@
   "accessTokenLifespan": 900,
   "ssoSessionIdleTimeout": 1800,
   "ssoSessionMaxLifespan": 36000,
-  "passwordPolicy": "length(8)",
+  "passwordPolicy": "length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5)",
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
   "otpPolicyDigits": 6,
@@ -97,7 +97,13 @@
       "email": "admin@prisma.local",
       "firstName": "Admin",
       "lastName": "PRISMA",
-      "credentials": [{ "type": "password", "value": "Admin1234!", "temporary": true }],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KEYCLOAK_SEED_ADMIN_PASSWORD}"
+        }
+      ],
+      "requiredActions": ["UPDATE_PASSWORD"],
       "realmRoles": ["PRISMA_ADMIN"]
     },
     {

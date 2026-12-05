@@ -42,11 +42,23 @@ def asegurar_usuario(token, existentes, email, apellido, roles, org_id, clave):
     }
     actual = existentes.get(email)
     if actual:
-        api("PUT", f"/api/users/{actual['id']}", token, cuerpo)
+        fijar_usuario(token, actual["id"], cuerpo)
         return actual["id"], False
-    creado = api("POST", "/api/users", token, cuerpo)["id"]
-    api("PUT", f"/api/users/{creado}", token, cuerpo)
+    # El alta deja la clave como temporal y el PUT la deja permanente. Van distintas porque la
+    # política del realm no permite volver a fijar la misma (historial).
+    creado = api("POST", "/api/users", token, {**cuerpo, "password": clave_nueva()})["id"]
+    fijar_usuario(token, creado, cuerpo)
     return creado, True
+
+
+def fijar_usuario(token, usuario_id, cuerpo):
+    try:
+        api("PUT", f"/api/users/{usuario_id}", token, cuerpo)
+    except ErrorApi as e:
+        if e.estado != 400 or "últimas 5" not in str(e.cuerpo):
+            raise
+        # Ya tiene esa clave (corrida anterior): se actualiza el resto sin tocarla.
+        api("PUT", f"/api/users/{usuario_id}", token, {k: v for k, v in cuerpo.items() if k != "password"})
 
 
 def asegurar_evaluacion(token, existentes, nombre, org_id, version):

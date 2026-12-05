@@ -304,7 +304,17 @@
                 >La tuya la podés cambiar en «Mi Cuenta».</template
               >
             </p>
-            <p v-else class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            <p
+              v-if="!auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+              data-testid="password-hint"
+            >
+              {{ PASSWORD_HINT }}
+            </p>
+            <p
+              v-if="!auditorCredentialsLocked"
+              class="mt-1 text-xs text-slate-500 dark:text-slate-400"
+            >
               {{
                 editingUser
                   ? 'Dejar en blanco para no cambiarla. Fijar una acá es lo que le habilita el acceso a un usuario que todavía no puede iniciar sesión.'
@@ -470,7 +480,7 @@
   import { useUsersStore } from '@/stores/users';
   import { useOrganizationsStore } from '@/stores/organizations';
   import { useAuthStore } from '@/stores/auth';
-  import { generatePassword } from '@/utils/password';
+  import { generatePassword, passwordError, PASSWORD_HINT } from '@/utils/password';
   import { ROLE_COMBINATION_REASON, combinesResponsibleAndAuditor } from '@/utils/auditConflict';
   import { usersService } from '@/services/resources';
   import { useNotification } from '@/composables/useUtils';
@@ -992,6 +1002,11 @@
     if (!editingUser.value && !form.password) {
       errors.password = 'La contraseña es requerida';
       return;
+    }
+    // En la edición, en blanco = no cambiarla: la política solo se exige a una contraseña nueva.
+    if (form.password) {
+      errors.password = passwordError(form.password, form.email);
+      if (errors.password) return;
     }
     if (form.roles.length === 0) {
       errors.roles = 'Seleccione al menos un rol';

@@ -90,7 +90,7 @@
             v-model="form.newPassword"
             label="Contraseña nueva"
             type="password"
-            placeholder="Mínimo 8 caracteres"
+            placeholder="Mínimo 12 caracteres"
             :error="errors.newPassword"
             required
           />
@@ -102,6 +102,10 @@
             required
           />
         </div>
+
+        <p class="text-xs text-slate-500 dark:text-slate-400" data-testid="password-hint">
+          {{ PASSWORD_HINT }}
+        </p>
 
         <div class="flex justify-end pt-2">
           <BaseButton type="submit" variant="primary" :loading="saving">
@@ -120,6 +124,7 @@
   import { useNotificationStore } from '@/stores/notification';
   import { getErrorMessage } from '@/utils/helpers';
   import { changePasswordSchema, personNameSchema } from '@/utils/validators';
+  import { PASSWORD_HINT } from '@/utils/password';
   import { ROLE_LABELS } from '@/utils/constants';
   import BaseInput from '@/components/common/BaseInput.vue';
   import BaseButton from '@/components/common/BaseButton.vue';
@@ -188,7 +193,7 @@
 
   function validate(): boolean {
     (Object.keys(errors) as (keyof typeof errors)[]).forEach((k) => (errors[k] = ''));
-    const result = changePasswordSchema.safeParse(form);
+    const result = changePasswordSchema.safeParse({ ...form, email: authStore.user?.email });
     if (result.success) return true;
     // Un solo mensaje por campo: el primero que reportó el esquema.
     for (const issue of result.error.issues) {

@@ -352,6 +352,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Clave inicial de admin@prisma.local, propia de cada instalación (scripts/ensure-seed-password.sh).
+      # Solo se usa al importar el realm por primera vez. Si falta, el valor por defecto no cumple la
+      # política de contraseñas y la importación falla: no queda una cuenta con clave conocida ni vacía.
+      KEYCLOAK_SEED_ADMIN_PASSWORD: ${KEYCLOAK_SEED_ADMIN_PASSWORD:-FALTA_KEYCLOAK_SEED_ADMIN_PASSWORD}
       KC_CACHE: ispn
       KC_CACHE_STACK: jdbc-ping
       JAVA_OPTS_APPEND: -Djgroups.bind.address=match-interface:eth0

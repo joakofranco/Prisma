@@ -95,6 +95,10 @@ npm run test:e2e      # todo, headless
 npm run test:e2e:ui   # con la UI de Playwright, para depurar
 ```
 
+Contra un realm recién importado hay que definir `E2E_ADMIN_PASSWORD` (la clave inicial de la
+instalación, `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`) y `E2E_ADMIN_NEW_PASSWORD` (cambio
+obligatorio en el primer ingreso; ver el README de `e2e/`).
+
 Necesita Keycloak + backend-core corriendo y **el mismo ajuste de `KEYCLOAK_TRUSTED_ISSUERS`** que
 cualquier acceso directo a Keycloak sin pasar por nginx (ver [`RUNBOOK.md`](../operacion/RUNBOOK.md) y el propio
 README de `e2e/`). Trae una lista de hallazgos de accesibilidad ya detectados; siguen **abiertos** el
@@ -143,11 +147,12 @@ account, `directAccessGrantsEnabled: true`):
 ```bash
 curl -s -X POST http://localhost:8180/auth/realms/prisma/protocol/openid-connect/token \
   -d "client_id=prisma-backend" -d "client_secret=$KEYCLOAK_ADMIN_CLIENT_SECRET" \
-  -d "username=admin@prisma.local" -d "password=Admin1234!" -d "grant_type=password"
+  -d "username=admin@prisma.local" -d "password=$PRISMA_ADMIN_PASSWORD" -d "grant_type=password"
 ```
 
-Si el usuario tiene la contraseña marcada como temporal (todo usuario recién creado, incluido el
-semilla), esto falla con `invalid_grant: Account is not fully set up` — ver la solución en
+`PRISMA_ADMIN_PASSWORD` es la contraseña vigente de esa cuenta. Si el usuario tiene pendiente el
+cambio de contraseña (todo usuario recién creado con contraseña temporal, y el semilla en un realm
+recién importado: hay que ingresar una vez por la web y cambiarla), esto falla con `invalid_grant: Account is not fully set up` — ver la solución en
 [`RUNBOOK.md`](../operacion/RUNBOOK.md).
 
 ## Referencias

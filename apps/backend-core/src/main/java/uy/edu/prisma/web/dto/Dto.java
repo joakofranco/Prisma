@@ -364,8 +364,7 @@ public class Dto {
   // contra Keycloak antes de aceptar la nueva.
   public record ChangePasswordDto(
       @NotBlank(message = "La contraseña actual es obligatoria") String currentPassword,
-      @NotBlank(message = "La contraseña nueva es obligatoria")
-          @Size(min = 8, message = "La contraseña nueva debe tener al menos 8 caracteres")
+      @NotBlank(message = "La contraseña nueva es obligatoria") @ValidPassword
           String newPassword) {}
 
   // El login/logout en sí los maneja Keycloak directamente (Authorization Code + PKCE, ver
@@ -425,7 +424,9 @@ public class Dto {
       // cambios"; un set vacío = "quitarle todas" (p.ej. para volver a "sin organización").
       Set<UUID> organizationIds,
       Set<String> roles,
-      String password,
+      // Contraseña temporal en el alta, o la que se le fija al usuario en la edición (en blanco =
+      // sin cambios). La comparación con el email la hace UserService.
+      @ValidPassword String password,
       // CREATE (UserService.create): null equivale a "true" (una cuenta nueva nace habilitada).
       // UPDATE (UserService.update): null equivale a "sin cambios" -- deshabilitar/rehabilitar es
       // opt-in, así que un cliente viejo que todavía no manda este campo (ver los constructores de

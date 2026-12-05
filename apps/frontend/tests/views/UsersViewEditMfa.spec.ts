@@ -141,6 +141,20 @@ describe('UsersView: al cambiar la contraseña se avisa que se quita el MFA (PRI
     );
   });
 
+  it('una contraseña fuera de la política no se envía y se explica en el campo', async () => {
+    await openEdit();
+    await typePassword('Corta-123');
+
+    const save = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Guardar Cambios'),
+    )!;
+    save.click();
+    await flushPromises();
+
+    expect(usersService.update).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('La contraseña debe tener al menos 12 caracteres');
+  });
+
   it('al guardar sin contraseña nueva el aviso es el de siempre', async () => {
     await openEdit();
 

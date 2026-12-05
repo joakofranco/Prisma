@@ -13,12 +13,12 @@ import {
 
 describe('loginSchema', () => {
   it('acepta un email y contraseña válidos', () => {
-    const result = loginSchema.safeParse({ email: 'admin@prisma.local', password: 'Admin1234!' });
+    const result = loginSchema.safeParse({ email: 'admin@prisma.local', password: 'clave-123' });
     expect(result.success).toBe(true);
   });
 
   it('rechaza un email mal formado', () => {
-    const result = loginSchema.safeParse({ email: 'no-es-un-email', password: 'Admin1234!' });
+    const result = loginSchema.safeParse({ email: 'no-es-un-email', password: 'clave-123' });
     expect(result.success).toBe(false);
     if (!result.success) {
       expect(result.error.issues[0]?.message).toBe('Email inválido');
@@ -125,7 +125,7 @@ describe('changePasswordSchema', () => {
     confirmPassword: 'ClaveNueva1!',
   };
 
-  it('acepta una contraseña nueva distinta, confirmada y de 8+ caracteres', () => {
+  it('acepta una contraseña nueva distinta, confirmada y que cumple la política', () => {
     expect(changePasswordSchema.safeParse(valid).success).toBe(true);
   });
 
@@ -153,13 +153,36 @@ describe('changePasswordSchema', () => {
     }
   });
 
-  it('rechaza una contraseña nueva de menos de 8 caracteres', () => {
+  it('rechaza una contraseña nueva que no cumple la política', () => {
     const result = changePasswordSchema.safeParse({
       ...valid,
-      newPassword: '1234567',
-      confirmPassword: '1234567',
+      newPassword: 'Corta-123',
+      confirmPassword: 'Corta-123',
     });
     expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.path).toEqual(['newPassword']);
+      expect(result.error.issues[0]?.message).toContain('al menos 12 caracteres');
+    }
+  });
+
+  it('rechaza una contraseña nueva igual al email', () => {
+    const result = changePasswordSchema.safeParse({
+      ...valid,
+      newPassword: 'Ana.Perez-1@test.com',
+      confirmPassword: 'Ana.Perez-1@test.com',
+      email: 'ana.perez-1@test.com',
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe('La contraseña no puede ser igual al email');
+    }
+  });
+
+  it('no le exige la política a la contraseña actual', () => {
+    expect(changePasswordSchema.safeParse({ ...valid, currentPassword: 'vieja' }).success).toBe(
+      true,
+    );
   });
 
   it('rechaza cuando falta la contraseña actual', () => {

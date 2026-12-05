@@ -10,7 +10,7 @@ Lista de control para dejar un servidor en producción. No repite la instalació
 | Comando | Qué hace | Qué no hace |
 |---|---|---|
 | `make prod-up` | Genera las contraseñas que sigan en su valor inicial y levanta `docker-compose.yml` + `docker-compose.prod.yml` (perfil `full`) | No suma `docker-compose.cloudflare.yml` (los puertos no quedan restringidos a la VPN) ni ajusta las variables del dominio |
-| `make deploy-cloudflare DOMINIO=<dominio> PROD=1` | Ajusta las variables del dominio en el `.env`, levanta los tres archivos de compose y comprueba la salud de `backend-core`, el issuer y NGINX | **No genera contraseñas**: correr antes `make prod-secrets` |
+| `make deploy-cloudflare DOMINIO=<dominio> PROD=1` | Ajusta las variables del dominio en el `.env`, levanta los tres archivos de compose y comprueba la salud de `backend-core`, el issuer y NGINX | Solo genera la clave inicial de la cuenta semilla; **no genera las demás contraseñas**: correr antes `make prod-secrets` |
 
 En un servidor publicado con Cloudflare Tunnel usar siempre el segundo: `make prod-up` recrea los
 contenedores sin las restricciones de ese archivo.
@@ -51,6 +51,7 @@ etiquetas de desarrollo desaparecen igual.
    | `PRISMA_APP_URL` | `https://<dominio>`. La usan las invitaciones por correo y **ninguno de los dos comandos la ajusta** |
    | `PUBLIC_BASE_URL`, `KEYCLOAK_ISSUER_URL`, `CORS_ALLOWED_ORIGINS`, `KEYCLOAK_TRUSTED_ISSUERS` | `deploy-cloudflare` las ajusta; con `make prod-up` se completan a mano |
    | `INTERNAL_BIND_IP`, `SERVICES_ALLOWED_CIDRS`, `F2B_IGNORE_IPS` | Ver [variables del VPS](PUBLICACION-CLOUDFLARE.md#variables-del-env-del-vps) |
+   | `KEYCLOAK_SEED_ADMIN_PASSWORD` | Dejar vacía: se genera una propia de la instalación ([detalle](../SECURITY.md#clave-inicial-de-la-cuenta-semilla)) |
    | `SMTP_*` | Correo de cuentas ([`Notificaciones-Email.md`](Notificaciones-Email.md)) |
    | `ALERT_EMAIL_TO`, `ALERT_SMTP_*` | Por defecto las alertas van a Mailpit, el buzón de pruebas |
 
@@ -73,20 +74,26 @@ make deploy-cloudflare DOMINIO=prisma.tudominio.com PROD=1
 
 Las contraseñas generadas se muestran **una sola vez**: guardarlas en un gestor de contraseñas, en
 particular `KEYCLOAK_ADMIN_PASSWORD`. Qué se genera y qué pasa si ya hay volúmenes:
-[contraseñas de producción](Ambientes-Despliegue.md#contraseñas-de-producción).
+[contraseñas de producción](Ambientes-Despliegue.md#contraseñas-de-producción). La clave inicial de
+`admin@prisma.local` no se muestra: está en `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env` del servidor.
 
 ## 5. Después del primer arranque
 
-1. **Entrar enseguida con el usuario semilla** y cambiar la contraseña (ver sección 6). Su
-   contraseña inicial es pública (está en el repositorio) y `make prod-secrets` no la cambia: hacerlo
-   por la VPN antes de publicar la ruta en Cloudflare.
+1. **Entrar enseguida con el usuario semilla**, con la clave de `KEYCLOAK_SEED_ADMIN_PASSWORD`;
+   Keycloak obliga a cambiarla en ese primer ingreso. Hacerlo por la VPN antes de publicar la ruta en
+   Cloudflare. Después, PRISMA pide aceptar los términos de uso y la política de privacidad vigentes.
+   Esa clave solo se usa al importar el realm por primera vez: en un servidor que conserva el realm,
+   la contraseña de la cuenta no cambia, y si sigue siendo el valor inicial que antes traía el
+   repositorio (queda en el historial de git) hay que cambiarla a mano, igual que la de cualquier
+   servicio que todavía lo use.
 2. `make mfa-enable` y `make mfa-status`
    ([MFA](../SECURITY.md#mfa-totp-obligatoria-por-rol)).
-3. `make auth-policy` y `make auth-policy-status`, con Keycloak levantado. Hoy aplica la vigencia del
-   enlace de recuperación, el bloqueo de cuenta, el tema y el idioma del login y el SMTP del realm.
-   **Pendiente (T13, no integrada):** la política de contraseñas de RF-AUTH-02. Hoy el realm solo
-   exige 8 caracteres y `make auth-policy` no la modifica; cuando T13 esté integrada, correrlo de
-   nuevo en cada ambiente existente.
+3. `make auth-policy` y `make auth-policy-status`, con Keycloak levantado. Aplica la política de
+   contraseñas (RF-AUTH-02), la vigencia del enlace de recuperación, el bloqueo de cuenta, que solo
+   los administradores editen correo y usuario, el tema y el idioma del login y el SMTP del realm. Un
+   realm recién importado ya trae la política; en cada ambiente existente hay que correrlo. Antes, en
+   un ambiente con datos, correr `make role-differences` y las revisiones de
+   [vínculo entre fichas y cuentas](RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak).
 4. Rotar `KEYCLOAK_ADMIN_CLIENT_SECRET`, que no se genera solo
    ([cómo](Ambientes-Despliegue.md#contraseñas-de-producción)).
 5. Con Cloudflare, restringir las URI del cliente `prisma-frontend`
@@ -96,12 +103,9 @@ particular `KEYCLOAK_ADMIN_PASSWORD`. Qué se genera y qué pasa si ya hay volú
 ## 6. Usuario semilla (`admin@prisma.local`)
 
 Es el administrador global creado en la instalación. La aplicación no permite eliminarlo ni
-deshabilitarlo. Su correo no es un buzón real, así que «¿Olvidaste tu contraseña?» no sirve para
-recuperarlo.
-
-**Pendiente (T2, no integrada):** que su correo y su rol no se puedan cambiar desde la aplicación y
-que sus datos solo los edite la propia cuenta. Sin T2, otro administrador todavía puede editarlos: no
-hacerlo.
+deshabilitarlo, cambiarle el correo ni quitarle el rol de administrador de la plataforma, y sus datos
+(incluida la contraseña) solo los edita la propia cuenta. Su correo no es un buzón real, así que
+«¿Olvidaste tu contraseña?» no sirve para recuperarlo.
 
 **Recuperar la contraseña desde la consola de Keycloak:**
 
@@ -113,7 +117,8 @@ hacerlo.
 3. Cambiar al realm `prisma` → **Users** → `admin@prisma.local` → **Credentials** → **Reset
    password**, con **Temporary** activado. Los nombres de los botones pueden variar según la versión
    `[POR VERIFICAR en Keycloak 26.7]`.
-4. Entrar a PRISMA y definir la contraseña nueva.
+4. Entrar a PRISMA y definir la contraseña nueva, que debe cumplir la
+   [política de contraseñas](../SECURITY.md#política-de-contraseñas-rf-auth-02).
 
 Si además se perdió el segundo factor, ver
 [MFA perdida](RUNBOOK.md#un-usuario-con-mfa-perdió-el-dispositivo-del-otp); si la cuenta está
@@ -121,10 +126,14 @@ bloqueada, [bloqueo de cuenta](RUNBOOK.md#bloqueo-de-cuenta-por-intentos-fallido
 
 ## 7. Texto del Agreement
 
-**Pendiente (T14, no integrada):** hoy el sistema no tiene pantalla ni aceptación del Agreement.
-Cuando T14 esté integrada, antes de abrir producción hay que reemplazar el texto preliminar por el
-aprobado, sin campos `[POR COMPLETAR]`, y cambiar la versión (por ejemplo `1.0`), lo que vuelve a
-pedir la aceptación a todos. Ubicación del archivo: `[POR VERIFICAR al integrar T14]`.
+El texto que trae el repositorio es **preliminar**. Antes de abrir producción hay que reemplazarlo
+por el aprobado, sin campos `[POR COMPLETAR]`, con `status: aprobado` y una versión nueva (por
+ejemplo `1.0`), lo que vuelve a pedir la aceptación a todos. El archivo es
+`apps/backend-core/src/main/resources/agreement/agreement.md` y va dentro de la imagen de
+`backend-core`: hay que construirla y desplegarla. Pasos y revisión con
+`bash scripts/check-agreement.sh`:
+[publicar una versión](RUNBOOK.md#publicar-una-versión-de-los-términos-de-uso-y-privacidad). Los
+despliegues de producción avisan si el texto no es definitivo, sin interrumpirse.
 
 ## 8. Comprobar
 
@@ -136,6 +145,8 @@ pedir la aceptación a todos. Ubicación del archivo: `[POR VERIFICAR al integra
 - [ ] `make ps` muestra los servicios sanos (ante un `502`, ver
       [nginx después de recrear](Ambientes-Despliegue.md#después-de-recrear-contenedores-nginx-y-watchtower)).
 - [ ] `make auth-policy-status` y `make mfa-status` sin diferencias.
+- [ ] `bash scripts/check-agreement.sh` no muestra avisos y `https://<dominio>/api/agreement` responde
+      `"status":"aprobado"`.
 - [ ] Una invitación de prueba llega y su enlace apunta al dominio.
 - [ ] Un reporte PDF descargado se verifica en **Reportes → Verificar documento**.
 - [ ] `make backup` termina sin error.

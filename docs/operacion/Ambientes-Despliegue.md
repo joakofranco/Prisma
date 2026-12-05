@@ -18,12 +18,15 @@ configurados — no hace falta correr nada a mano en el día a día. Pero **cada
 puesta a punto manual la primera vez** (servidor + secrets de GitHub): eso es lo que cubre
 cada sección de abajo.
 
-> **Contraseñas por ambiente.** En local, dev y staging el valor inicial de todas las contraseñas del
-> `.env` es `Admin1234!` (así viene `.env.example`); donde el servicio exige 12 caracteres, como
-> Portainer, es `Admin1234!!!`. En **producción** no se usan esos valores:
+> **Contraseñas por ambiente.** En local, dev y staging las contraseñas de los servicios quedan con el
+> valor de ejemplo de `.env.example` (`change_me_local`). En **producción** no se usa:
 > `make prod-up` (o `make prod-secrets`) genera una contraseña aleatoria para cada una, la escribe
 > en el `.env` del servidor y la muestra una sola vez en su salida — ver
 > [Producción](#4-producción--docker-compose-por-ssh-por-tag-semver--aprobación).
+>
+> **La cuenta de la aplicación (`admin@prisma.local`) no tiene valor de ejemplo en ningún ambiente:**
+> cada instalación nueva genera la suya en `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`, ver
+> [Clave inicial de la cuenta semilla](../SECURITY.md#clave-inicial-de-la-cuenta-semilla).
 >
 > **Variables que se generan en producción**:
 >
@@ -39,7 +42,7 @@ cada sección de abajo.
 > | `.secrets/portainer_admin_password` (archivo) | Admin de Portainer |
 >
 > `KEYCLOAK_ADMIN_CLIENT_SECRET` es distinto al resto de la tabla: no alcanza con cambiar el
-> `.env` — Keycloak no lee variables de entorno de `infra/keycloak/realm-prisma.json`, así que el
+> `.env` — `infra/keycloak/realm-prisma.json` no toma ese valor del entorno, así que el
 > secret real del client `prisma-backend` queda fijo en lo que importó ese JSON (`CHANGE_ME_IN_PRODUCTION`
 > por defecto) hasta que alguien lo rota A MANO desde Keycloak (Admin Console → Clients →
 > `prisma-backend` → Credentials → Regenerate) o edita el JSON antes del primer `--import-realm`.
@@ -68,8 +71,10 @@ cp .env.example .env
 ```
 
 **Qué configurar en el `.env` para desarrollo local**: en general, nada es obligatorio para que
-`make up` funcione — las contraseñas iniciales de `.env.example` (`Admin1234!`) sirven tal cual para levantar la
-stack en tu máquina (no está expuesta a nadie más). Igual, revisá:
+`make up` funcione — las contraseñas de ejemplo de `.env.example` sirven tal cual para levantar la
+stack en tu máquina (no está expuesta a nadie más), y `make up` genera solo la clave inicial de la
+cuenta de la aplicación. Si levantás Keycloak con `docker compose` directo, corré antes
+`bash scripts/ensure-seed-password.sh`. Igual, revisá:
 
 - Si ya tenés algo corriendo en tu máquina en los puertos 5432, 6379, 8080, 8081, 8180, 9000-9003,
   3000, 9090, 5050 o 11434, cambiá el `*_PORT` correspondiente en el `.env` para evitar el
@@ -99,8 +104,9 @@ make health
 ### Verificación
 
 `make health` chequea `backend-core`/`backend-ai`/`frontend`. Para confirmar el resto, entrá a
-http://localhost:8080, logueate con `admin@prisma.local` / `Admin1234!` (Keycloak va a pedir
-cambiarla en el primer login — es esperado) y confirmá que el dashboard carga con el catálogo MCU
+http://localhost:8080, logueate con `admin@prisma.local` y la clave de `KEYCLOAK_SEED_ADMIN_PASSWORD` de tu `.env` (Keycloak obliga a
+cambiarla en el primer login por una de 12 caracteres o más que cumpla la política — es esperado, y
+conviene hacerlo antes de exponer el ambiente) y confirmá que el dashboard carga con el catálogo MCU
 5.0 ya sembrado. La tabla completa de URLs/credenciales de cada herramienta está en
 [Puesta en marcha local](../../README.md#puesta-en-marcha-local-quickstart) del README principal.
 
@@ -145,10 +151,12 @@ cp .env.example .env
 
 **Qué configurar en el `.env` de este servidor** (a diferencia de local, acá SÍ importa):
 
-1. **Contraseñas:** en dev y staging se dejan los valores iniciales de `.env.example`
-   (`Admin1234!`); no hay que generar nada. Por eso estos ambientes no deben quedar expuestos a
-   internet sin otra protección (VPN, firewall o Cloudflare): las contraseñas son conocidas. En
-   **producción** se generan al azar al desplegar, ver
+1. **Contraseñas:** en dev y staging se dejan los valores de ejemplo de `.env.example` para los
+   servicios. Por eso estos ambientes no deben quedar expuestos a internet sin otra protección
+   (VPN, firewall o Cloudflare): esas contraseñas son conocidas. La de la cuenta de la aplicación
+   es distinta: en un servidor nuevo corré `bash scripts/ensure-seed-password.sh` (el despliegue
+   automático también lo hace) y leé `KEYCLOAK_SEED_ADMIN_PASSWORD` en `/opt/prisma/.env` para el
+   primer ingreso. En **producción** las de los servicios se generan al azar al desplegar, ver
    [Contraseñas de producción](#contraseñas-de-producción).
 2. **`GHCR_ORG`**: abrir `.env` y reemplazar el placeholder `your-github-org` por el dueño real
    del repo en GHCR (tu usuario u organización de GitHub) — si lo dejás como está, `docker
@@ -206,13 +214,15 @@ make mfa-status     # confirmar el flujo y quién todavía tiene que registrar O
 El primer login de cada usuario con esos roles (incluido `admin@prisma.local`) le va a pedir
 registrar una app autenticadora (Google/Microsoft Authenticator, FreeOTP...).
 
-**Política de autenticación** (recuperación de contraseña, RF-AUTH-05; bloqueo de cuenta,
-RF-AUTH-08; correo y usuario de cada cuenta): también hay que aplicarla en **cada ambiente que ya
-exista**, por la misma razón (`--import-realm` solo corre la primera vez). Deja el enlace de
-«¿Olvidaste tu contraseña?» con 30 minutos de vigencia, bloquea la cuenta 15 minutos tras 10
-intentos fallidos en 15 minutos e impide que cada persona cambie su propio correo o nombre de usuario
-en Keycloak ([vínculo entre fichas y cuentas](RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak),
-con las revisiones a hacer al actualizar):
+**Política de autenticación** (contraseñas, recuperación y bloqueo de cuenta, RF-AUTH-02, 05 y 08;
+correo y usuario de cada cuenta): también hay que aplicarla en **cada ambiente que ya exista**, por la
+misma razón (`--import-realm` solo corre la primera vez); ver
+[`SECURITY.md`](../SECURITY.md#política-de-contraseñas-rf-auth-02). Exige 12 caracteres con
+mayúscula, minúscula, número y símbolo sin repetir las últimas 5, deja el enlace de «¿Olvidaste tu
+contraseña?» con 30 minutos de vigencia, bloquea la cuenta 15 minutos tras 10 intentos fallidos en
+15 minutos e impide que cada persona cambie su propio correo o nombre de usuario en Keycloak
+([vínculo entre fichas y cuentas](RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak), con las
+revisiones a hacer al actualizar). Las contraseñas existentes siguen valiendo:
 
 ```bash
 make auth-policy          # idempotente; detalle en docs/operacion/RUNBOOK.md → "Bloqueo de cuenta"
@@ -275,7 +285,7 @@ servidor propio de staging y disparado por un tag release-candidate.
 
 Repetir la sección "Prerrequisitos" y "Configuración inicial del servidor" de Dev remoto en el
 servidor de staging: Docker + Compose, repo clonado en `/opt/prisma`, `.env` copiado de
-`.env.example` (contraseñas iniciales `Admin1234!`), `GHCR_ORG`/login a GHCR y certificado TLS. Un dominio real apuntando
+`.env.example` (contraseñas de ejemplo en los servicios y `bash scripts/ensure-seed-password.sh` para la cuenta de la aplicación), `GHCR_ORG`/login a GHCR y certificado TLS. Un dominio real apuntando
 (DNS) al servidor, ej. `staging.prisma.example.uy`, y las variables `KEYCLOAK_TRUSTED_ISSUERS` y
 `CORS_ALLOWED_ORIGINS` del `.env` con ese dominio.
 
@@ -342,6 +352,7 @@ Para reproducirlo a mano en el servidor:
 cd /opt/prisma
 git fetch --tags origin && git checkout v1.3.0
 export TAG=v1.3.0
+bash scripts/ensure-seed-password.sh   # solo hace falta en una instalación nueva
 docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --remove-orphans
 ```
@@ -361,8 +372,11 @@ make prod-secrets   # solo genera y muestra, sin levantar nada
   `RUSTFS_SECRET_KEY`, `GF_SECURITY_ADMIN_PASSWORD`, `ELASTIC_PASSWORD`, `KIBANA_SYSTEM_PASSWORD`,
   `SONAR_DB_PASSWORD`, `PGADMIN_DEFAULT_PASSWORD`, `JWT_SECRET` y `AI_INTERNAL_API_KEY`, y la
   contraseña del administrador de Portainer (`.secrets/portainer_admin_password`).
-- **Solo se reemplaza lo que sigue en su valor inicial** (`Admin1234!`, `Admin1234!!!`, vacío o `change_me*`). Lo que
-  ya se cambió no se toca, así que repetir el comando no rota nada.
+- **Solo se reemplaza lo que sigue en su valor inicial** (vacío, `change_me*` o los valores de
+  ejemplo que traían las versiones anteriores de `.env.example`, que el script reconoce por su
+  huella). Lo que ya se cambió no se toca, así que repetir el comando no rota nada.
+- La clave inicial de `admin@prisma.local` (`KEYCLOAK_SEED_ADMIN_PASSWORD`) se genera si falta y
+  **no se muestra**: se lee en el `.env`.
 - La salida muestra una tabla con variable, servicio, usuario y contraseña. **Se muestra una sola
   vez**: guardala en un gestor de contraseñas. Los valores quedan en el `.env` (permisos 600) y se
   deja una copia del `.env` anterior (`.env.bak.<fecha>`).

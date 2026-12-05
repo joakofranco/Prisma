@@ -21,6 +21,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import uy.edu.prisma.config.KeycloakAdminConfig.KeycloakAdminProperties;
+import uy.edu.prisma.domain.PasswordPolicy;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 
 /**
@@ -373,11 +374,39 @@ public class KeycloakAdminClient {
       return new InvalidRequestException("El email no es válido");
     }
     if (lower.contains("password")) {
-      return new InvalidRequestException(
-          "La contraseña no cumple la política de seguridad del sistema");
+      return new InvalidRequestException(passwordRejectionMessage(body));
     }
     return new InvalidRequestException(
         "Los datos del usuario no son válidos para el servicio de autenticación");
+  }
+
+  // Código de error con que Keycloak 26 rechaza cada regla de passwordPolicy -> mensaje al usuario.
+  // El username es el email, así que "igual al usuario" e "igual al email" son lo mismo.
+  private static final Map<String, String> PASSWORD_REJECTIONS =
+      Map.of(
+          "invalidPasswordMinLengthMessage",
+          "La contraseña debe tener al menos " + PasswordPolicy.MIN_LENGTH + " caracteres",
+          "invalidPasswordMinUpperCaseCharsMessage",
+          "La contraseña debe incluir al menos una mayúscula",
+          "invalidPasswordMinLowerCaseCharsMessage",
+          "La contraseña debe incluir al menos una minúscula",
+          "invalidPasswordMinDigitsMessage",
+          "La contraseña debe incluir al menos un número",
+          "invalidPasswordMinSpecialCharsMessage",
+          "La contraseña debe incluir al menos un símbolo",
+          "invalidPasswordNotUsernameMessage",
+          PasswordPolicy.SAME_AS_EMAIL_MESSAGE,
+          "invalidPasswordNotEmailMessage",
+          PasswordPolicy.SAME_AS_EMAIL_MESSAGE,
+          "invalidPasswordHistoryMessage",
+          PasswordPolicy.REUSED_MESSAGE);
+
+  private static String passwordRejectionMessage(String body) {
+    return PASSWORD_REJECTIONS.entrySet().stream()
+        .filter(rejection -> body.contains(rejection.getKey()))
+        .map(Map.Entry::getValue)
+        .findFirst()
+        .orElse("La contraseña no cumple la política de seguridad del sistema");
   }
 
   /**
