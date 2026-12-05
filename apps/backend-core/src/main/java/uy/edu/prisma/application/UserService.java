@@ -186,11 +186,13 @@ public class UserService {
     }
   }
 
-  // El controlador autoriza por los roles del token, que sigue sirviendo hasta que vence aunque la
-  // ficha haya cambiado. Por eso toda escritura sobre usuarios exige además lo guardado en
-  // prisma.users: que quien la pide siga habilitado y sea PRISMA_ADMIN, o ORG_RESPONSIBLE con
-  // organización. Va antes de leer o tocar nada: si no, un responsable degradado podría devolverse
-  // el rol. El alcance de cada rol lo acotan después las reglas de cada operación.
+  // La cadena de seguridad ya concede solo los roles guardados de una cuenta habilitada (ver
+  // StoredAccountAuthorities). Toda escritura sobre usuarios lo vuelve a exigir acá, sobre lo
+  // guardado en prisma.users: que quien la pide siga habilitado y sea PRISMA_ADMIN, o
+  // ORG_RESPONSIBLE con organización. Va antes de leer o tocar nada: si no, un responsable
+  // degradado
+  // podría devolverse el rol. El alcance de cada rol lo acotan después las reglas de cada
+  // operación.
   private void assertActorMayManageUsers() {
     boolean allowed =
         enabledActor()
@@ -617,7 +619,7 @@ public class UserService {
    * @return {@code true} si había intentos fallidos o un bloqueo que se limpiaron
    */
   public boolean unlock(UUID id) {
-    // El controlador exige PRISMA_ADMIN según el token; esto lo contrasta con la ficha.
+    // Además de lo que exige el controlador, contra la ficha.
     assertActorIsStoredPlatformAdmin();
     User user =
         userRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Usuario", id));

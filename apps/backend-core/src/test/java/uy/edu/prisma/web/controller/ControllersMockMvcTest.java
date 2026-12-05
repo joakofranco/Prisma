@@ -996,7 +996,7 @@ class ControllersMockMvcTest {
   @Test
   void evidenceAllowedFormatsIsNotRestrictedToAnyParticularRole() throws Exception {
     // Cualquier usuario autenticado puede ver las reglas (la pantalla las necesita antes de subir):
-    // sin @PreAuthorize propio, solo rige el "anyRequest().authenticated()" de SecurityConfig.
+    // sin @PreAuthorize propio, solo rige la regla general de SecurityConfig.
     var method = EvidenceController.class.getMethod("allowedFormats");
 
     assertNull(

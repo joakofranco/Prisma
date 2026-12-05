@@ -81,7 +81,7 @@ uy.edu.prisma
 
 | Clase | Qué configura |
 |---|---|
-| `SecurityConfig` | Cadena de filtros de Spring Security, CORS (`prisma.cors.allowed-origins`), decodificación JWT (issuer de Keycloak o secreto HMAC local), conversión de `realm_access.roles` → `ROLE_*`. |
+| `SecurityConfig` | Cadena de filtros de Spring Security, CORS (`prisma.cors.allowed-origins`), decodificación JWT (issuer de Keycloak o secreto HMAC local), conversión del token en permisos (`StoredAccountAuthorities`: `ROLE_*` solo para los roles presentes en `realm_access.roles` y en la ficha habilitada; `AccountAccessDeniedHandler` responde 401 a la cuenta deshabilitada y 403 al token sin ficha). |
 | `PasswordHasher` | Hash Argon2id vía `Argon2PasswordEncoder` de Spring Security (Bouncy Castle puro-Java — ver el comentario en el código sobre por qué se abandonó `argon2-jvm`). |
 | `AiConfig` | Cliente HTTP (`RestClient`) hacia `backend-ai`, con la clave interna `X-Internal-Api-Key`. |
 | `KeycloakAdminConfig` | Cliente HTTP hacia la Admin REST API de Keycloak + sus credenciales de service account. |

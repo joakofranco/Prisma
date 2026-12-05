@@ -411,7 +411,8 @@ correo solo vale para una ficha sin vincular, habilitada y con el correo verific
 [`SECURITY.md`](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
 
 **Al actualizar un entorno existente:** desplegar `backend-core` y correr `make auth-policy` (sin ese
-paso las personas siguen pudiendo cambiar su correo en Keycloak). Conviene hacer estas revisiones,
+paso las personas siguen pudiendo cambiar su correo en Keycloak). Antes del despliegue,
+[comparar los roles](#roles-de-keycloak-y-roles-guardados-en-prisma). Conviene hacer estas revisiones,
 todas de solo lectura, antes del despliegue.
 
 **En la base** (`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`):
@@ -461,6 +462,50 @@ El `UPDATE` de `keycloak_id` es manual y solo con la identidad confirmada:
 ```sql
 UPDATE prisma.users SET keycloak_id = NULL WHERE email = '<correo de la ficha>';
 ```
+
+## Roles de Keycloak y roles guardados en PRISMA
+
+`backend-core` concede solo los roles que están a la vez en el token y en `prisma.user_roles`, y no
+deja usar la API a una cuenta sin ficha o con la ficha deshabilitada (ver
+[`SECURITY.md`](../SECURITY.md#permisos-de-la-sesión-roles-y-estado-de-la-cuenta)). Los roles se
+administran desde **Usuarios**: asignarlos solo en la consola de Keycloak no concede nada.
+
+**Antes de actualizar un entorno existente,** con Keycloak y PostgreSQL levantados:
+
+```bash
+make role-differences
+```
+
+Es de solo lectura: compara los roles efectivos de cada cuenta del realm (directos, compuestos y de
+grupos) con las fichas, y no lee `.env` (usa las variables de administrador del contenedor de
+Keycloak; si esa contraseña se cambió después de instalar, exportar `PRISMA_KC_USER` y
+`PRISMA_KC_PASSWORD`). Sale con `0` si nadie pierde permisos, `1` si hay casos y `2` si no se pudo
+comprobar. Revisar también la cuenta semilla: tiene que quedar sin diferencias.
+
+| Aviso | Cómo se regulariza (con la identidad y el rol confirmados) |
+|---|---|
+| Rol en Keycloak y no en la ficha | Si corresponde, un `PRISMA_ADMIN` lo asigna desde **Usuarios** (guarda en la ficha y sincroniza Keycloak). Si no, quitarlo en Keycloak |
+| Sin ficha que le corresponda | Dar de alta la ficha desde **Usuarios**, o revisar el [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) si la ficha existe |
+| Ficha deshabilitada con la cuenta habilitada | Habilitar la ficha desde **Usuarios** si la persona debe entrar; si no, deshabilitar la cuenta en Keycloak |
+| Cuenta vinculada a varias fichas | Ver [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) |
+
+Guardar un usuario desde **Usuarios** reemplaza sus roles de Keycloak por los de la ficha.
+
+**Si ningún administrador puede entrar** (la ficha semilla perdió el rol o quedó deshabilitada), se
+corrige en la base, con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET enabled = true WHERE id = 'b0000000-0000-0000-0000-000000000001';
+INSERT INTO prisma.user_roles (user_id, role)
+VALUES ('b0000000-0000-0000-0000-000000000001', 'PRISMA_ADMIN') ON CONFLICT DO NOTHING;
+```
+
+La cuenta de Keycloak también tiene que estar habilitada y tener `PRISMA_ADMIN`.
+
+**Síntomas en la aplicación:** `401` con `ACCOUNT_DISABLED` = la ficha está deshabilitada (la
+interfaz cierra la sesión). `403` con «Tu cuenta de acceso no corresponde a ningún usuario de
+PRISMA» = no hay ficha para esa cuenta. `403` en una sola acción = el rol no está en la ficha o el
+token es anterior a que se lo dieran (volver a ingresar).
 
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 

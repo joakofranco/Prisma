@@ -25,6 +25,13 @@ La ficha de usuario de la sesión es la vinculada a la cuenta de Keycloak del to
 solo vale, si viene verificado, para una ficha todavía sin vincular
 ([detalle](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
 
+Además del token, hace falta una ficha **habilitada**, incluso en los endpoints que dicen «cualquiera
+autenticado». Los roles de las tablas se conceden solo si están **a la vez** en el token y guardados
+en `prisma.users`: quitar un rol vale desde la petición siguiente y sumarlo, al renovarse el token.
+Un token válido de una cuenta deshabilitada recibe **401** (`ACCOUNT_DISABLED`) y uno que no
+corresponde a ninguna ficha, **403** (`ACCESS_DENIED`)
+([detalle](../SECURITY.md#permisos-de-la-sesión-roles-y-estado-de-la-cuenta)).
+
 Los endpoints de `backend-ai` (`/api/v1/rag/*`, `/api/v1/evidence/*`) no los llama la SPA — sólo
 `backend-core`, autenticado con el header interno `X-Internal-Api-Key` (`AI_INTERNAL_API_KEY`).
 Llamarlos sin ese header da `401`.
@@ -49,7 +56,8 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 |---|---|---|
 | 400 | `INVALID_REQUEST` | Regla de negocio violada (ej. transición de estado inválida, evaluación no editable) |
 | 400 | `VALIDATION_ERROR` | Bean Validation falló — `details` trae el mapa campo → mensajes |
-| 403 | `ACCESS_DENIED` | Rol sin permiso, o `CurrentUserService.assertOrganizationAccess` rechazó por tenant |
+| 401 | `ACCOUNT_DISABLED` | Token válido de una cuenta deshabilitada (un token inválido o vencido recibe `401` sin cuerpo) |
+| 403 | `ACCESS_DENIED` | Rol sin permiso (en el token o en la ficha), token sin ficha de usuario, o `CurrentUserService.assertOrganizationAccess` rechazó por tenant |
 | 404 | `NOT_FOUND` | El recurso no existe |
 | 409 | `CONFLICT` | Ej. email duplicado al crear un usuario |
 
@@ -78,10 +86,11 @@ Todos los errores de `backend-core` devuelven el mismo shape (`GlobalExceptionHa
 
 ## Usuarios — `/api/users`
 
-Las operaciones que modifican usuarios no se conforman con el rol del token: la ficha de quien pide
-tiene que existir, estar habilitada y tener guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` con una
-organización (`POST /{id}/unlock`: solo `PRISMA_ADMIN`). Si el rol, la organización o el estado
-cambiaron después de emitido el token, responden **403** (`ACCESS_DENIED`) sin hacer cambios.
+Las operaciones que modifican usuarios exigen además, en el propio servicio, que la ficha de quien
+pide tenga guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` **con una organización**
+(`POST /{id}/unlock`: solo `PRISMA_ADMIN`). Si no, responden **403** (`ACCESS_DENIED`) sin hacer
+cambios. Un rol quitado o una cuenta deshabilitada ya los rechaza el
+[control central](#autenticación).
 
 | Método | Path | Rol | Notas |
 |---|---|---|---|

@@ -36,10 +36,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
 
 /**
- * Gestión de usuarios con un token anterior a un cambio de la ficha: el controlador deja pasar
- * según los roles del token, así que el servicio tiene que exigir el rol, la organización y la
- * cuenta habilitada tal como están guardados. Cadena de seguridad, servicio y base reales; solo
- * Keycloak está simulado.
+ * Gestión de usuarios con un token anterior a un cambio de la ficha: aunque la petición llegue al
+ * servicio con el rol concedido, este tiene que exigir el rol, la organización y la cuenta
+ * habilitada tal como están guardados (segunda barrera detrás del control central, ver
+ * CentralRoleEnforcementTestBase). Servicio y base reales; solo Keycloak está simulado.
  */
 @Testcontainers
 @SpringBootTest(classes = PrismaApplication.class)
@@ -140,7 +140,11 @@ class StoredRoleUserManagementIT {
                             j.subject(actor.keycloakId().toString())
                                 .claim("email", actor.email())
                                 .claim("email_verified", true))
-                    .authorities(new SimpleGrantedAuthority("ROLE_" + tokenRole))))
+                    // Sin pasar por el conversor: la cuenta se da por activa y el rol por
+                    // concedido, para probar los controles propios del servicio.
+                    .authorities(
+                        new SimpleGrantedAuthority("PRISMA_ACCOUNT_ACTIVE"),
+                        new SimpleGrantedAuthority("ROLE_" + tokenRole))))
         .andReturn()
         .getResponse()
         .getStatus();

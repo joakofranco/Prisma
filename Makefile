@@ -39,7 +39,7 @@ DC := docker compose
         mvp-up mvp-down mvp-logs mvp-ps \
         test test-frontend test-core test-ai test-e2e lint format \
         migrate backup restore pull-llm sonar security-scan sync-knowledge-base \
-        mfa-enable mfa-status mfa-disable mfa-reset-requires-otp auth-policy auth-policy-status \
+        mfa-enable mfa-status mfa-disable mfa-reset-requires-otp auth-policy auth-policy-status role-differences \
         certs certs-force internal-ca restart-nginx \
         shell-core shell-ai shell-db shell-front \
         prod-secrets prod-up deploy-cloudflare swarm-deploy swarm-ps swarm-down \
@@ -286,6 +286,10 @@ auth-policy: ## Aplicar en Keycloak la política de autenticación: enlace de re
 
 auth-policy-status: ## Mostrar la vigencia del enlace de recuperación, los parámetros de bloqueo y quién edita correo y usuario en Keycloak, comparados con los esperados
 	./scripts/keycloak/apply-auth-policy.sh --status
+
+role-differences: ## Listar, sin modificar nada, quién pierde roles o el acceso porque Keycloak y la base de PRISMA no coinciden (correr antes de desplegar)
+#> PRISMA_KC_USER y PRISMA_KC_PASSWORD: solo si la clave del administrador de Keycloak cambió después de instalar
+	bash scripts/keycloak/list-role-differences.sh
 
 # ---------- TLS / CERTIFICADOS ----------
 certs: ## Generar el certificado autofirmado de nginx (pide confirmación si ya existe) y, si falta, la CA interna con los certificados de cada servicio

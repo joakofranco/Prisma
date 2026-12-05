@@ -122,7 +122,11 @@ class IdentityByKeycloakAccountIT {
                             j.claim("email_verified", emailVerified);
                           }
                         })
-                    .authorities(new SimpleGrantedAuthority("ROLE_" + tokenRole))))
+                    // Sin pasar por el conversor: la cuenta se da por activa y el rol por
+                    // concedido, para probar los controles propios del servicio.
+                    .authorities(
+                        new SimpleGrantedAuthority("PRISMA_ACCOUNT_ACTIVE"),
+                        new SimpleGrantedAuthority("ROLE_" + tokenRole))))
         .andReturn()
         .getResponse()
         .getStatus();

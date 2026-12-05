@@ -100,15 +100,13 @@ código) — se documentan con su causa para que un patrón similar se evite en 
    transacción. Antes la borraba primero, y un rechazo de la base dejaba la ficha sin cuenta de
    acceso. Si lo que falla es el borrado en Keycloak, queda una cuenta sin ficha (se registra en
    el log).
-   **Rol guardado en la gestión de usuarios:** el `@PreAuthorize` mira los roles del token, que
-   sigue sirviendo hasta que vence (900 s en `realm-prisma.json`) aunque la ficha haya cambiado.
-   Por eso `UserService` exige además, antes de leer o modificar nada, que la ficha de quien pide
-   exista, esté habilitada y tenga guardado `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` con una
-   organización (alta, invitación, reenvío, edición y baja; el desbloqueo exige `PRISMA_ADMIN`
-   guardado). Si no, responde 403 sin tocar la base ni Keycloak. Antes un responsable degradado
-   podía devolverse el rol, y un administrador degradado o deshabilitado seguía gestionando
-   usuarios. Una ficha todavía sin vincular a Keycloak no se ve afectada. **Alcance:** el control
-   es de la gestión de usuarios; no revoca el token ni se aplica al resto de la API.
+   **Rol guardado en la gestión de usuarios:** además del
+   [control central](#permisos-de-la-sesión-roles-y-estado-de-la-cuenta), `UserService` exige, antes
+   de leer o modificar nada, que la ficha de quien pide exista, esté habilitada y tenga guardado
+   `PRISMA_ADMIN`, o `ORG_RESPONSIBLE` **con una organización** (alta, invitación, reenvío, edición y
+   baja; el desbloqueo exige `PRISMA_ADMIN` guardado). Si no, responde 403 sin tocar la base ni
+   Keycloak. Antes un responsable degradado podía devolverse el rol, y un administrador degradado o
+   deshabilitado seguía gestionando usuarios.
 8. **IP spoofeable en la bitácora** — nginx (el reverse-proxy principal y el del contenedor
    frontend) usaba `$proxy_add_x_forwarded_for`, que **hereda y antepone** cualquier
    `X-Forwarded-For` que mande el propio cliente en vez de reemplazarlo — un cliente que mandara
@@ -179,7 +177,40 @@ con `email` y `email_verified: true`.
 **Al desplegar** conviene [revisar los vínculos](operacion/RUNBOOK.md#vínculo-entre-fichas-y-cuentas-de-keycloak):
 quien tenga una ficha vinculada a una cuenta que ya no es la suya deja de poder usar la aplicación.
 
-**Alcance:** los permisos del `@PreAuthorize` siguen saliendo de los roles del token.
+## Permisos de la sesión (roles y estado de la cuenta)
+
+**Hallazgo (corregido).** Los permisos salían solo del token, que `backend-core` valida por firma y
+sigue sirviendo hasta que vence (900 s en `realm-prisma.json`; revocar la sesión en Keycloak no lo
+invalida). Con un token anterior al cambio: una cuenta deshabilitada o eliminada seguía usando la
+API; un exadministrador podía cambiar el servidor de correo o dar de baja organizaciones; un auditor
+reasignado como responsable podía dictaminar y observar su propia organización; y un usuario pasado a
+visualizador seguía escribiendo.
+
+**Regla actual.** El token se convierte en permisos en un solo lugar
+(`config/StoredAccountAuthorities`, para los tokens de Keycloak y los del decodificador local), que
+resuelve la ficha como indica [identidad de la sesión](#identidad-de-la-sesión-a-quién-corresponde-un-token)
+y consulta la base en cada petición, sin caché entre peticiones:
+
+| Ficha de quien pide | Permisos | Respuesta en lo que no es público |
+|---|---|---|
+| Habilitada | solo los roles que están **a la vez** en el token y en `prisma.user_roles` | la de siempre según rol y organización |
+| Deshabilitada (vinculada a la cuenta) | ninguno | **401** `ACCOUNT_DISABLED` |
+| No existe: eliminada, cuenta de Keycloak que PRISMA no conoce, vínculo que no corresponde o duplicado, o ficha sin vincular que no cumple las condiciones del correo (incluida la deshabilitada) | ninguno | **403** `ACCESS_DENIED` |
+
+Todo endpoint que no sea público exige una ficha habilitada, también los que no piden ningún rol, y
+un endpoint nuevo queda cubierto sin tocar nada. Son públicos `/actuator/**`, `/api/version` y la
+documentación de la API, que responden igual cualquiera sea la cuenta.
+
+- **Quitar** un rol, deshabilitar o eliminar vale desde la petición siguiente. **Sumar** un rol vale
+  cuando el token se renueva con él.
+- Un rol asignado solo en la consola de Keycloak **no concede nada**: los roles se administran desde
+  PRISMA. Antes de desplegar en un entorno existente,
+  [listar las diferencias](operacion/RUNBOOK.md#roles-de-keycloak-y-roles-guardados-en-prisma).
+- Los controles propios de cada servicio (organización, conflicto de interés, gestión de usuarios)
+  se mantienen y siguen decidiendo por lo guardado.
+- **Alcance:** el control es de `backend-core`; no revoca la sesión en Keycloak. La interfaz arma
+  menús y botones con los roles del token, así que hasta la renovación puede ofrecer una acción que
+  la API ya rechaza.
 
 ## MFA (TOTP) obligatoria por rol
 
