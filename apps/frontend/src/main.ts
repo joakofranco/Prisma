@@ -7,6 +7,7 @@ import { useThemeStore } from './stores/theme';
 import './assets/styles/main.css';
 import './plugins/chartjs';
 import { initLogRocket } from './plugins/logrocket';
+import { isAgreementPath } from './utils/agreement';
 import { purgeExpiredDrafts } from './utils/evaluationDraft';
 
 initLogRocket();
@@ -30,8 +31,15 @@ useThemeStore().init();
 // defecto y redirige a Keycloak, lo que reescribe la URL vía History API y
 // destruye el fragmento `#state=...&code=...` que Keycloak necesita para
 // completar el login al volver del redirect.
-const authStore = useAuthStore();
-authStore.init().finally(() => {
+function mountApp() {
   app.use(router);
   app.mount('#app');
-});
+}
+
+// La página de los términos se lee sin sesión (RNF-PRV-02): ahí no se inicia Keycloak, que
+// mandaría al ingreso.
+if (isAgreementPath(window.location.pathname)) {
+  mountApp();
+} else {
+  useAuthStore().init().finally(mountApp);
+}

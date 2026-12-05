@@ -15,6 +15,9 @@ Permite medir tiempos de respuesta, concurrencia, cálculo de madurez, generaci�
    PERF_ADMIN_USER=admin@prisma.local
    PERF_ADMIN_PASSWORD=<contraseña de esa cuenta>
    ```
+   La cuenta tiene que haber aceptado los términos de uso vigentes (ingresando una vez por la web). Si es una
+   cuenta solo de pruebas, se puede agregar `PERF_ACEPTAR_TERMINOS=1` para que la acepten los scripts. Las
+   cuentas `perf-` los aceptan en `make perf-setup`; hay que repetirlo cuando cambia la versión del texto.
 2. `make perf-setup`: construye la imagen de JMeter y crea, de forma idempotente, la organización `PERF-ORG`, 20 evaluadores `perf-NN@prisma.local`, un responsable, una evaluación por usuario y la evaluación `PERF-EVAL-COMPLETA` con todo el catálogo respondido. Deja `perf/data/datos.properties` (con las credenciales generadas, ignorado por git).
 3. `make perf CASO=CP-RND-01`.
 

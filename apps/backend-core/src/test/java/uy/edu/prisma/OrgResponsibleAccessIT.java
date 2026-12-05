@@ -32,6 +32,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uy.edu.prisma.application.AgreementService;
 import uy.edu.prisma.domain.entity.Evaluation;
 import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.entity.User;
@@ -74,6 +75,8 @@ class OrgResponsibleAccessIT {
   @Autowired private UserRepository userRepo;
   @Autowired private EvaluationRepository evaluationRepo;
   @Autowired private JdbcTemplate jdbc;
+
+  @Autowired private AgreementService agreement;
 
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
 
@@ -123,14 +126,23 @@ class OrgResponsibleAccessIT {
   }
 
   private User user(UserRole role, Organization... orgs) {
-    return userRepo.save(
-        User.builder()
-            .email(UUID.randomUUID() + "@prisma.uy")
-            .firstName("Persona")
-            .lastName(role.name())
-            .roles(new java.util.HashSet<>(Set.of(role)))
-            .organizations(new java.util.HashSet<>(List.of(orgs)))
-            .build());
+    User saved =
+        userRepo.save(
+            User.builder()
+                .email(UUID.randomUUID() + "@prisma.uy")
+                .firstName("Persona")
+                .lastName(role.name())
+                .roles(new java.util.HashSet<>(Set.of(role)))
+                .organizations(new java.util.HashSet<>(List.of(orgs)))
+                .build());
+    // Con los términos vigentes aceptados, para que la petición llegue a lo que acá se prueba.
+    jdbc.update(
+        "INSERT INTO prisma.agreement_acceptances (user_id, version, content_sha256)"
+            + " VALUES (?, ?, ?)",
+        saved.getId(),
+        agreement.document().version(),
+        "0".repeat(64));
+    return saved;
   }
 
   private org.springframework.test.web.servlet.ResultActions perform(
@@ -350,7 +362,8 @@ class OrgResponsibleAccessIT {
     assertCannotRead(user(UserRole.AUDITOR));
     assertCannotRead(user(UserRole.VIEWER, organization("De otro lector")));
     assertCannotRead(outsider);
-    // Un token sin ficha en la base no pertenece a ninguna organización.
+    // Un token sin ficha en la base no pertenece a ninguna organización (ni puede haber aceptado
+    // los términos, así que hoy ya lo corta ese filtro).
     mvc.perform(
             get("/api/evaluations/{id}/org-comments", evaluationId)
                 .with(

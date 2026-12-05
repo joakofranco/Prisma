@@ -836,6 +836,48 @@ envío. Si corre en modo `start` (producción, cache de temas activado), hay que
 contenedor de Keycloak (`docker compose restart keycloak`) después de cambiar cualquier archivo
 de `infra/keycloak/themes/`.
 
+## Publicar una versión de los términos de uso y privacidad
+
+El texto vigente es `apps/backend-core/src/main/resources/agreement/agreement.md`. Empieza con un
+encabezado:
+
+```
+---
+version: "1.0"
+status: aprobado
+---
+```
+
+1. Reemplazar el texto y cambiar `version` (hasta 20 caracteres: letras, números, punto y guion). Si el
+   cuerpo repite la versión en una línea «**Versión:**», tiene que coincidir.
+2. `status` es `preliminar` o `aprobado`. Mientras sea `preliminar` la pantalla muestra «Texto preliminar,
+   en validación».
+3. Revisar con `bash scripts/check-agreement.sh`: avisa si el estado no es `aprobado` o si quedan campos
+   `[POR COMPLETAR]`. Los despliegues de producción muestran el mismo aviso, sin interrumpirse.
+4. Antes de publicar, confirmar que lo que afirma el texto coincide con la instalación (proveedores,
+   grabación de sesiones, plazos de conservación, anonimización).
+5. Construir y desplegar `backend-core`: el archivo va dentro de la imagen. Un encabezado mal formado
+   impide que arranque.
+
+Al cambiar `version`, **todas las cuentas tienen que aceptar de nuevo**, incluso quienes tienen una sesión
+abierta (la web les muestra la pantalla en su siguiente petición). Cambiar el texto sin cambiar la versión
+no pide aceptar otra vez. Con varias réplicas, durante la actualización conviven las dos versiones: hacerlo
+en un momento de poco uso. Después de una versión nueva, volver a ejecutar `make perf-setup` antes de las
+pruebas de performance.
+
+Quién aceptó qué versión:
+
+```sql
+SELECT u.email, a.version, a.accepted_at
+FROM prisma.agreement_acceptances a LEFT JOIN prisma.users u ON u.id = a.user_id
+ORDER BY a.accepted_at DESC;
+```
+
+El enlace a los términos de la pantalla de ingreso es parte del tema de Keycloak: con Keycloak en modo
+`start` (producción) hay que reiniciarlo para que tome el cambio del tema
+(`docker compose restart keycloak`). El enlace apunta a `/terminos` en el mismo origen, así que funciona
+detrás de NGINX; con Keycloak accedido directo en otro puerto (desarrollo con Vite) no encuentra la página.
+
 ## Rotación de secretos (JWT/DB)
 
 1. Actualizar el valor en Keycloak y en `.env` — **excepción:** `KEYCLOAK_ADMIN_CLIENT_SECRET` no

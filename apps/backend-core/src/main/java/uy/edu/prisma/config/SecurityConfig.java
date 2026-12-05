@@ -1,5 +1,6 @@
 package uy.edu.prisma.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -14,6 +15,7 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -28,9 +30,11 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import uy.edu.prisma.application.AgreementService;
 import uy.edu.prisma.application.CurrentUserService;
 
 @Configuration
@@ -88,7 +92,11 @@ public class SecurityConfig {
 
   @Bean
   public SecurityFilterChain filterChain(
-      HttpSecurity http, JwtAuthenticationConverter jwtAuthenticationConverter) throws Exception {
+      HttpSecurity http,
+      JwtAuthenticationConverter jwtAuthenticationConverter,
+      AgreementService agreement,
+      ObjectMapper objectMapper)
+      throws Exception {
     http.cors(Customizer.withDefaults())
         .authorizeHttpRequests(
             auth ->
@@ -96,6 +104,9 @@ public class SecurityConfig {
                     .permitAll()
                     // Versión y entorno: los muestra la pantalla de login, antes de autenticarse.
                     .requestMatchers("/api/version")
+                    .permitAll()
+                    // El texto de los términos y la política (RNF-PRV-02): se lee sin ingresar.
+                    .requestMatchers(HttpMethod.GET, "/api/agreement")
                     .permitAll()
                     .requestMatchers("/api/v1/docs/**", "/swagger-ui/**", "/swagger-ui.html")
                     .permitAll()
@@ -106,7 +117,10 @@ public class SecurityConfig {
             oauth2 ->
                 oauth2
                     .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
-                    .accessDeniedHandler(new AccountAccessDeniedHandler()));
+                    .accessDeniedHandler(new AccountAccessDeniedHandler()))
+        // RNF-PRV-03: después de autenticar y antes de autorizar.
+        .addFilterBefore(
+            new AgreementGateFilter(agreement, objectMapper), AuthorizationFilter.class);
 
     return http.build();
   }

@@ -4,8 +4,8 @@ import secrets
 import string
 import sys
 
-from prisma_api import (ORG, PREFIJO, RESPONSABLE, USUARIO_DOMINIO, USUARIO_PREFIJO, ErrorApi, api, letras, paginar,
-                        token_admin, token_password)
+from prisma_api import (ORG, PREFIJO, RESPONSABLE, USUARIO_DOMINIO, USUARIO_PREFIJO, ErrorApi, aceptar_terminos, api,
+                        letras, paginar, token_admin, token_password)
 from summary import leer_props
 
 DATOS = "/perf/data/datos.properties"
@@ -129,8 +129,11 @@ def main():
         print(f"Evaluación {nombre} lista para reportes PDF (estado APPROVED)")
     aprobada = aprobadas[0]
 
-    token_password(f"{USUARIO_PREFIJO}01@{USUARIO_DOMINIO}", clave)
-    print("Inicio de sesión de un usuario PERF- verificado")
+    # Sin aceptar los términos la API rechaza todo: la aceptan las cuentas PERF-, que crea este script.
+    cuentas = [RESPONSABLE] + [f"{USUARIO_PREFIJO}{i:02d}@{USUARIO_DOMINIO}" for i in range(1, CANTIDAD + 1)]
+    for email in cuentas:
+        aceptar_terminos(token_password(email, clave))
+    print(f"Inicio de sesión verificado y términos aceptados en {len(cuentas)} usuarios PERF-")
 
     salida = [
         f"total_usuarios={CANTIDAD}",

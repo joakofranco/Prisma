@@ -348,6 +348,12 @@ No tienen relaciones con el resto del modelo: guardan parámetros de la platafor
 | `alert_settings` | V39 | Configuración del correo de alertas de Alertmanager (destinatarios, servidor SMTP, TLS). Fila única (`id = 1`). La contraseña SMTP no se guarda en la base: solo `password_set`. |
 | `shedlock` | V40 | Bloqueos de las tareas programadas, para que con varias réplicas de `backend-core` cada tarea corra una sola vez. Está en el schema por defecto, no en `prisma`. |
 
+## Aceptación de los términos (V54)
+
+`agreement_acceptances` guarda una fila por usuario y versión de los términos de uso y privacidad aceptada:
+`id`, `user_id`, `version`, `content_sha256` y `accepted_at`, con `UNIQUE (user_id, version)`. `user_id`
+no tiene clave foránea, como en `audit_logs`: la constancia se conserva si se elimina el usuario.
+
 ## Cardinalidades — resumen
 
 | Relación | Cardinalidad | `ON DELETE` |

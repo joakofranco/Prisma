@@ -29,6 +29,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import uy.edu.prisma.application.AgreementService;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
 
 /**
@@ -62,6 +63,8 @@ class IdentityByKeycloakAccountIT {
 
   @Autowired private MockMvc mockMvc;
   @Autowired private JdbcTemplate jdbc;
+
+  @Autowired private AgreementService agreement;
 
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
 
@@ -101,7 +104,18 @@ class IdentityByKeycloakAccountIT {
         "INSERT INTO prisma.user_organizations (user_id, organization_id) VALUES (?, ?)",
         id,
         organization);
+    acceptTerms(id);
     return new Account(id, email, keycloakId);
+  }
+
+  // Con los términos vigentes aceptados, para que la petición llegue a lo que acá se prueba.
+  private void acceptTerms(UUID userId) {
+    jdbc.update(
+        "INSERT INTO prisma.agreement_acceptances (user_id, version, content_sha256)"
+            + " VALUES (?, ?, ?) ON CONFLICT (user_id, version) DO NOTHING",
+        userId,
+        agreement.document().version(),
+        "0".repeat(64));
   }
 
   private int status(

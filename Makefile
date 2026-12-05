@@ -339,6 +339,7 @@ prod-up: ## Producción: generar las contraseñas que falten (como prod-secrets)
 	@./scripts/generate-prod-secrets.sh
 	$(DC) -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --remove-orphans
 	@echo "Stack de produccion levantado. Si se generaron claves, se mostraron arriba y quedaron en .env"
+	@bash scripts/check-agreement.sh
 
 deploy-cloudflare: ## Publicar con Cloudflare Tunnel: deja el .env coherente con el dominio (URL pública, CORS e issuers de confianza), levanta el stack con docker-compose.cloudflare.yml y comprueba que la API aceptará los tokens del dominio. Idempotente
 #> DOMINIO=prisma.tudominio.com  dominio público (obligatorio)    PROD=1  sumar docker-compose.prod.yml

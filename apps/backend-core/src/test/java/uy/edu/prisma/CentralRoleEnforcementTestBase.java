@@ -38,6 +38,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import uy.edu.prisma.application.AgreementService;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
 
 /**
@@ -62,6 +63,8 @@ abstract class CentralRoleEnforcementTestBase {
   @Autowired
   @Qualifier("requestMappingHandlerMapping")
   private RequestMappingHandlerMapping handlerMapping;
+
+  @Autowired private AgreementService agreement;
 
   @MockitoBean private KeycloakAdminClient keycloakAdmin;
 
@@ -105,6 +108,13 @@ abstract class CentralRoleEnforcementTestBase {
         "INSERT INTO prisma.user_organizations (user_id, organization_id) VALUES (?, ?)",
         id,
         organization);
+    // Con los términos vigentes aceptados: acá se prueba lo que la autorización decide.
+    jdbc.update(
+        "INSERT INTO prisma.agreement_acceptances (user_id, version, content_sha256)"
+            + " VALUES (?, ?, ?)",
+        id,
+        agreement.document().version(),
+        "0".repeat(64));
     return new Account(id, email, keycloakId);
   }
 
@@ -337,6 +347,8 @@ abstract class CentralRoleEnforcementTestBase {
     assertEquals(200, mockMvc.perform(get("/api/version")).andReturn().getResponse().getStatus());
     assertEquals(200, status(get("/api/version"), unknownAccount(), ALL_ROLES));
     assertEquals(200, status(get("/api/version"), account(false, "VIEWER"), "VIEWER"));
+    assertEquals(200, status(get("/api/agreement"), unknownAccount(), ALL_ROLES));
+    assertEquals(200, status(get("/api/agreement"), account(false, "VIEWER"), "VIEWER"));
     assertEquals(200, status(get("/actuator/health/liveness"), account(false, "VIEWER"), "VIEWER"));
   }
 
@@ -353,6 +365,14 @@ abstract class CentralRoleEnforcementTestBase {
     jdbc.update("UPDATE prisma.users SET keycloak_id = NULL WHERE id = ?", SEED_ID);
     Account seed = new Account(SEED_ID, SEED_EMAIL, UUID.randomUUID());
 
+    assertEquals(
+        200,
+        status(
+            json(
+                post("/api/agreement/acceptance"),
+                "{\"version\":\"" + agreement.document().version() + "\"}"),
+            seed,
+            "PRISMA_ADMIN"));
     assertEquals(200, status(get("/api/admin/email-settings"), seed, "PRISMA_ADMIN"));
     assertEquals(204, status(login(), seed, "PRISMA_ADMIN"));
     assertEquals(
@@ -411,6 +431,8 @@ abstract class CentralRoleEnforcementTestBase {
               for (String path : info.getPatternValues()) {
                 if (path.startsWith("/api/")
                     && !path.equals("/api/version")
+                    // Público (solo GET): el texto de los términos se lee sin ingresar.
+                    && !path.equals("/api/agreement")
                     && !path.startsWith("/api/v1/docs")) {
                   info.getMethodsCondition()
                       .getMethods()

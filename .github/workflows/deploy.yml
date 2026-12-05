@@ -99,6 +99,7 @@ jobs:
             $COMPOSE pull
             $COMPOSE --profile full up -d --remove-orphans
             docker system prune -f
+            if [ "$DEPLOY_ENV" = "prod" ]; then bash scripts/check-agreement.sh || true; fi
 
       # -------- Smoke tests post-deploy --------
       - name: Smoke tests

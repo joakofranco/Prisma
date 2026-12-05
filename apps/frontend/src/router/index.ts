@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { AGREEMENT_PATH } from '@/utils/agreement';
 import type { UserRole } from '@/types';
 
 const routes: RouteRecordRaw[] = [
@@ -158,6 +159,13 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true, title: 'Mi Cuenta' },
   },
   {
+    // RNF-PRV-02: términos de uso y política de privacidad, legibles sin sesión.
+    path: AGREEMENT_PATH,
+    name: 'Agreement',
+    component: () => import('@/views/agreement/AgreementView.vue'),
+    meta: { requiresAuth: false, public: true, layout: 'blank', title: 'Términos y privacidad' },
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
     component: () => import('@/views/errors/NotFoundView.vue'),
@@ -174,6 +182,12 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to, _from, next) => {
+  // Las páginas públicas no inician Keycloak (ver main.ts).
+  if (to.meta.public) {
+    next();
+    return;
+  }
+
   const authStore = useAuthStore();
 
   if (!authStore.keycloakReady) {
