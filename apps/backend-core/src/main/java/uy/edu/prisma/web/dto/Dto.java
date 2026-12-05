@@ -1077,7 +1077,10 @@ public class Dto {
       String scanStatus,
       // QUEUED / INDEXING / INDEXED / ERROR / NOT_INDEXABLE y, si corresponde, el motivo.
       String indexStatus,
-      String indexError) {
+      String indexError,
+      // Si quien consulta puede eliminarla por quién es (RF-EVI-08). El estado de la evaluación se
+      // evalúa aparte.
+      boolean canDelete) {
 
     public EvidenceDto(
         UUID id,
@@ -1106,7 +1109,8 @@ public class Dto {
           aiIndexed,
           scanStatus,
           aiIndexed ? "INDEXED" : "NOT_INDEXABLE",
-          null);
+          null,
+          false);
     }
   }
 

@@ -82,6 +82,7 @@ graph LR
   Resp --> UC14
   Resp --> UC16
 
+  Eval --> UC5
   Eval --> UC6
   Eval --> UC7
   Eval --> UC8
@@ -145,7 +146,8 @@ graph LR
   versionada (`catalog_versions`).
 
 ### UC5 — Crear evaluación
-- **Actores:** `PRISMA_ADMIN`, `ORG_RESPONSIBLE`.
+- **Actores:** `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` (los dos últimos, en las
+  organizaciones a las que acceden).
 - **Endpoint:** `POST /api/evaluations`.
 - **Flujo:** se elige organización, versión de catálogo y, opcionalmente, un perfil comunitario que
   acota los controles a evaluar. Arranca en estado `DRAFT`.

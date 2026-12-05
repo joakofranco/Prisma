@@ -14,7 +14,7 @@ necesita qué, y para qué", con criterios de aceptación verificables.
 |---|---|
 | `PRISMA_ADMIN` | Administrador de la **plataforma**: global, no pertenece a ninguna organización, sin restricciones. |
 | `ORG_RESPONSIBLE` | Administrador/dueño de **su propia** organización: crea evaluaciones, gestiona los usuarios de su organización, arma el plan de mejora. |
-| `INTERNAL_EVALUATOR` | Responde la autoevaluación de su organización y calcula madurez, sin las capacidades administrativas de `ORG_RESPONSIBLE`. |
+| `INTERNAL_EVALUATOR` | Crea evaluaciones, responde la autoevaluación de su organización y calcula madurez, sin las capacidades administrativas de `ORG_RESPONSIBLE`. |
 | `AUDITOR` | Acotado explícitamente a las organizaciones que se le asignaron (`auditedOrganizationIds`) -- no es un rol global. Revisa evaluaciones en auditoría y registra observaciones. |
 | `VIEWER` | Sólo lectura dentro de su organización. |
 
@@ -266,11 +266,12 @@ Ciclo de vida completo: `DRAFT → IN_PROGRESS → READY_FOR_AUDIT → IN_AUDIT 
 y roles habilitados en [`docs/arquitectura/API.md`](../arquitectura/API.md).
 
 ### HU-EVAL-01 — Crear una evaluación
-> Como `ORG_RESPONSIBLE`, quiero crear una evaluación nueva para mi organización, eligiendo
+> Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero crear una evaluación nueva para mi organización, eligiendo
 > versión de catálogo y, opcionalmente, un perfil comunitario.
 
 - Nace en estado `DRAFT`.
-- **Implementado en:** `POST /api/evaluations`.
+- Mientras no comenzó, los mismos roles pueden cambiarle el perfil comunitario.
+- **Implementado en:** `POST /api/evaluations`, `PATCH /api/evaluations/{id}/profile`.
 
 ### HU-EVAL-02 — Responder la autoevaluación control por control
 > Como `ORG_RESPONSIBLE`/`INTERNAL_EVALUATOR`, quiero marcar cada control como cumple/no cumple y

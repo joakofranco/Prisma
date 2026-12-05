@@ -15,6 +15,7 @@
         </p>
       </div>
       <BaseButton
+        v-if="canWrite"
         variant="primary"
         :disabled="!canModify"
         :title="canModify ? undefined : lockedReason"
@@ -29,7 +30,7 @@
     <!-- Desde que se envía a auditoría la organización no puede cambiar la evidencia (el backend lo
     rechaza): se avisa y se deshabilitan subir, analizar con IA y eliminar. Descargar y ver siguen. -->
     <div
-      v-if="!canModify"
+      v-if="canWrite && !canModify"
       class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
       role="status"
       data-testid="evidence-locked"
@@ -138,6 +139,7 @@
               Error al indexar
             </span>
             <button
+              v-if="canWrite"
               class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 disabled:opacity-50 disabled:cursor-not-allowed dark:hover:text-blue-300 dark:text-slate-400"
               :disabled="reindexingId === ev.id || !canModify"
               :title="canModify ? 'Volver a intentar indexarla' : lockedReason"
@@ -149,9 +151,7 @@
             </button>
           </span>
           <button
-            v-else-if="
-              isUsable(ev) && isAiAnalyzable(ev.fileType) && indexStatus(ev) !== 'NOT_INDEXABLE'
-            "
+            v-else-if="canWrite && canRequestIndex(ev)"
             class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 disabled:opacity-50 disabled:cursor-not-allowed dark:hover:text-blue-300 dark:text-slate-400"
             :disabled="reindexingId === ev.id || !canModify"
             :title="canModify ? undefined : lockedReason"
@@ -161,6 +161,9 @@
             <SparklesIcon class="w-3.5 h-3.5" />
             {{ reindexingId === ev.id ? 'Analizando…' : 'Analizar con IA' }}
           </button>
+          <span v-else-if="canRequestIndex(ev)" class="text-xs text-slate-500 dark:text-slate-400">
+            Sin indexar
+          </span>
           <span
             v-else
             class="text-xs text-slate-500 dark:text-slate-400"
@@ -186,9 +189,10 @@
               <ArrowDownTrayIcon class="w-4 h-4" />
             </button>
             <button
+              v-if="canWrite"
               class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 dark:text-slate-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-              :title="canModify ? 'Eliminar evidencia' : lockedReason"
-              :disabled="!canModify"
+              :title="deleteTitle(ev)"
+              :disabled="!canModify || ev.canDelete === false"
               data-testid="delete-evidence"
               @click="confirmDeleteEvidence(ev)"
             >
@@ -617,6 +621,10 @@
 
   // Descargan PRISMA_ADMIN, ORG_RESPONSIBLE y AUDITOR (el backend lo exige igual). El archivo se pide con
   // el JWT y se guarda desde un blob: no hay un enlace directo al almacenamiento.
+  // Subir, analizar con IA y eliminar: los mismos roles del @PreAuthorize de EvidenceController.
+  // Al resto no se le muestran.
+  const canWrite = authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'INTERNAL_EVALUATOR');
+
   const canDownload = authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'AUDITOR');
 
   async function downloadEvidence(ev: Evidence) {
@@ -680,6 +688,20 @@
   });
   onBeforeUnmount(releasePreviewUrl);
   onBeforeUnmount(stopIndexPolling);
+
+  function canRequestIndex(ev: Evidence) {
+    return isUsable(ev) && isAiAnalyzable(ev.fileType) && indexStatus(ev) !== 'NOT_INDEXABLE';
+  }
+
+  // RF-EVI-08: lo resuelve el backend (`canDelete`), porque el front no conoce el id del usuario en
+  // la base ni si es un evaluador general.
+  function deleteTitle(ev: Evidence) {
+    if (!canModify.value) return lockedReason.value;
+    if (ev.canDelete === false) {
+      return 'Solo quien subió la evidencia o el responsable de la organización puede eliminarla';
+    }
+    return 'Eliminar evidencia';
+  }
 
   function confirmDeleteEvidence(ev: Evidence) {
     if (confirm(`¿Eliminar la evidencia "${ev.fileName}"?`)) {

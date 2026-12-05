@@ -124,6 +124,7 @@
         :key="item.key"
         type="button"
         :disabled="item.disabled || (busy && item.kind === 'status')"
+        :title="item.disabled ? item.disabledReason : undefined"
         class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
         :class="
           item.kind === 'delete'

@@ -106,7 +106,8 @@
             type="button"
             class="mt-1 text-xs font-semibold text-amber-700 hover:text-amber-900 hover:underline disabled:opacity-50 dark:text-amber-300 dark:hover:text-amber-200"
             data-testid="resend-invitation"
-            :disabled="resendingId === (row as User).id"
+            :disabled="resendingId === (row as User).id || !canManageUser(row as User)"
+            :title="canManageUser(row as User) ? undefined : OUT_OF_SCOPE_REASON"
             @click="resendInvitation(row as User)"
           >
             {{ resendingId === (row as User).id ? 'Reenviando…' : 'Reenviar invitación' }}
@@ -153,13 +154,18 @@
         <button
           class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:text-slate-200"
           :title="
-            (row as User).id === authStore.user?.id
-              ? 'No podés deshabilitar tu propia cuenta'
-              : (row as User).enabled
-                ? 'Deshabilitar usuario'
-                : 'Habilitar usuario'
+            !canManageUser(row as User)
+              ? OUT_OF_SCOPE_REASON
+              : (row as User).id === authStore.user?.id
+                ? 'No podés deshabilitar tu propia cuenta'
+                : (row as User).enabled
+                  ? 'Deshabilitar usuario'
+                  : 'Habilitar usuario'
           "
-          :disabled="(row as User).enabled && (row as User).id === authStore.user?.id"
+          :disabled="
+            !canManageUser(row as User) ||
+            ((row as User).enabled && (row as User).id === authStore.user?.id)
+          "
           @click="toggleEnabled(row as User)"
         >
           <NoSymbolIcon v-if="(row as User).enabled" class="w-4 h-4" />
@@ -183,15 +189,19 @@
           <LockOpenIcon class="w-4 h-4" />
         </button>
         <button
-          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          title="Editar usuario"
+          class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:text-slate-200"
+          :title="canManageUser(row as User) ? 'Editar usuario' : OUT_OF_SCOPE_REASON"
+          :disabled="!canManageUser(row as User)"
+          data-testid="edit-user"
           @click="editUser(row)"
         >
           <PencilIcon class="w-4 h-4" />
         </button>
         <button
-          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300"
-          title="Eliminar usuario"
+          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent dark:hover:bg-red-950 dark:hover:text-red-300"
+          :title="canManageUser(row as User) ? 'Eliminar usuario' : OUT_OF_SCOPE_REASON"
+          :disabled="!canManageUser(row as User)"
+          data-testid="delete-user"
           @click="confirmDelete(row)"
         >
           <TrashIcon class="w-4 h-4" />
@@ -440,6 +450,19 @@
   // UserService ya lo exige del lado del backend; acá se refleja en la UI para que no intente
   // algo que el backend igual va a rechazar (elegir otra organización, otorgar el rol global).
   const isPlatformAdmin = computed(() => authStore.isAdmin);
+
+  // El responsable solo administra usuarios cuyas organizaciones son todas suyas (mismo criterio que
+  // UserService.assertCanManage). Sus organizaciones son las que le devuelve el listado; si no se
+  // pudieron cargar no se bloquea nada y valida el backend.
+  const OUT_OF_SCOPE_REASON =
+    'No podés administrar este usuario: no pertenece solo a tus organizaciones';
+  function canManageUser(user: User): boolean {
+    if (authStore.isAdmin) return true;
+    const own = new Set(orgStore.organizations.map((o) => o.id));
+    if (own.size === 0) return true;
+    const theirs = user.organizationIds ?? [];
+    return theirs.length > 0 && theirs.every((id) => own.has(id));
+  }
 
   // Ver el comentario en OrganizationsView.vue: hay que usar storeToRefs, no desestructurar el
   // store directamente, o la tabla deja de reaccionar a fetchUsers().

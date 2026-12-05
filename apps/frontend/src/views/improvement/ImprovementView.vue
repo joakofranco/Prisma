@@ -32,12 +32,18 @@
             variant="secondary"
             :loading="loadingSuggestions"
             :disabled="!canEditFully"
+            :title="planLockedReason"
             @click="openSuggestModal"
           >
             <SparklesIcon class="w-4 h-4" />
             Generar Sugerencias
           </BaseButton>
-          <BaseButton variant="primary" :disabled="!canEditFully" @click="openCreateModal">
+          <BaseButton
+            variant="primary"
+            :disabled="!canEditFully"
+            :title="planLockedReason"
+            @click="openCreateModal"
+          >
             <PlusIcon class="w-4 h-4" />
             Nueva Acción
           </BaseButton>
@@ -145,6 +151,8 @@
       <MaturityGapSection
         :results="results"
         :planned-control-ids="plannedControlIds"
+        :can-create="canManage"
+        :create-blocked-reason="planLockedReason"
         @create-action="openCreateFromGap"
       />
 
@@ -160,7 +168,7 @@
               >({{ plans.length }})</span
             >
           </p>
-          <div class="relative">
+          <div v-if="canExport" class="relative">
             <button
               type="button"
               class="inline-flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -684,6 +692,20 @@
   );
   const canEditStatus = computed(() => canManage.value && !isClosed.value);
   const canEditFully = computed(() => canEditStatus.value && !isApproved.value);
+  // Por qué el estado de la evaluación impide crear acciones (undefined = no lo impide).
+  const planLockedReason = computed(() => {
+    if (isApproved.value) {
+      return 'La evaluación está Aprobada: solo se puede actualizar el estado de cada acción.';
+    }
+    if (isClosed.value) {
+      return 'El plan de mejora no está activo: la evaluación está en borrador o archivada.';
+    }
+    return undefined;
+  });
+  // Mismos roles que el @PreAuthorize de las exportaciones del plan en ReportsController.
+  const canExport = computed(() =>
+    authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'AUDITOR'),
+  );
 
   async function fetchEvaluationStatus() {
     try {
@@ -760,6 +782,8 @@
   }
 
   async function refreshActiveCount() {
+    // Los trabajos de IA son de quien puede administrar el plan; el indicador solo lo ven ellos.
+    if (!canManage.value) return;
     try {
       const { data } = await aiJobsService.listMine();
       aiActiveCount.value = data.filter((j) => isActive(j.status)).length;

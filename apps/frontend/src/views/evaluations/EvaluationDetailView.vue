@@ -445,6 +445,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { useEvaluationsStore } from '@/stores/evaluations';
   import { useAuthStore } from '@/stores/auth';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     auditService,
     catalogService,
@@ -555,7 +556,7 @@
       !!evaluation.value &&
       evaluation.value.status === 'DRAFT' &&
       responses.value.length === 0 &&
-      authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE'),
+      authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES),
   );
 
   async function openProfileModal() {

@@ -205,7 +205,7 @@
     </template>
 
     <section
-      v-if="inAuditEvaluations.length > 0"
+      v-if="canGetPreliminary && inAuditEvaluations.length > 0"
       aria-labelledby="preliminary-title"
       class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
     >
@@ -265,6 +265,7 @@
   } from '@/utils/helpers';
   import { saveBlob } from '@/utils/files';
   import { useNotification } from '@/composables/useUtils';
+  import { useAuthStore } from '@/stores/auth';
   import BaseButton from '@/components/common/BaseButton.vue';
   import ReportVerifier from '@/components/reports/ReportVerifier.vue';
   import {
@@ -291,6 +292,9 @@
   }
 
   const notification = useNotification();
+  // El informe preliminar es del auditor (mismos roles que su @PreAuthorize): al responsable de la
+  // organización no se le ofrece.
+  const canGetPreliminary = useAuthStore().hasAnyRole('PRISMA_ADMIN', 'AUDITOR');
 
   const loading = ref(true);
   const evaluations = ref<Evaluation[]>([]);

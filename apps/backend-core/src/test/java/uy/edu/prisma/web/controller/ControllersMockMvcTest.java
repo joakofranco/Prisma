@@ -1270,13 +1270,15 @@ class ControllersMockMvcTest {
                     false,
                     "CLEAN",
                     "ERROR",
-                    "No se pudo indexar")));
+                    "No se pudo indexar",
+                    true)));
 
     evidence
         .perform(get("/api/evidence/evaluation/{e}", evalId))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].indexStatus").value("ERROR"))
-        .andExpect(jsonPath("$[0].indexError").value("No se pudo indexar"));
+        .andExpect(jsonPath("$[0].indexError").value("No se pudo indexar"))
+        .andExpect(jsonPath("$[0].canDelete").value(true));
   }
 
   @Test
