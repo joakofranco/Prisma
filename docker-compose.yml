@@ -517,6 +517,8 @@ services:
   # Con ella contesta «Heuristics.Limits.Exceeded.*» y backend-core deja la evidencia en cuarentena.
   # MaxFileSize va POR ENCIMA de MaxScanSize a propósito: una entrada comprimida de un ZIP que
   # supera MaxFileSize se recorta sin alerta; así, antes de recortarse ya superó MaxScanSize.
+  # AlertEncrypted: lo mismo con el contenido cifrado (ZIP, 7z o RAR con contraseña, PDF que no puede
+  # descifrar), que sin la alerta contesta OK: responde «Heuristics.Encrypted.*» y queda en cuarentena.
   # No actualizar este servicio sin actualizar backend-core (ver docs/operacion/RUNBOOK.md).
   clamav:
     image: clamav/clamav:1.4
@@ -528,6 +530,7 @@ services:
       CLAMD_CONF_MaxScanSize: 210M
       CLAMD_CONF_MaxFileSize: 220M
       CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
     volumes:
       - clamav-data:/var/lib/clamav
     healthcheck:

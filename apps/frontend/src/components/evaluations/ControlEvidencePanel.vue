@@ -160,6 +160,7 @@
     type MalwareRejection,
   } from '@/utils/evidenceUpload';
   import { formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { notAnalyzableText } from '@/utils/notAnalyzable';
   import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import type { Evidence, IndexStatus } from '@/types';
 
@@ -222,8 +223,7 @@
   function scanInfo(ev: Evidence) {
     if (ev.notAnalyzable) {
       return {
-        label:
-          'En cuarentena: supera los límites del antivirus, así que el vínculo no tendrá efecto',
+        label: `En cuarentena: ${notAnalyzableText(ev.notAnalyzableCause).blocked}, así que el vínculo no tendrá efecto`,
         classes: 'text-amber-800 dark:text-amber-300',
       };
     }
@@ -335,8 +335,9 @@
     try {
       const { data } = await evidenceService.upload(form);
       if (data?.notAnalyzable) {
+        const text = notAnalyzableText(data.notAnalyzableCause);
         notification.warning(
-          'Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque supera sus límites, así que no se podrá usar. Elimínela desde «Evidencias» y suba un archivo más chico o dividido en partes',
+          `Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque ${text.short}, así que no se podrá usar. Elimínela desde «Evidencias» y ${text.fix}`,
         );
       } else if (data?.scanStatus === 'QUARANTINED') {
         notification.warning(

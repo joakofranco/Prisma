@@ -20,8 +20,9 @@ import uy.edu.prisma.infrastructure.ClamAvClient;
 /**
  * Reanaliza las evidencias en cuarentena. Un archivo que no se puede analizar no frena a los demás:
  * pasa al final de la fila y se reintenta cada vez más espaciado. Si el antivirus no contesta, la
- * pasada se corta. El que supera los límites del antivirus se reintenta mucho más espaciado (de 1 h
- * a 1 día): solo cambia si cambian los límites.
+ * pasada se corta. El que el antivirus no puede revisar entero (límites, contenido cifrado o
+ * comprimido que no se abre) se reintenta mucho más espaciado (de 1 h a 1 día): solo cambia si
+ * cambia la configuración.
  *
  * <p>El historial de intentos vive en memoria de cada réplica: al reiniciar, o si la pasada la toma
  * otra réplica, se empieza de cero. Solo cambia el orden y la frecuencia de los reintentos, nunca
@@ -102,7 +103,7 @@ public class EvidenceRescanScheduler {
       try {
         ClamAvClient.Status status = evidenceService.rescanQuarantined(id);
         if (status == ClamAvClient.Status.NOT_ANALYZABLE) {
-          // clamd contestó: no está caído. El archivo supera sus límites.
+          // clamd contestó: no está caído. El archivo no se puede revisar entero.
           backOff(
               id,
               EvidenceScanMetrics.Reason.LIMITS_EXCEEDED,

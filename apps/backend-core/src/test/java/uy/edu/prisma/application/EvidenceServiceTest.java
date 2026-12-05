@@ -739,7 +739,7 @@ class EvidenceServiceTest {
   @Test
   void aFileOverTheLimitsIsReleasedWhenALaterScanCoversItWhole() {
     Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
-    e.markNotAnalyzable("MaxScanSize");
+    e.markNotAnalyzable(Evidence.NotAnalyzableCause.LIMITS, "MaxScanSize");
     stubObject("x".getBytes(StandardCharsets.US_ASCII));
     when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.CLEAN, null));
 
@@ -753,7 +753,7 @@ class EvidenceServiceTest {
   @Test
   void aFileOverTheLimitsCannotBeUsedAndTheMessageSaysWhy() {
     Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
-    e.markNotAnalyzable("MaxFiles");
+    e.markNotAnalyzable(Evidence.NotAnalyzableCause.LIMITS, "MaxFiles");
 
     ConflictException download =
         assertThrows(ConflictException.class, () -> service.download(e.getId()));
@@ -764,6 +764,98 @@ class EvidenceServiceTest {
     assertTrue(download.getMessage().contains("MaxFiles"));
     assertEquals(download.getMessage(), link.getMessage());
     verify(s3Client, never()).getObject(any(GetObjectRequest.class));
+  }
+
+  // ---- Contenido cifrado o que el antivirus no abre ----
+
+  private static byte[] zipWithAnUnsupportedNestedEntry() throws Exception {
+    byte[] inner =
+        UnscannableContentInspectorTest.withMethod(
+            UnscannableContentInspectorTest.zip("a.txt", "contenido".getBytes()), 14, 14);
+    return UnscannableContentInspectorTest.zip("dentro.zip", inner);
+  }
+
+  @Test
+  void anUploadTheAntivirusCalledCleanButCannotOpenIsStoredInQuarantine() throws Exception {
+    readyToUpload();
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file", "respaldo.zip", "application/zip", zipWithAnUnsupportedNestedEntry());
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertTrue(result.notAnalyzable());
+    assertEquals("UNREADABLE", result.notAnalyzableCause());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertTrue(saved.getValue().getIndexError().contains("ZipMethod14"));
+    assertTrue(saved.getValue().getIndexError().contains("Deflate"));
+    verify(auditLog)
+        .recordIndependently(
+            eq("EVIDENCE_QUARANTINED"), any(), contains("PRISMA.Unreadable.ZipMethod14"));
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
+  void anUploadWithEncryptedContentGetsItsOwnAdvice() throws Exception {
+    readyToUpload();
+    when(clamAv.scan(any()))
+        .thenReturn(ClamAvClient.ScanResult.notAnalyzable("Heuristics.Encrypted.PDF"));
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, pdfFile());
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertEquals("ENCRYPTED", result.notAnalyzableCause());
+    ArgumentCaptor<Evidence> saved = ArgumentCaptor.forClass(Evidence.class);
+    verify(evidenceRepo).save(saved.capture());
+    assertTrue(saved.getValue().getIndexError().contains("sin contraseña"));
+    assertFalse(saved.getValue().getIndexError().contains("más chico"));
+    verify(s3Client, times(1)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+  }
+
+  @Test
+  void anInfectionIsNotDowngradedByWhatCannotBeOpened() throws Exception {
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(clamAv.scan(any())).thenReturn(scan(ClamAvClient.Status.INFECTED, "Eicar-Test-Signature"));
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file", "respaldo.zip", "application/zip", zipWithAnUnsupportedNestedEntry());
+
+    assertThrows(
+        MalwareDetectedException.class, () -> service.upload(eval.getId(), null, null, file));
+
+    verify(evidenceRepo, never()).save(any(Evidence.class));
+  }
+
+  @Test
+  void rescanNeverReleasesNorDeletesWhatCannotBeOpened() throws Exception {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    stubObject(zipWithAnUnsupportedNestedEntry());
+
+    assertEquals(ClamAvClient.Status.NOT_ANALYZABLE, service.rescanQuarantined(e.getId()));
+
+    assertEquals(Evidence.ScanStatus.QUARANTINED, e.getScanStatus());
+    assertEquals(Evidence.NotAnalyzableCause.UNREADABLE, e.notAnalyzableCause());
+    verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    verify(indexService, never()).enqueue(any());
+  }
+
+  @Test
+  void theCauseIsReadBackFromTheStoredReason() {
+    Evidence e = storedEvidence(Evidence.ScanStatus.QUARANTINED);
+    assertNull(e.notAnalyzableCause());
+    for (Evidence.NotAnalyzableCause cause : Evidence.NotAnalyzableCause.values()) {
+      e.markNotAnalyzable(cause, "x");
+
+      assertEquals(cause, e.notAnalyzableCause());
+    }
+    // El motivo que ya está guardado en la base para los límites.
+    e.setIndexError(
+        Evidence.NOT_ANALYZABLE_REASON
+            + " (supera el límite MaxScanSize). No se puede usar: elimínela y suba un archivo más"
+            + " chico o dividido en partes.");
+    assertEquals(Evidence.NotAnalyzableCause.LIMITS, e.notAnalyzableCause());
   }
 
   @Test

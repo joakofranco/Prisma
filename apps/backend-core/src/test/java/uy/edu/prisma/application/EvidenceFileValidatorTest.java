@@ -167,6 +167,30 @@ class EvidenceFileValidatorTest {
         validator.validate(file("a.zip", zipWith("notas..v2/a..b.txt"))));
   }
 
+  @Test
+  void aZipThatCannotBeOpenedIsRejectedSayingWhy() throws Exception {
+    byte[] plain = UnscannableContentInspectorTest.zip("a.txt", "contenido".getBytes());
+
+    for (byte[] content :
+        List.of(
+            UnscannableContentInspectorTest.withEncryptedFlag(plain),
+            UnscannableContentInspectorTest.withMethod(plain, 14, 14))) {
+      String message = messageOfRejection("a.zip", content);
+      assertTrue(message.contains("contraseña"), message);
+      assertTrue(message.contains("Deflate"), message);
+    }
+  }
+
+  @Test
+  void aPasswordProtectedDocxIsRejectedSayingWhy() {
+    byte[] ole2 = {
+      (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1, 0, 0
+    };
+
+    assertTrue(messageOfRejection("a.docx", ole2).contains("sin contraseña"));
+    assertTrue(messageOfRejection("a.pdf", ole2).contains("no corresponde"));
+  }
+
   // ---- PRI-281: lista configurable ----
 
   @Test

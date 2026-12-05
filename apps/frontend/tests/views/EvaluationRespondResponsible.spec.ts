@@ -275,6 +275,25 @@ describe('Cuestionario del Responsable de Organización', () => {
     expect(find(wrapper, 'evidence-scan').text()).toContain('supera los límites del antivirus');
   });
 
+  it.each([
+    ['ENCRYPTED', 'tiene contenido cifrado o protegido'],
+    ['UNREADABLE', 'tiene un comprimido que el antivirus no puede abrir'],
+  ])('dice el motivo cuando no se puede analizar entera (%s)', async (cause, reason) => {
+    evidenceService.getByEvaluation.mockResolvedValue({
+      data: [
+        evidence('cerrada', ['k1'], {
+          scanStatus: 'QUARANTINED',
+          notAnalyzable: true,
+          notAnalyzableCause: cause,
+        }),
+      ],
+    });
+    const wrapper = await mountView('ORG_RESPONSIBLE');
+
+    expect(find(wrapper, 'evidence-scan').text()).toContain(reason);
+    expect(find(wrapper, 'evidence-scan').text()).not.toContain('límites');
+  });
+
   it('en un control que no está en «Cumple» conserva los vínculos y no deja adjuntar', async () => {
     evaluationsService.getResponses.mockResolvedValue({
       data: [{ controlId: 'k1', compliant: false }],

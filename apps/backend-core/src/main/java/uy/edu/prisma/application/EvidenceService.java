@@ -207,7 +207,7 @@ public class EvidenceService {
       evidence.getControls().add(control);
     }
     if (scan.status() == ClamAvClient.Status.NOT_ANALYZABLE) {
-      evidence.markNotAnalyzable(scan.detail());
+      evidence.markNotAnalyzable(scan.cause(), scan.detail());
     }
     Evidence saved = evidenceRepo.save(evidence);
 
@@ -225,13 +225,14 @@ public class EvidenceService {
         saved.getFileName(),
         saved.getFileSize(),
         saved.getScanStatus().name(),
-        saved.isNotAnalyzable());
+        saved.isNotAnalyzable(),
+        causeName(saved));
   }
 
   /** Registra el resultado del antivirus; un archivo infectado se rechaza acá. */
   private ClamAvClient.ScanResult scanForMalware(
       Evaluation eval, MultipartFile file, String fileHash, byte[] content) {
-    ClamAvClient.ScanResult result = clamAv.scan(content);
+    ClamAvClient.ScanResult result = analyze(content);
     String resource = "evaluation:" + eval.getId();
     switch (result.status()) {
       case CLEAN ->
@@ -256,6 +257,21 @@ public class EvidenceService {
     return result;
   }
 
+  // Lo que clamd da por limpio se vuelve a mirar: hay comprimidos que no abre y no lo avisa. Una
+  // infección, una alerta o un error de clamd quedan como están.
+  private ClamAvClient.ScanResult analyze(byte[] content) {
+    ClamAvClient.ScanResult result = clamAv.scan(content);
+    if (result.status() != ClamAvClient.Status.CLEAN) {
+      return result;
+    }
+    return UnscannableContentInspector.inspect(content).orElse(result);
+  }
+
+  private static String causeName(Evidence evidence) {
+    Evidence.NotAnalyzableCause cause = evidence.notAnalyzableCause();
+    return cause != null ? cause.name() : null;
+  }
+
   // Va como «detail» y no como «signature»: en la bitácora no se tiene que leer como una detección.
   private static String notAnalyzableDetail(ClamAvClient.ScanResult result) {
     return "No analizable entero: " + result.signature();
@@ -274,7 +290,7 @@ public class EvidenceService {
     if (evidence == null || evidence.getScanStatus() != Evidence.ScanStatus.QUARANTINED) {
       return null;
     }
-    ClamAvClient.ScanResult result = clamAv.scan(readStoredContent(evidence));
+    ClamAvClient.ScanResult result = analyze(readStoredContent(evidence));
     UUID organizationId = evidence.getEvaluation().getOrganization().getId();
     UUID uploaderId = evidence.getUploadedBy() != null ? evidence.getUploadedBy().getId() : null;
     String resource = "evaluation:" + evidence.getEvaluation().getId();
@@ -308,7 +324,7 @@ public class EvidenceService {
         // Sigue en cuarentena y el archivo se conserva. A la bitácora va solo la primera vez, no en
         // cada reintento.
         boolean alreadyKnown = evidence.isNotAnalyzable();
-        evidence.markNotAnalyzable(result.detail());
+        evidence.markNotAnalyzable(result.cause(), result.detail());
         if (!alreadyKnown) {
           auditLog.recordSystemEvent(
               "EVIDENCE_QUARANTINED", resource, payload, uploaderId, organizationId);
@@ -792,6 +808,7 @@ public class EvidenceService {
         e.getIndexStatus().name(),
         e.getIndexError(),
         canDelete,
-        e.isNotAnalyzable());
+        e.isNotAnalyzable(),
+        causeName(e));
   }
 }

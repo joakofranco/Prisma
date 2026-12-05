@@ -22,8 +22,9 @@ import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
  * cuarentena se leen de la base, así que valen lo mismo en todas las réplicas.
  *
  * <p>Nombres (Prometheus): {@code prisma_evidence_quarantined}, {@code
- * prisma_evidence_quarantine_not_analyzable} (de las anteriores, las que superan los límites del
- * antivirus), {@code prisma_evidence_quarantine_oldest_age_seconds}, {@code
+ * prisma_evidence_quarantine_not_analyzable} (de las anteriores, las que el antivirus no puede
+ * revisar enteras: límites, contenido cifrado o comprimido que no se abre), {@code
+ * prisma_evidence_quarantine_oldest_age_seconds}, {@code
  * prisma_evidence_rescan_failures_total{reason}} y {@code
  * prisma_evidence_antivirus_limits_alert{state}} (vale 1 el estado de la última comprobación de
  * {@link AntivirusLimitsAlertCheck} en esta réplica; antes de la primera, {@code unknown}).
@@ -35,6 +36,7 @@ public class EvidenceScanMetrics {
 
   public enum Reason {
     SCAN_ERROR,
+    /** Todo lo no analizable, no solo los límites; el nombre se conserva por la métrica. */
     LIMITS_EXCEEDED,
     ANTIVIRUS_UNAVAILABLE,
     MISSING_OBJECT,
@@ -57,7 +59,7 @@ public class EvidenceScanMetrics {
                     () ->
                         repo.countByScanStatusAndIndexErrorStartingWith(
                             ScanStatus.QUARANTINED, Evidence.NOT_ANALYZABLE_REASON)))
-        .description("Evidencias en cuarentena que superan los límites del antivirus")
+        .description("Evidencias en cuarentena que el antivirus no puede revisar enteras")
         .register(registry);
     Gauge.builder("prisma.evidence.quarantine.oldest.age", () -> read(() -> oldestAge(repo)))
         .description("Antigüedad de la evidencia más vieja en cuarentena")

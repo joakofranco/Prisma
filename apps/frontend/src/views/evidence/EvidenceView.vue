@@ -96,9 +96,9 @@
               class="mt-1 text-xs text-amber-800 dark:text-amber-300"
               data-test="quarantine-not-analyzable"
             >
-              El antivirus no puede revisar el archivo entero porque supera sus límites (por
-              ejemplo, un comprimido que se expande demasiado, con demasiados archivos o muy
-              anidado). No se puede descargar ni usar. {{ notAnalyzableAdvice }}
+              El antivirus no puede revisar el archivo entero porque
+              {{ notAnalyzableText(ev.notAnalyzableCause).why }}. No se puede descargar ni usar.
+              {{ notAnalyzableAdvice(ev) }}
             </p>
             <p
               v-else-if="isStuck(ev)"
@@ -455,6 +455,7 @@
     unconfirmedUploadMessage,
     uploadErrorMessage,
   } from '@/utils/evidenceUpload';
+  import { notAnalyzableText } from '@/utils/notAnalyzable';
   import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
@@ -605,12 +606,12 @@
       : 'Avise al administrador.',
   );
 
-  // Superar los límites del antivirus no se arregla esperando: se dice qué hacer desde el principio.
-  const notAnalyzableAdvice = computed(() =>
-    canModify.value
-      ? 'Elimínela (quien la subió o el responsable de la organización) y suba un archivo más chico o dividido en partes.'
-      : 'Avise al administrador.',
-  );
+  // No se arregla esperando: se dice qué hacer desde el principio.
+  function notAnalyzableAdvice(ev: Evidence) {
+    return canModify.value
+      ? `Elimínela (quien la subió o el responsable de la organización) y ${notAnalyzableText(ev.notAnalyzableCause).fix}.`
+      : 'Avise al administrador.';
+  }
 
   function quarantineLabel(ev: Evidence) {
     if (ev.notAnalyzable) return 'no se puede analizar entera';
@@ -732,8 +733,9 @@
 
       const { data: uploaded } = await evidenceService.upload(formData);
       if (uploaded?.notAnalyzable) {
+        const text = notAnalyzableText(uploaded.notAnalyzableCause);
         notification.warning(
-          'Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque supera sus límites, así que no se podrá usar. Elimínela y suba un archivo más chico o dividido en partes',
+          `Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque ${text.short}, así que no se podrá usar. Elimínela y ${text.fix}`,
         );
       } else if (uploaded?.scanStatus === 'QUARANTINED') {
         const pendingLink = uploadForm.controlId
@@ -873,7 +875,8 @@
   const linkBlockedReason = computed(() => {
     const status = controlsEvidence.value?.scanStatus;
     if (controlsEvidence.value?.notAnalyzable) {
-      return 'En cuarentena: supera los límites del antivirus, así que no se puede vincular. Los vínculos que ya tiene siguen pendientes, sin efecto.';
+      const { blocked } = notAnalyzableText(controlsEvidence.value.notAnalyzableCause);
+      return `En cuarentena: ${blocked}, así que no se puede vincular. Los vínculos que ya tiene siguen pendientes, sin efecto.`;
     }
     if (status === 'QUARANTINED') {
       return 'En cuarentena: se podrá vincular cuando el antivirus libere el archivo. Los vínculos que ya tiene quedan pendientes hasta entonces.';

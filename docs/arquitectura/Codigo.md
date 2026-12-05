@@ -51,9 +51,10 @@ uy.edu.prisma
 | `EvidenceIndexService` | Indexación de evidencia con estado (C7): encola el trabajo `EVIDENCE_INDEX`, y fija `QUEUED`/`INDEXING`/`INDEXED`/`ERROR`/`NOT_INDEXABLE`. Trabajo del sistema (sin usuario). |
 | `CitationPrecomputeService` / `CitationLifecycleListener` | `CITATIONS_PRECOMPUTE` al entrar a auditoría y descarte de las citas guardadas al salir (evento `EvaluationStatusChangedEvent`, después de confirmar la transacción). |
 | `AuditVerdictService` (`applyCitation`) | Dictamen por control con origen `MANUAL`/`CITATION`; aplica la regla de «aceptar una cita» y deja el origen y la cita en la bitácora (`SET_CONTROL_VERDICT`). |
-| `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. Un archivo que no se puede analizar no frena a los demás: se reintenta cada vez más espaciado (hasta 1 h; hasta 1 día si supera los límites del antivirus, y ese nunca se libera ni se borra). |
-| `EvidenceScanMetrics` | Métricas Prometheus del antivirus de evidencias: cantidad en cuarentena, cuántas superan los límites del antivirus, antigüedad de la más vieja, reanálisis fallidos por motivo y estado de la alerta de límites. |
+| `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. Un archivo que no se puede analizar no frena a los demás: se reintenta cada vez más espaciado (hasta 1 h; hasta 1 día si el antivirus no puede revisarlo entero, y ese nunca se libera ni se borra). |
+| `EvidenceScanMetrics` | Métricas Prometheus del antivirus de evidencias: cantidad en cuarentena, cuántas no puede revisar enteras el antivirus, antigüedad de la más vieja, reanálisis fallidos por motivo y estado de la alerta de límites. |
 | `AntivirusLimitsAlertCheck` | Tarea programada que comprueba con una muestra inofensiva que clamd avise cuando se superan sus límites (`AlertExceedsMax`); avisa por log y métrica, sin bloquear subidas. |
+| `UnscannableContentInspector` | Sobre lo que clamd da por limpio, busca en ZIP y `.docx` lo que clamd no abre y no avisa (métodos de compresión no admitidos, ZIP anidados dañados, Office con contraseña). |
 | `EmailSettingsService` | Configuración del servidor SMTP de Keycloak (recuperación de contraseña, invitaciones) y envío de un correo de prueba. |
 | `AlertSettingsService` | Configuración del correo de alertas de Alertmanager: valida, guarda en `alert_settings`, reescribe la configuración de Alertmanager y envía una alerta de prueba. |
 | `SessionSettingsService` | Tiempo de inactividad y aviso previo al cierre de sesión. |
@@ -76,7 +77,7 @@ uy.edu.prisma
 | Clase | Hacia dónde | Nota |
 |---|---|---|
 | `KeycloakAdminClient` | Keycloak Admin REST API | Usa credenciales de *service account* del client `prisma-backend` (roles `manage-users`/`view-users`/`view-events` de `realm-management`), no un usuario admin humano. `fetchLoginFailures()` (usado por `LoginFailureAuditSyncService`) lee el endpoint de eventos, no de usuarios. |
-| `ClamAvClient` | ClamAV (`clamd`, protocolo `INSTREAM`) | Analiza cada evidencia antes de guardarla; si no responde o el archivo supera sus límites, la evidencia queda en cuarentena. |
+| `ClamAvClient` | ClamAV (`clamd`, protocolo `INSTREAM`) | Analiza cada evidencia antes de guardarla; si no responde o no puede revisar el archivo entero (límites o contenido cifrado), la evidencia queda en cuarentena. |
 | `AiEvidenceClient` | `backend-ai` (RAG de evidencias) | Todas las llamadas son best-effort: si `backend-ai` está caído, la evidencia ya quedó guardada en el almacenamiento/Postgres y el auditor simplemente no ve citas, pero el flujo principal no se interrumpe. |
 
 ### `config/` — beans de configuración

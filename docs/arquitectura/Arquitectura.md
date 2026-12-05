@@ -132,21 +132,37 @@ implementar rate-limiting real.
     (`AntivirusLimitsAlertCheck`) y avisa por log y por la métrica
     `prisma_evidence_antivirus_limits_alert{state}` (`active`, `missing`, `unknown`), sin bloquear subidas.
     Detalle: [`RUNBOOK.md`](../operacion/RUNBOOK.md#clamav-sin-la-alerta-de-límites).
-  - Fuera de alcance: lo que clamd no sabe abrir (contenido cifrado, por ejemplo un PDF con contraseña, o un
-    método de compresión que no soporta) no genera alerta y se informa limpio.
+- Contenido cifrado o que clamd no abre: también **no analizable** (cuarentena con motivo, sin borrar, nunca
+  `CLEAN`).
+  - clamd corre además con `AlertEncrypted yes` y responde `Heuristics.Encrypted.<formato>` (`Zip`, `7Zip`,
+    `RAR`, `PDF`), a cualquier profundidad. Se reconoce el nombre completo, igual que con los límites. En un
+    PDF la alerta salta cuando clamd no logra descifrarlo: con contraseña de apertura, siempre; con solo
+    restricciones de permisos normalmente lo descifra y lo revisa (hay generadores, como PyMuPDF/MuPDF, cuyos
+    PDF no logra descifrar y quedan en cuarentena).
+  - Lo que clamd da por limpio sin haberlo abierto lo busca `backend-core` (`UnscannableContentInspector`) en
+    los `.zip` y `.docx` y en los ZIP que lleven adentro: entradas con un método de compresión distinto de
+    sin comprimir, Deflate, Deflate64 o BZip2 (por ejemplo LZMA, PPMd, XZ, Zstandard), cabeceras local y
+    central que no coinciden, ZIP anidados que no se pueden abrir y documentos de Office con contraseña
+    (OOXML, `.xls`, `.doc`). Topes propios: 16 niveles, 10.000 entradas y 210 MB de ZIP y documentos
+    anidados. Sus firmas empiezan con `PRISMA.`.
+  - `backend-core` todavía no comprueba por comportamiento que el clamd en uso tenga `AlertEncrypted`: se
+    verifica en cada despliegue (ver [`RUNBOOK.md`](../operacion/RUNBOOK.md)).
+  - Fuera de alcance: lo que vaya dentro de otro contenedor que no sea ZIP (por ejemplo un ZIP con LZMA o un
+    `.docx` con contraseña dentro de un 7z, un RAR o un tar), un `.ppt` con contraseña, un documento
+    OpenDocument con contraseña y el contenido cifrado por la propia aplicación que clamd no reconoce.
 - Reanálisis y fallos:
   - Antes de leer nada se manda `PING` a clamd; si no contesta, la pasada no hace nada.
   - Si un archivo no se puede analizar (clamd responde error o vence `CLAMAV_TIMEOUT`) o su objeto falta en
     el almacenamiento, se sigue con los demás. Ese archivo pasa al final de la fila y se reintenta cada vez
     más espaciado (1, 2, 4… minutos, hasta 1 hora). Si tras el fallo clamd no contesta el `PING`, además se
     corta la pasada.
-  - El que supera los límites se reintenta mucho más espaciado (1, 2, 4… horas, hasta 1 día): solo cambia si
-    cambian los límites. No cuenta como fallo del antivirus ni corta la pasada.
+  - El que no se puede revisar entero se reintenta mucho más espaciado (1, 2, 4… horas, hasta 1 día): solo cambia
+    si cambia la configuración. No cuenta como fallo del antivirus ni corta la pasada.
   - Ante otros errores (almacenamiento o base) se sigue con el siguiente; tres seguidos cortan la pasada.
   - Una pasada no empieza otro archivo después de 30 s, porque comparte el hilo de las tareas programadas.
   - El historial de intentos está en memoria de cada réplica: al reiniciar se reintenta todo desde cero.
 - La pantalla Evidencias avisa cuando una evidencia lleva más de 1 hora en cuarentena y, desde el primer
-  momento, cuando no se puede analizar entera. No hay reanálisis manual: el automático no se abandona nunca.
+  momento, cuando no se puede analizar entera (con el consejo según la causa). No hay reanálisis manual: el automático no se abandona nunca.
   Métricas en `/actuator/prometheus`: `prisma_evidence_quarantined`,
   `prisma_evidence_quarantine_not_analyzable`, `prisma_evidence_quarantine_oldest_age_seconds` y
   `prisma_evidence_rescan_failures_total{reason}` (`scan_error`, `limits_exceeded`, `antivirus_unavailable`,
