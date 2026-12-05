@@ -40,15 +40,29 @@ class ClamAvClientRealTest {
   // CLAMAV_LIMITS_ALERT=missing para probar contra un clamd sin AlertExceedsMax.
   @Test
   void theLimitsAlertIsRecognizedOnTheRealAntivirus() {
-    ClamAvClient.LimitsAlert expected =
-        "missing".equals(System.getenv("CLAMAV_LIMITS_ALERT"))
-            ? ClamAvClient.LimitsAlert.MISSING
-            : ClamAvClient.LimitsAlert.ACTIVE;
+    ClamAvClient.AlertState expected = expected("CLAMAV_LIMITS_ALERT");
 
     for (int i = 0; i < 2; i++) {
-      ClamAvClient.LimitsAlertCheck check = client().checkLimitsAlert();
+      ClamAvClient.AlertCheck check = client().checkLimitsAlert();
       assertEquals(expected, check.state(), check.detail());
     }
+  }
+
+  // CLAMAV_ENCRYPTED_ALERT=missing para probar contra un clamd sin AlertEncrypted.
+  @Test
+  void theEncryptedAlertIsRecognizedOnTheRealAntivirus() {
+    ClamAvClient.AlertState expected = expected("CLAMAV_ENCRYPTED_ALERT");
+
+    for (int i = 0; i < 2; i++) {
+      ClamAvClient.AlertCheck check = client().checkEncryptedAlert();
+      assertEquals(expected, check.state(), check.detail());
+    }
+  }
+
+  private static ClamAvClient.AlertState expected(String variable) {
+    return "missing".equals(System.getenv(variable))
+        ? ClamAvClient.AlertState.MISSING
+        : ClamAvClient.AlertState.ACTIVE;
   }
 
   @Test

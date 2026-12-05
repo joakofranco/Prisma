@@ -11,7 +11,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
-import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
+import uy.edu.prisma.infrastructure.ClamAvClient.AlertState;
 
 class EvidenceScanMetricsTest {
 
@@ -48,19 +48,38 @@ class EvidenceScanMetricsTest {
     assertEquals(0, limitsAlert("active"));
     assertEquals(0, limitsAlert("missing"));
 
-    metrics.recordLimitsAlert(LimitsAlert.MISSING);
+    metrics.recordLimitsAlert(AlertState.MISSING);
 
     assertEquals(0, limitsAlert("unknown"));
     assertEquals(0, limitsAlert("active"));
     assertEquals(1, limitsAlert("missing"));
+    assertEquals(1, encryptedAlert("unknown"));
+  }
+
+  @Test
+  void theEncryptedAlertHasItsOwnState() {
+    EvidenceScanMetrics metrics = new EvidenceScanMetrics(registry, repo);
+
+    assertEquals(1, encryptedAlert("unknown"));
+
+    metrics.recordEncryptedAlert(AlertState.ACTIVE);
+
+    assertEquals(0, encryptedAlert("unknown"));
+    assertEquals(1, encryptedAlert("active"));
+    assertEquals(0, encryptedAlert("missing"));
+    assertEquals(1, limitsAlert("unknown"));
   }
 
   private double limitsAlert(String state) {
-    return registry
-        .get("prisma.evidence.antivirus.limits.alert")
-        .tag("state", state)
-        .gauge()
-        .value();
+    return alert("prisma.evidence.antivirus.limits.alert", state);
+  }
+
+  private double encryptedAlert(String state) {
+    return alert("prisma.evidence.antivirus.encrypted.alert", state);
+  }
+
+  private double alert(String name, String state) {
+    return registry.get(name).tag("state", state).gauge().value();
   }
 
   @Test

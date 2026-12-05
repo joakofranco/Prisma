@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.Evidence.ScanStatus;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
-import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
+import uy.edu.prisma.infrastructure.ClamAvClient.AlertState;
 
 /**
  * Métricas del antivirus de evidencias, expuestas por /actuator/prometheus. Los indicadores de la
@@ -25,9 +25,11 @@ import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
  * prisma_evidence_quarantine_not_analyzable} (de las anteriores, las que el antivirus no puede
  * revisar enteras: límites, contenido cifrado o comprimido que no se abre), {@code
  * prisma_evidence_quarantine_oldest_age_seconds}, {@code
- * prisma_evidence_rescan_failures_total{reason}} y {@code
- * prisma_evidence_antivirus_limits_alert{state}} (vale 1 el estado de la última comprobación de
- * {@link AntivirusLimitsAlertCheck} en esta réplica; antes de la primera, {@code unknown}).
+ * prisma_evidence_rescan_failures_total{reason}}, {@code
+ * prisma_evidence_antivirus_limits_alert{state}} y {@code
+ * prisma_evidence_antivirus_encrypted_alert{state}} (en las dos vale 1 el estado de la última
+ * comprobación de {@link AntivirusLimitsAlertCheck} y {@link AntivirusEncryptedAlertCheck} en esta
+ * réplica; antes de la primera, {@code unknown}).
  */
 @Component
 public class EvidenceScanMetrics {
@@ -44,7 +46,8 @@ public class EvidenceScanMetrics {
   }
 
   private final Map<Reason, Counter> failures = new EnumMap<>(Reason.class);
-  private volatile LimitsAlert limitsAlert = LimitsAlert.UNKNOWN;
+  private volatile AlertState limitsAlert = AlertState.UNKNOWN;
+  private volatile AlertState encryptedAlert = AlertState.UNKNOWN;
 
   public EvidenceScanMetrics(MeterRegistry registry, EvidenceRepository repo) {
     Gauge.builder(
@@ -73,9 +76,14 @@ public class EvidenceScanMetrics {
               .tag("reason", reason.name().toLowerCase(Locale.ROOT))
               .register(registry));
     }
-    for (LimitsAlert state : LimitsAlert.values()) {
+    for (AlertState state : AlertState.values()) {
       Gauge.builder("prisma.evidence.antivirus.limits.alert", () -> limitsAlert == state ? 1 : 0)
           .description("Estado de la alerta de límites de clamd: 1 en el estado actual")
+          .tag("state", state.name().toLowerCase(Locale.ROOT))
+          .register(registry);
+      Gauge.builder(
+              "prisma.evidence.antivirus.encrypted.alert", () -> encryptedAlert == state ? 1 : 0)
+          .description("Estado de la alerta de contenido cifrado de clamd: 1 en el estado actual")
           .tag("state", state.name().toLowerCase(Locale.ROOT))
           .register(registry);
     }
@@ -85,8 +93,12 @@ public class EvidenceScanMetrics {
     failures.get(reason).increment();
   }
 
-  public void recordLimitsAlert(LimitsAlert state) {
+  public void recordLimitsAlert(AlertState state) {
     limitsAlert = state;
+  }
+
+  public void recordEncryptedAlert(AlertState state) {
+    encryptedAlert = state;
   }
 
   private static double oldestAge(EvidenceRepository repo) {

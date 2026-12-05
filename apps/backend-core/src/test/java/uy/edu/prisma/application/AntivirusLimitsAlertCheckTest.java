@@ -12,8 +12,8 @@ import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import uy.edu.prisma.infrastructure.ClamAvClient;
-import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlert;
-import uy.edu.prisma.infrastructure.ClamAvClient.LimitsAlertCheck;
+import uy.edu.prisma.infrastructure.ClamAvClient.AlertCheck;
+import uy.edu.prisma.infrastructure.ClamAvClient.AlertState;
 
 class AntivirusLimitsAlertCheckTest {
 
@@ -34,20 +34,20 @@ class AntivirusLimitsAlertCheckTest {
     when(clock.instant()).thenReturn(start.plus(sinceStart));
   }
 
-  private void clamdSays(LimitsAlert state) {
-    when(clamAv.checkLimitsAlert()).thenReturn(new LimitsAlertCheck(state, "detalle"));
+  private void clamdSays(AlertState state) {
+    when(clamAv.checkLimitsAlert()).thenReturn(new AlertCheck(state, "detalle"));
   }
 
   @Test
   void anActiveAlertIsNotSampledAgainUntilTheRecheckTime() {
-    clamdSays(LimitsAlert.ACTIVE);
+    clamdSays(AlertState.ACTIVE);
     check.check();
-    at(AntivirusLimitsAlertCheck.ACTIVE_RECHECK.minusSeconds(1));
+    at(AntivirusAlertCheck.ACTIVE_RECHECK.minusSeconds(1));
     check.check();
 
     verify(clamAv, times(1)).checkLimitsAlert();
 
-    at(AntivirusLimitsAlertCheck.ACTIVE_RECHECK);
+    at(AntivirusAlertCheck.ACTIVE_RECHECK);
     check.check();
 
     verify(clamAv, times(2)).checkLimitsAlert();
@@ -55,37 +55,37 @@ class AntivirusLimitsAlertCheckTest {
 
   @Test
   void anAntivirusThatStopsAnsweringIsNoLongerReportedAsActive() {
-    clamdSays(LimitsAlert.ACTIVE);
+    clamdSays(AlertState.ACTIVE);
     check.check();
     when(clamAv.isAlive()).thenReturn(false);
-    clamdSays(LimitsAlert.UNKNOWN);
+    clamdSays(AlertState.UNKNOWN);
     at(Duration.ofMinutes(1));
     check.check();
 
-    verify(metrics).recordLimitsAlert(LimitsAlert.UNKNOWN);
+    verify(metrics).recordLimitsAlert(AlertState.UNKNOWN);
 
     // Al volver, recreado sin la alerta, se detecta en la pasada siguiente.
     when(clamAv.isAlive()).thenReturn(true);
-    clamdSays(LimitsAlert.MISSING);
+    clamdSays(AlertState.MISSING);
     at(Duration.ofMinutes(2));
     check.check();
 
-    verify(metrics).recordLimitsAlert(LimitsAlert.MISSING);
+    verify(metrics).recordLimitsAlert(AlertState.MISSING);
   }
 
   @Test
   void aMissingAlertIsSampledOnEveryRunUntilItIsFixed() {
-    clamdSays(LimitsAlert.MISSING);
+    clamdSays(AlertState.MISSING);
     check.check();
     at(Duration.ofMinutes(1));
     check.check();
-    clamdSays(LimitsAlert.ACTIVE);
+    clamdSays(AlertState.ACTIVE);
     at(Duration.ofMinutes(2));
     check.check();
 
     verify(clamAv, times(3)).checkLimitsAlert();
     verify(clamAv, never()).isAlive();
-    verify(metrics, times(2)).recordLimitsAlert(LimitsAlert.MISSING);
-    verify(metrics).recordLimitsAlert(LimitsAlert.ACTIVE);
+    verify(metrics, times(2)).recordLimitsAlert(AlertState.MISSING);
+    verify(metrics).recordLimitsAlert(AlertState.ACTIVE);
   }
 }

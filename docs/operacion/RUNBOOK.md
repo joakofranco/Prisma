@@ -69,8 +69,10 @@ que clamd no abre ni avisa (LZMA y otros métodos, Office con contraseña dentro
   `Heuristics.Encrypted.*` como malware: rechaza la subida y, en el reanálisis, **borra el archivo**.
 - **Vuelta atrás:** si `backend-core` vuelve atrás, quitar `CLAMD_CONF_AlertEncrypted` y recrear `clamav` en el
   momento.
-- **Hay que recrear `clamav`.** Si no se recrea, los PDF, 7z y RAR cifrados siguen figurando como limpios y la
-  aplicación no lo detecta.
+- **Hay que recrear `clamav`.** Si no se recrea, los PDF, 7z y RAR cifrados siguen figurando como limpios;
+  `backend-core` lo detecta y avisa
+  ([«ClamAV sin la alerta de contenido cifrado»](#clamav-sin-la-alerta-de-contenido-cifrado)), sin bloquear las
+  subidas.
 - Con un clamd externo, agregar `AlertEncrypted yes` a su `clamd.conf`.
 - Un PDF protegido que antes entraba limpio ahora queda en cuarentena: avisar a los usuarios.
 
@@ -500,19 +502,45 @@ límite); sin la alerta, `OK`.
   `instream(...): Heuristics.Limits.Exceeded.EmailMIMEArguments FOUND` (unas 290 por día y por réplica de
   `backend-core`). **No es una detección** ni un archivo de un usuario.
 - **Qué prueba y qué no:** prueba que el clamd que contesta tiene `AlertExceedsMax` activo y analiza
-  correo. **No** prueba los valores de los límites, que `MaxFileSize` esté por encima de `MaxScanSize`, ni
-  que se detecte lo que clamd no sabe abrir (contenido cifrado). Esos valores se siguen comprobando en cada
-  despliegue (ver [«Despliegue de la alerta de límites del antivirus»](#despliegue-de-la-alerta-de-límites-del-antivirus)).
+  correo. **No** prueba los valores de los límites ni que `MaxFileSize` esté por encima de `MaxScanSize`: esos
+  valores se siguen comprobando en cada despliegue (ver
+  [«Despliegue de la alerta de límites del antivirus»](#despliegue-de-la-alerta-de-límites-del-antivirus)). El
+  contenido cifrado tiene su propia comprobación (sección siguiente).
 
 | Estado | Mensaje en el log | Qué hacer |
 |---|---|---|
 | `missing` | `clamd dio por limpia una muestra que supera sus límites` | **recrear** `clamav` con la configuración vigente (`docker compose up -d clamav`; en Swarm, `make swarm-deploy`). Con un clamd externo, `AlertExceedsMax yes` en su `clamd.conf` y no desactivar `ScanMail`. Lo subido mientras faltaba la alerta se revisa como en [«Evidencias ya marcadas como limpias»](#evidencias-ya-marcadas-como-limpias), acotando por `uploaded_at` |
-| `unknown` | `no se pudo comprobar la alerta de límites de clamd: …` | clamd caído, arrancando, sin firmas o muy ocupado: revisar el contenedor `clamav`. No indica que la alerta esté ni que falte |
+| `unknown` | `no se pudo comprobar la alerta de límites de clamd: …` | clamd caído, arrancando, sin firmas o muy ocupado: revisar el contenedor `clamav`. No indica que la alerta esté ni que falte. Si el mensaje dice `firma inesperada para la muestra`, clamd contestó algo que no es una alerta de límites |
 
 Al actualizar la versión de ClamAV, confirmar que el estado vuelve a `active`: si el motor dejara de emitir
 esa alerta, se informaría `missing`. Prueba contra un clamd real:
 `CLAMAV_HOST=<host> mvn test -Dtest='ClamAvClientRealTest#theLimitsAlert*'` (con
 `CLAMAV_LIMITS_ALERT=missing` si ese clamd no tiene la alerta).
+
+### ClamAV sin la alerta de contenido cifrado
+
+**Síntoma:** alerta `AntivirusEncryptedAlertMissing` o `AntivirusEncryptedAlertUnchecked`, o en
+`docker logs prisma-backend-core` un mensaje que empieza con `Antivirus:` y habla de contenido cifrado.
+
+Es la misma comprobación que la de límites, aparte y con su propia muestra: un ZIP inofensivo (menos de 1 kB,
+generado en memoria) cuya única entrada de texto está marcada como cifrada. Con `AlertEncrypted yes` clamd
+contesta `Heuristics.Encrypted.Zip`; sin la alerta, `OK`. Corre con la misma frecuencia y tampoco bloquea
+subidas.
+
+- **Métrica:** `prisma_evidence_antivirus_encrypted_alert{state}`, con `active`, `missing` y `unknown`.
+- **En el log de clamd** cada comprobación con la alerta activa deja una línea
+  `instream(...): Heuristics.Encrypted.Zip FOUND` (otras 290 por día y por réplica). **No es una detección** ni
+  un archivo de un usuario.
+- **Qué prueba y qué no:** prueba que el clamd que contesta tiene `AlertEncrypted` activo y abre archivos
+  comprimidos, con un ZIP. **No** prueba los otros formatos (PDF, 7z, RAR).
+
+| Estado | Mensaje en el log | Qué hacer |
+|---|---|---|
+| `missing` | `clamd dio por limpia una muestra con contenido cifrado` | **recrear** `clamav` con la configuración vigente, como en la sección anterior. Con un clamd externo, `AlertEncrypted yes` en su `clamd.conf` y no desactivar `ScanArchive`. Lo subido mientras faltaba la alerta se revisa como en [«Despliegue de la alerta de contenido cifrado»](#despliegue-de-la-alerta-de-contenido-cifrado-del-antivirus), acotando por `uploaded_at` |
+| `unknown` | `no se pudo comprobar la alerta de contenido cifrado de clamd: …` | igual que con la de límites |
+
+Prueba contra un clamd real: `CLAMAV_HOST=<host> mvn test -Dtest='ClamAvClientRealTest#theEncryptedAlert*'`
+(con `CLAMAV_ENCRYPTED_ALERT=missing` si ese clamd no tiene la alerta).
 
 ### Evidencias que siguen en cuarentena
 
@@ -966,7 +994,9 @@ CPU, memoria, disco, conexiones de PostgreSQL, heap de la JVM y Redis, errores 5
 API, y seguridad: DoS (`DosRateLimit*`, `RequestFloodSpike`, `TcpConnectionsFlood`,
 `SynFloodSuspected`) y fuerza bruta (`LoginFailuresHigh`, `BruteForceInProgress`,
 `LoginRateLimitHit`, `ApiUnauthorizedSpike`). Del antivirus: `AntivirusLimitsAlertMissing` y
-`AntivirusLimitsAlertUnchecked` (ver [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)).
+`AntivirusLimitsAlertUnchecked` (ver [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)),
+`AntivirusEncryptedAlertMissing` y `AntivirusEncryptedAlertUnchecked` (ver
+[«ClamAV sin la alerta de contenido cifrado»](#clamav-sin-la-alerta-de-contenido-cifrado)).
 Los umbrales están en cada regla.
 
 **Correo:** por defecto las alertas llegan a Mailpit (buzón de pruebas, <http://localhost:8025>).

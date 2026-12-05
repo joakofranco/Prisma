@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -16,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipException;
+import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -269,10 +273,10 @@ class ClamAvClientTest {
     ClamAvClient client =
         startFakeClamd("stream: Heuristics.Limits.Exceeded.EmailMIMEArguments FOUND");
 
-    ClamAvClient.LimitsAlertCheck check = client.checkLimitsAlert();
+    ClamAvClient.AlertCheck check = client.checkLimitsAlert();
     serverThread.join();
 
-    assertEquals(ClamAvClient.LimitsAlert.ACTIVE, check.state());
+    assertEquals(ClamAvClient.AlertState.ACTIVE, check.state());
     assertEquals("zINSTREAM\0", command.get());
     assertTrue(received.get().length < 16 * 1024);
   }
@@ -280,7 +284,74 @@ class ClamAvClientTest {
   @Test
   void aCleanReplyToTheSampleMeansTheAlertIsMissing() throws Exception {
     assertEquals(
-        ClamAvClient.LimitsAlert.MISSING, startFakeClamd("stream: OK").checkLimitsAlert().state());
+        ClamAvClient.AlertState.MISSING, startFakeClamd("stream: OK").checkLimitsAlert().state());
+  }
+
+  // Que no se pueda analizar por otro motivo no dice nada sobre la alerta de límites.
+  @Test
+  void anEncryptedAlertForTheLimitsSampleIsInconclusive() throws Exception {
+    ClamAvClient.AlertCheck check =
+        startFakeClamd("stream: Heuristics.Encrypted.Zip FOUND").checkLimitsAlert();
+
+    assertEquals(ClamAvClient.AlertState.UNKNOWN, check.state());
+    assertTrue(check.detail().contains("Heuristics.Encrypted.Zip"));
+  }
+
+  @Test
+  void anEncryptedAlertForTheEncryptedSampleMeansTheAlertIsActive() throws Exception {
+    ClamAvClient client = startFakeClamd("stream: Heuristics.Encrypted.Zip FOUND");
+
+    ClamAvClient.AlertCheck check = client.checkEncryptedAlert();
+    serverThread.join();
+
+    assertEquals(ClamAvClient.AlertState.ACTIVE, check.state());
+    assertEquals("zINSTREAM\0", command.get());
+    assertTrue(received.get().length < 1024);
+  }
+
+  @Test
+  void aCleanReplyToTheEncryptedSampleMeansTheAlertIsMissing() throws Exception {
+    assertEquals(
+        ClamAvClient.AlertState.MISSING,
+        startFakeClamd("stream: OK").checkEncryptedAlert().state());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "stream: Heuristics.Limits.Exceeded.MaxFiles FOUND",
+        "stream: Win.Test.Other-1 FOUND",
+        "INSTREAM size limit exceeded. ERROR",
+        ""
+      })
+  void anyOtherReplyToTheEncryptedSampleIsInconclusive(String reply) throws Exception {
+    ClamAvClient.AlertCheck check = startFakeClamd(reply).checkEncryptedAlert();
+
+    assertEquals(ClamAvClient.AlertState.UNKNOWN, check.state());
+    assertNotNull(check.detail());
+  }
+
+  @Test
+  void theEncryptedSampleIsAZipWithItsOnlyEntryMarkedAsEncrypted() throws Exception {
+    byte[] sample = ClamAvClient.encryptedAlertSample();
+
+    // Cabecera local y directorio central, con el bit 0 de los indicadores.
+    assertEquals(1, sample[6] & 1);
+    int central = indexOfCentralDirectory(sample);
+    assertEquals(1, sample[central + 8] & 1);
+    try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(sample))) {
+      assertThrows(ZipException.class, zip::getNextEntry);
+    }
+    assertFalse(Arrays.equals(sample, ClamAvClient.encryptedAlertSample()));
+  }
+
+  private static int indexOfCentralDirectory(byte[] zip) {
+    for (int i = 0; i + 3 < zip.length; i++) {
+      if (zip[i] == 'P' && zip[i + 1] == 'K' && zip[i + 2] == 1 && zip[i + 3] == 2) {
+        return i;
+      }
+    }
+    throw new AssertionError("sin directorio central");
   }
 
   @ParameterizedTest
@@ -292,9 +363,9 @@ class ClamAvClientTest {
         ""
       })
   void anyOtherReplyToTheSampleIsInconclusive(String reply) throws Exception {
-    ClamAvClient.LimitsAlertCheck check = startFakeClamd(reply).checkLimitsAlert();
+    ClamAvClient.AlertCheck check = startFakeClamd(reply).checkLimitsAlert();
 
-    assertEquals(ClamAvClient.LimitsAlert.UNKNOWN, check.state());
+    assertEquals(ClamAvClient.AlertState.UNKNOWN, check.state());
     assertNotNull(check.detail());
   }
 
@@ -306,7 +377,7 @@ class ClamAvClientTest {
     }
 
     assertEquals(
-        ClamAvClient.LimitsAlert.UNKNOWN,
+        ClamAvClient.AlertState.UNKNOWN,
         new ClamAvClient(new ClamAvProperties("localhost", closedPort, Duration.ofSeconds(1)))
             .checkLimitsAlert()
             .state());
@@ -318,7 +389,7 @@ class ClamAvClientTest {
     server = new ServerSocket(0);
 
     assertEquals(
-        ClamAvClient.LimitsAlert.UNKNOWN,
+        ClamAvClient.AlertState.UNKNOWN,
         new ClamAvClient(
                 new ClamAvProperties("localhost", server.getLocalPort(), Duration.ofMillis(300)))
             .checkLimitsAlert()

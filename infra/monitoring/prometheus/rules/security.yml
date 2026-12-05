@@ -123,3 +123,22 @@ groups:
           title: "No se puede comprobar el antivirus"
           summary: "No se puede comprobar la alerta de límites de ClamAV"
           description: "Hace más de 15 minutos que backend-core no logra comprobar que clamd avise cuando se superan sus límites. Revisar el contenedor clamav y los logs de backend-core."
+
+      # Lo mismo con el contenido cifrado (ver AntivirusEncryptedAlertCheck).
+      - alert: AntivirusEncryptedAlertMissing
+        expr: max(prisma_evidence_antivirus_encrypted_alert{state="missing"}) == 1
+        for: 0m
+        labels: { severity: critical, category: security }
+        annotations:
+          title: "El antivirus no avisa el contenido cifrado"
+          summary: "ClamAV corre sin la alerta de contenido cifrado"
+          description: "clamd dio por limpio un ZIP marcado como cifrado (falta AlertEncrypted o ScanArchive está desactivado): un PDF o un comprimido protegido puede quedar como limpio. Recrear el contenedor clamav; ver el RUNBOOK."
+
+      - alert: AntivirusEncryptedAlertUnchecked
+        expr: max(prisma_evidence_antivirus_encrypted_alert{state="unknown"}) == 1
+        for: 15m
+        labels: { severity: warning, category: security }
+        annotations:
+          title: "No se puede comprobar el antivirus"
+          summary: "No se puede comprobar la alerta de contenido cifrado de ClamAV"
+          description: "Hace más de 15 minutos que backend-core no logra comprobar que clamd avise cuando hay contenido cifrado. Revisar el contenedor clamav y los logs de backend-core."

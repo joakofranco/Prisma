@@ -145,8 +145,10 @@ implementar rate-limiting real.
     central que no coinciden, ZIP anidados que no se pueden abrir y documentos de Office con contraseña
     (OOXML, `.xls`, `.doc`). Topes propios: 16 niveles, 10.000 entradas y 210 MB de ZIP y documentos
     anidados. Sus firmas empiezan con `PRISMA.`.
-  - `backend-core` todavía no comprueba por comportamiento que el clamd en uso tenga `AlertEncrypted`: se
-    verifica en cada despliegue (ver [`RUNBOOK.md`](../operacion/RUNBOOK.md)).
+  - `backend-core` comprueba aparte, con un ZIP inofensivo marcado como cifrado, que el clamd en uso tenga
+    `AlertEncrypted` (`AntivirusEncryptedAlertCheck`) y avisa por log y por la métrica
+    `prisma_evidence_antivirus_encrypted_alert{state}`, sin bloquear subidas. Detalle:
+    [`RUNBOOK.md`](../operacion/RUNBOOK.md#clamav-sin-la-alerta-de-contenido-cifrado).
   - Fuera de alcance: lo que vaya dentro de otro contenedor que no sea ZIP (por ejemplo un ZIP con LZMA o un
     `.docx` con contraseña dentro de un 7z, un RAR o un tar), un `.ppt` con contraseña, un documento
     OpenDocument con contraseña y el contenido cifrado por la propia aplicación que clamd no reconoce.

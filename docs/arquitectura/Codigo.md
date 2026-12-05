@@ -52,8 +52,10 @@ uy.edu.prisma
 | `CitationPrecomputeService` / `CitationLifecycleListener` | `CITATIONS_PRECOMPUTE` al entrar a auditoría y descarte de las citas guardadas al salir (evento `EvaluationStatusChangedEvent`, después de confirmar la transacción). |
 | `AuditVerdictService` (`applyCitation`) | Dictamen por control con origen `MANUAL`/`CITATION`; aplica la regla de «aceptar una cita» y deja el origen y la cita en la bitácora (`SET_CONTROL_VERDICT`). |
 | `EvidenceRescanScheduler` | Tarea programada que reanaliza con ClamAV las evidencias en cuarentena y las libera o las elimina. Un archivo que no se puede analizar no frena a los demás: se reintenta cada vez más espaciado (hasta 1 h; hasta 1 día si el antivirus no puede revisarlo entero, y ese nunca se libera ni se borra). |
-| `EvidenceScanMetrics` | Métricas Prometheus del antivirus de evidencias: cantidad en cuarentena, cuántas no puede revisar enteras el antivirus, antigüedad de la más vieja, reanálisis fallidos por motivo y estado de la alerta de límites. |
+| `EvidenceScanMetrics` | Métricas Prometheus del antivirus de evidencias: cantidad en cuarentena, cuántas no puede revisar enteras el antivirus, antigüedad de la más vieja, reanálisis fallidos por motivo y estado de las alertas de límites y de contenido cifrado. |
+| `AntivirusAlertCheck` | Base de las dos comprobaciones de alertas de clamd: cuándo se repite la muestra y cuándo se vuelve a escribir en el log. |
 | `AntivirusLimitsAlertCheck` | Tarea programada que comprueba con una muestra inofensiva que clamd avise cuando se superan sus límites (`AlertExceedsMax`); avisa por log y métrica, sin bloquear subidas. |
+| `AntivirusEncryptedAlertCheck` | Lo mismo para el contenido cifrado (`AlertEncrypted`), con un ZIP inofensivo marcado como cifrado. |
 | `UnscannableContentInspector` | Sobre lo que clamd da por limpio, busca en ZIP y `.docx` lo que clamd no abre y no avisa (métodos de compresión no admitidos, ZIP anidados dañados, Office con contraseña). |
 | `EmailSettingsService` | Configuración del servidor SMTP de Keycloak (recuperación de contraseña, invitaciones) y envío de un correo de prueba. |
 | `AlertSettingsService` | Configuración del correo de alertas de Alertmanager: valida, guarda en `alert_settings`, reescribe la configuración de Alertmanager y envía una alerta de prueba. |
