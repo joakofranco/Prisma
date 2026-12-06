@@ -23,12 +23,14 @@ import uy.edu.prisma.domain.entity.AuditLog;
 import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.Evaluation;
+import uy.edu.prisma.domain.entity.EvaluationChange;
 import uy.edu.prisma.domain.entity.EvaluationResponse;
 import uy.edu.prisma.domain.entity.Evidence;
 import uy.edu.prisma.domain.entity.User;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
 import uy.edu.prisma.domain.repository.AuditLogRepository;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
+import uy.edu.prisma.domain.repository.EvaluationChangeRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
 import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.EvidenceRepository;
@@ -43,12 +45,14 @@ import uy.edu.prisma.web.dto.Dto.ProgressStatusEventDto;
  * RF-VIZ-07 (PRI-321): avance por día, semana o mes de UNA evaluación, también mientras está en
  * curso o en auditoría (que pueden llevar meses).
  *
- * <p>Se reconstruye con la bitácora que ya existe: cada {@code SAVE_RESPONSE} guarda el control y
- * si quedó «Cumple» o no, con su fecha y su autor. Recorriendo esos eventos en orden se sabe
- * cuántos controles cumplía la organización al final de cada semana y qué controles cambiaron. Un
- * control respondido sin evento en la bitácora (anterior a ella) entra con su respuesta actual en
- * la fecha de esa respuesta. Repetir el mismo valor no es un cambio. Solo cuentan los controles del
- * alcance de la evaluación (su perfil o todo el catálogo).
+ * <p>Se reconstruye con el historial de cambios ({@link EvaluationChange}) y con las entradas
+ * {@code SAVE_RESPONSE} de la bitácora, anteriores a ese historial: cada una dice el control y si
+ * quedó «Cumple» o no, con su fecha y su autor. Recorriendo esos cambios en orden se sabe cuántos
+ * controles cumplía la organización al final de cada semana y cuáles cambiaron. Un control
+ * respondido antes de ambos registros entra con la respuesta que tenía (la actual, o la anterior a
+ * su primer cambio) en la fecha de esa respuesta. Repetir el mismo valor no es un cambio ni cuenta
+ * como actividad. Solo cuentan los controles del alcance de la evaluación (su perfil o todo el
+ * catálogo).
  *
  * <p>Multitenant: un ORG_RESPONSIBLE solo ve evaluaciones de su organización. Solo lee.
  */
@@ -66,6 +70,7 @@ public class EvaluationProgressService {
   private final CatalogControlRepository controlRepo;
   private final EvaluationResponseRepository responseRepo;
   private final AuditLogRepository auditRepo;
+  private final EvaluationChangeRepository changeRepo;
   private final EvidenceRepository evidenceRepo;
   private final AuditLogService auditLogService;
   private final UserRepository userRepo;
@@ -76,6 +81,7 @@ public class EvaluationProgressService {
       CatalogControlRepository controlRepo,
       EvaluationResponseRepository responseRepo,
       AuditLogRepository auditRepo,
+      EvaluationChangeRepository changeRepo,
       EvidenceRepository evidenceRepo,
       AuditLogService auditLogService,
       UserRepository userRepo,
@@ -84,14 +90,15 @@ public class EvaluationProgressService {
     this.controlRepo = controlRepo;
     this.responseRepo = responseRepo;
     this.auditRepo = auditRepo;
+    this.changeRepo = changeRepo;
     this.evidenceRepo = evidenceRepo;
     this.auditLogService = auditLogService;
     this.userRepo = userRepo;
     this.currentUser = currentUser;
   }
 
-  /** Un cambio de respuesta reconstruido (de la bitácora o de la respuesta actual). */
-  private record Change(UUID controlId, boolean compliant, OffsetDateTime at, UUID userId) {}
+  /** Un cambio de respuesta reconstruido (del historial, la bitácora o la respuesta actual). */
+  private record Change(UUID controlId, Boolean compliant, OffsetDateTime at, UUID userId) {}
 
   /**
    * Escala del eje de tiempo. AUTO elige según lo que dura la historia: hasta 2 semanas, días;
@@ -163,12 +170,15 @@ public class EvaluationProgressService {
         while (i < changes.size()
             && changes.get(i).at().atZoneSameInstant(zone).toLocalDate().isBefore(next)) {
           Change c = changes.get(i++);
-          responses++;
-          Boolean before = state.put(c.controlId(), c.compliant());
+          Boolean before = apply(state, c);
+          if (!Objects.equals(before, c.compliant())) {
+            responses++;
+          }
           boolean wasCompliant = Boolean.TRUE.equals(before);
-          if (c.compliant() && !wasCompliant) {
+          boolean isCompliant = Boolean.TRUE.equals(c.compliant());
+          if (isCompliant && !wasCompliant) {
             gained.add(toDto(c, scope, userNames));
-          } else if (!c.compliant() && wasCompliant) {
+          } else if (!isCompliant && wasCompliant) {
             lost.add(toDto(c, scope, userNames));
           }
         }
@@ -271,7 +281,10 @@ public class EvaluationProgressService {
     return scope;
   }
 
-  /** Cambios en orden cronológico: los de la bitácora más los de respuestas sin bitácora. */
+  /**
+   * Cambios en orden cronológico: los de la bitácora vieja, los del historial y las respuestas que
+   * no figuran en ninguno de los dos.
+   */
   private List<Change> changes(Evaluation eval, Set<UUID> scope) {
     List<Change> changes = new ArrayList<>();
     Set<UUID> logged = new java.util.HashSet<>();
@@ -286,6 +299,24 @@ public class EvaluationProgressService {
       boolean compliant = parsed.get();
       logged.add(controlId);
       changes.add(new Change(controlId, compliant, log.getCreatedAt(), log.getUserId()));
+    }
+    for (EvaluationChange h :
+        changeRepo.findByEvaluationIdAndControlIsNotNullOrderByChangedAtAsc(eval.getId())) {
+      UUID controlId = h.getControl().getId();
+      if (!scope.contains(controlId)) {
+        continue;
+      }
+      // El primer cambio de un control respondido antes de ambos registros conserva el valor
+      // que pisó: sin esto, el pasado de la gráfica cambiaría al editarlo.
+      if (logged.add(controlId) && h.getPreviousCompliant() != null) {
+        changes.add(
+            new Change(
+                controlId,
+                h.getPreviousCompliant(),
+                h.getPreviousChangedAt(),
+                h.getPreviousChangedBy()));
+      }
+      changes.add(new Change(controlId, h.getCompliant(), h.getChangedAt(), h.getChangedBy()));
     }
     for (EvaluationResponse r : responseRepo.findByEvaluationId(eval.getId())) {
       UUID controlId = r.getControl().getId();
@@ -338,28 +369,32 @@ public class EvaluationProgressService {
         .orElse(NO_FUNCTION);
   }
 
+  /** Aplica un cambio al estado; sin valor, el control vuelve a estar sin respuesta. */
+  private static Boolean apply(Map<UUID, Boolean> state, Change c) {
+    return c.compliant() == null
+        ? state.remove(c.controlId())
+        : state.put(c.controlId(), c.compliant());
+  }
+
   /** Controles respondidos según los cambios ocurridos hasta {@code moment} inclusive. */
   private static int answeredAt(List<Change> changes, OffsetDateTime moment) {
-    Set<UUID> answered = new java.util.HashSet<>();
-    for (Change c : changes) {
-      if (c.at().isAfter(moment)) {
-        break;
-      }
-      answered.add(c.controlId());
-    }
-    return answered.size();
+    return stateAt(changes, moment).size();
   }
 
   /** Controles cumplidos según los cambios ocurridos hasta {@code moment} inclusive. */
   private static int compliantAt(List<Change> changes, OffsetDateTime moment) {
+    return count(stateAt(changes, moment), true);
+  }
+
+  private static Map<UUID, Boolean> stateAt(List<Change> changes, OffsetDateTime moment) {
     Map<UUID, Boolean> state = new HashMap<>();
     for (Change c : changes) {
       if (c.at().isAfter(moment)) {
         break;
       }
-      state.put(c.controlId(), c.compliant());
+      apply(state, c);
     }
-    return count(state, true);
+    return state;
   }
 
   private static int count(Map<UUID, Boolean> state, boolean value) {

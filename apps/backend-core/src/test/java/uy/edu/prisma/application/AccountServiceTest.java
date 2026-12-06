@@ -76,6 +76,35 @@ class AccountServiceTest {
   }
 
   @Test
+  void changePasswordRejectsANewOneEqualToTheCurrent() {
+    when(keycloakAdmin.verifyPassword("jane@test.com", "Misma-Clave-001")).thenReturn(true);
+
+    InvalidRequestException ex =
+        assertThrows(
+            InvalidRequestException.class,
+            () ->
+                service.changePassword(
+                    new ChangePasswordDto("Misma-Clave-001", "Misma-Clave-001")));
+
+    assertEquals("La contraseña nueva debe ser distinta a la actual", ex.getMessage());
+    verify(keycloakAdmin, never()).setPermanentPassword(any(), any());
+    verify(auditLog, never()).record(eq("CHANGE_PASSWORD"), any(), any());
+  }
+
+  @Test
+  void changePasswordRejectsANewOneEqualToTheEmail() {
+    when(keycloakAdmin.verifyPassword("jane@test.com", "old-pass")).thenReturn(true);
+
+    InvalidRequestException ex =
+        assertThrows(
+            InvalidRequestException.class,
+            () -> service.changePassword(new ChangePasswordDto("old-pass", "Jane@Test.com")));
+
+    assertEquals("La contraseña no puede ser igual al email", ex.getMessage());
+    verify(keycloakAdmin, never()).setPermanentPassword(any(), any());
+  }
+
+  @Test
   void changePasswordVerifiesCurrentPasswordAndSetsNewOnePermanently() {
     when(keycloakAdmin.verifyPassword("jane@test.com", "old-pass")).thenReturn(true);
 
@@ -128,6 +157,14 @@ class AccountServiceTest {
     service.recordSessionEvent(new SessionEventDto("LOGOUT"));
 
     verify(auditLog, times(1)).record(eq("LOGOUT"), eq("user:" + user.getId()), isNull());
+  }
+
+  /** RF-AUTH-06: el cierre por inactividad queda en la bitácora con su propia acción. */
+  @Test
+  void recordSessionEventAcceptsSessionTimeout() {
+    service.recordSessionEvent(new SessionEventDto("SESSION_TIMEOUT"));
+
+    verify(auditLog, times(1)).record(eq("SESSION_TIMEOUT"), eq("user:" + user.getId()), isNull());
   }
 
   // ---- Invitación (RF-USR-05, PRI-240) ----

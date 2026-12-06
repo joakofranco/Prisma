@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ accessToken: null }) }));
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ getAccessToken: () => null }) }));
 vi.mock('@/utils/appVersion', () => ({
   FRONTEND_VERSION: '0.6.0',
   FRONTEND_COMMIT: 'fed9876543',

@@ -20,7 +20,13 @@ const evidenceService = vi.hoisted(() => ({
   sendCitationFeedback: vi.fn(),
   download: vi.fn(),
 }));
-const evaluationsService = vi.hoisted(() => ({ getById: vi.fn(), getFlags: vi.fn() }));
+const evaluationsService = vi.hoisted(() => ({
+  getById: vi.fn(),
+  getFlags: vi.fn(),
+  getOrgComments: vi.fn(() => Promise.resolve({ data: [] })),
+  getSubcategoryComments: vi.fn(() => Promise.resolve({ data: [] })),
+  getResponseObservations: vi.fn(() => Promise.resolve({ data: [] })),
+}));
 const catalogService = vi.hoisted(() => ({ getByVersion: vi.fn() }));
 const notification = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
@@ -398,7 +404,7 @@ describe('AuditView: citas de la IA (PRI-359)', () => {
     auditService.getVerdicts.mockResolvedValue({ data: [] });
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evidenceService.getByEvaluation.mockResolvedValue({
-      data: [{ id: 'ev-1', controlId: 'ctl-1', fileName: 'politica-1.pdf' }],
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'politica-1.pdf' }],
     });
     evidenceService.getCitations.mockResolvedValue({ data: [citation(1), citation(2)] });
     evidenceService.sendCitationFeedback.mockResolvedValue({ data: undefined });
@@ -679,7 +685,7 @@ describe('AuditView: «Buscar citas» según el estado (RF-EVI-14)', () => {
     auditService.getVerdicts.mockResolvedValue({ data: [] });
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evidenceService.getByEvaluation.mockResolvedValue({
-      data: [{ id: 'ev-1', controlId: 'ctl-1', fileName: 'politica-1.pdf' }],
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'politica-1.pdf' }],
     });
     evidenceService.getCitations.mockResolvedValue({ data: [] });
     catalogService.getByVersion.mockResolvedValue({ data: catalog });
@@ -728,7 +734,7 @@ describe('AuditView: aceptar una cita valida el control (C4a) y puntaje (C3.1)',
     auditService.setVerdict.mockResolvedValue({ data: {} });
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evidenceService.getByEvaluation.mockResolvedValue({
-      data: [{ id: 'ev-1', controlId: 'ctl-1', fileName: 'politica-1.pdf' }],
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'politica-1.pdf' }],
     });
     evidenceService.getCitations.mockResolvedValue({
       data: [citation(1, 0.41), citation(2, 0.83), citation(3, 0.55)],
@@ -1061,7 +1067,7 @@ describe('AuditView: citas guardadas, revertir y deshacer (C2 / hito 3)', () => 
     auditService.undoCitationVerdict.mockResolvedValue({ data: undefined });
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evidenceService.getByEvaluation.mockResolvedValue({
-      data: [{ id: 'ev-1', controlId: 'ctl-1', fileName: 'politica-1.pdf' }],
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'politica-1.pdf' }],
     });
     evidenceService.getSavedCitations.mockResolvedValue({ data: [] });
     evidenceService.getCitations.mockResolvedValue({ data: [saved(1, 'PENDING')] });
@@ -1272,7 +1278,7 @@ describe('AuditView: citas guardadas, revertir y deshacer (C2 / hito 3)', () => 
 describe('AuditView: evidencia sin control asignado y sugerencias (F4, hito 4)', () => {
   const globalEvidence = (id: string, extra: Record<string, unknown> = {}) => ({
     id,
-    controlId: null,
+    controls: [],
     fileName: `politica-${id}.pdf`,
     scanStatus: 'CLEAN',
     indexStatus: 'INDEXED',
@@ -1324,7 +1330,7 @@ describe('AuditView: evidencia sin control asignado y sugerencias (F4, hito 4)',
 
   it('sin evidencia global no muestra la sección', async () => {
     evidenceService.getByEvaluation.mockResolvedValue({
-      data: [{ id: 'ev-1', controlId: 'ctl-1', fileName: 'a.pdf' }],
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'a.pdf' }],
     });
     const wrapper = await mountView('IN_AUDIT');
 
@@ -1537,5 +1543,42 @@ describe('AuditView: evidencia sin control asignado y sugerencias (F4, hito 4)',
     const badges = wrapper.findAll('[data-testid="citation-unassigned"]');
     expect(badges).toHaveLength(1);
     expect(badges[0].text()).toBe('Sin control asignado');
+  });
+});
+
+describe('AuditView: una evidencia en varios controles', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+    auditService.getObservations.mockResolvedValue({ data: [] });
+    auditService.getVerdicts.mockResolvedValue({ data: [] });
+    evaluationsService.getFlags.mockResolvedValue({ data: [] });
+    evidenceService.getCitations.mockResolvedValue({ data: [] });
+    catalogService.getByVersion.mockResolvedValue({ data: catalog });
+  });
+
+  it('aparece en cada uno de los controles vinculados', async () => {
+    evidenceService.getByEvaluation.mockResolvedValue({
+      data: [{ id: 'ev-1', controls: [{ id: 'ctl-1' }, { id: 'ctl-2' }], fileName: 'a.pdf' }],
+    });
+
+    const wrapper = await mountView('IN_AUDIT');
+
+    expect(wrapper.findAll('[data-testid="search-citations"]')).toHaveLength(2);
+    expect(wrapper.text()).toContain('AD.1');
+    expect(wrapper.text()).toContain('AD.2');
+  });
+
+  it('los vínculos de un archivo en cuarentena no ponen al control en la lista', async () => {
+    evidenceService.getByEvaluation.mockResolvedValue({
+      data: [
+        { id: 'ev-1', controls: [{ id: 'ctl-1' }], fileName: 'a.pdf', scanStatus: 'CLEAN' },
+        { id: 'ev-2', controls: [{ id: 'ctl-2' }], fileName: 'b.pdf', scanStatus: 'QUARANTINED' },
+      ],
+    });
+
+    const wrapper = await mountView('IN_AUDIT');
+
+    expect(wrapper.findAll('[data-testid="search-citations"]')).toHaveLength(1);
   });
 });

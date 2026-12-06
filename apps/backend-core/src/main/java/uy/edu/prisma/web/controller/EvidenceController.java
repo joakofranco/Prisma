@@ -60,6 +60,23 @@ public class EvidenceController {
     return ResponseEntity.ok(service.upload(evaluationId, controlId, description, file));
   }
 
+  // Una evidencia puede respaldar varios controles de su evaluación. Mismos roles que la carga;
+  // organización, estado de la evaluación y alcance del control los valida EvidenceService.
+  @PutMapping("/{id}/controls/{controlId}")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
+  public ResponseEntity<EvidenceDto> linkControl(
+      @PathVariable UUID id, @PathVariable UUID controlId) {
+    return ResponseEntity.ok(service.linkControl(id, controlId));
+  }
+
+  /** Quita el vínculo; el archivo no se borra (para eso está {@code DELETE /{id}}). */
+  @DeleteMapping("/{id}/controls/{controlId}")
+  @PreAuthorize("hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')")
+  public ResponseEntity<EvidenceDto> unlinkControl(
+      @PathVariable UUID id, @PathVariable UUID controlId) {
+    return ResponseEntity.ok(service.unlinkControl(id, controlId));
+  }
+
   // RF-EVI-08: la restriccion fina (solo quien la subio o el responsable de la organizacion,
   // salvo PRISMA_ADMIN) vive en EvidenceService.delete -- este @PreAuthorize solo descarta roles
   // que nunca pueden borrar evidencia (p.ej. AUDITOR, VIEWER).

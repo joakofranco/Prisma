@@ -8,7 +8,7 @@
 | Actor | Rol (`UserRole`) | Descripción |
 |---|---|---|
 | **Administrador PRISMA** | `PRISMA_ADMIN` | Rol global (no atado a una organización). Administra el catálogo, organizaciones, usuarios y perfiles comunitarios; puede todo lo que puede cualquier otro rol. |
-| **Responsable de Organización** | `ORG_RESPONSIBLE` | Dueño de la evaluación dentro de su organización (tenant): la crea, carga evidencia, arma el plan de mejora. |
+| **Responsable de Organización** | `ORG_RESPONSIBLE` | Dueño de la evaluación dentro de su organización (tenant): la crea, carga evidencia, consulta el cuestionario sin responder y deja comentarios propios, arma el plan de mejora. |
 | **Evaluador Interno** | `INTERNAL_EVALUATOR` | Responde el checklist de controles y calcula la madurez; puede cargar y reindexar evidencia. |
 | **Auditor** | `AUDITOR` | **No es un rol global** (`CurrentUserService.isGlobalRole()` sólo devuelve `true` para `PRISMA_ADMIN`) — está acotado explícitamente a las organizaciones que un `PRISMA_ADMIN` le asignó (`organizationIds`), no ve ni audita el resto. Revisa evaluaciones en estado `IN_AUDIT`, registra observaciones/no conformidades, dictamina cada control y consulta las citas de evidencia de la IA. |
 | **Visualizador** | `VIEWER` | Acceso de solo lectura a los recursos de su organización (todos los `GET` sin `@PreAuthorize` explícito solo requieren estar autenticado). |
@@ -75,13 +75,13 @@ graph LR
   Admin --> UC16
 
   Resp --> UC5
-  Resp --> UC6
   Resp --> UC8
   Resp --> UC10
   Resp --> UC13
   Resp --> UC14
   Resp --> UC16
 
+  Eval --> UC5
   Eval --> UC6
   Eval --> UC7
   Eval --> UC8
@@ -125,10 +125,14 @@ graph LR
   y desbloqueo de cuenta (`POST /api/users/{id}/unlock`, solo `PRISMA_ADMIN`) (`UserController`).
 - **Flujo principal:** alta local (`prisma.users`) + provisioning automático en Keycloak
   (`KeycloakAdminClient.createUser`) para que el usuario pueda loguearse — ver `UserService.create()`.
+- **Roles incompatibles:** nadie puede asignar `ORG_RESPONSIBLE` y `AUDITOR` a un mismo usuario
+  (409); las cuentas que ya los tienen se conservan.
 - **Acotamiento para `ORG_RESPONSIBLE`** (`UserService.create/update/delete`, no solo a nivel de UI):
   solo puede asignar su propia organización (`organizationIds`; pedir otra responde 403, no puede
   crear ni mover usuarios a otra organización) y no puede otorgarle a nadie el rol global
-  `PRISMA_ADMIN`. Ver
+  `PRISMA_ADMIN`. Tampoco puede modificar a quien lo tiene, crear auditores, dar o quitar el rol
+  `AUDITOR` (ni a sí mismo), cambiar el correo o la contraseña de un auditor, habilitarlo,
+  deshabilitarlo o eliminarlo. Ver
   "Endurecimientos recientes" en [`SECURITY.md`](../../SECURITY.md).
 
 ### UC3 — Administrar perfiles comunitarios
@@ -136,6 +140,9 @@ graph LR
 - **Endpoints:** `GET/POST/PUT/DELETE /api/community-profiles`.
 - **Descripción:** subconjunto curado de controles del catálogo (p.ej. "Básico", "Estándar",
   "Avanzado") para acotar una evaluación a lo relevante de un sector, en vez del catálogo completo.
+- **Restricción:** un perfil usado por una evaluación aprobada no admite cambios de nombre, versión ni
+  controles, y no se elimina; para modificarlo se crea otro a partir de él. Un perfil usado por
+  cualquier evaluación no cambia de versión de catálogo.
 
 ### UC4 — Administrar catálogo MCU
 - **Actor:** `PRISMA_ADMIN`.
@@ -145,29 +152,38 @@ graph LR
   versionada (`catalog_versions`).
 
 ### UC5 — Crear evaluación
-- **Actores:** `PRISMA_ADMIN`, `ORG_RESPONSIBLE`.
+- **Actores:** `PRISMA_ADMIN`, `ORG_RESPONSIBLE`, `INTERNAL_EVALUATOR` (los dos últimos, en las
+  organizaciones a las que acceden).
 - **Endpoint:** `POST /api/evaluations`.
 - **Flujo:** se elige organización, versión de catálogo y, opcionalmente, un perfil comunitario que
   acota los controles a evaluar. Arranca en estado `DRAFT`.
 
 ### UC6 — Responder checklist de controles
-- **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
-- **Endpoint:** `POST /api/evaluations/{id}/responses`.
+- **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`. El `ORG_RESPONSIBLE` abre el mismo cuestionario
+  con las respuestas en solo lectura: adjunta evidencia, marca controles para revisar y deja
+  comentarios propios (`/api/evaluations/{id}/org-comments`).
+- **Endpoint:** `POST /api/evaluations/{id}/save` (por lote; autoguardado y guardado manual).
 - **Descripción:** por cada `CatalogControl` se registra cumple/no cumple (`EvaluationResponse`),
-  no una autoevaluación de madurez 1-5 libre.
+  no una autoevaluación de madurez 1-5 libre. El guardado manual deja una entrada en la bitácora;
+  el autoguardado, ninguna.
 
 ### UC7 — Calcular madurez
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`.
 - **Endpoint:** `POST /api/evaluations/{id}/calculate`.
 - **Descripción:** `EvaluationService.calculateMaturity` recalcula, por subcategoría, el nivel
-  acumulativo alcanzado (nivel N ⇔ todos los controles de nivel ≤ N cumplidos) y el promedio global
-  de la evaluación — solo sobre las subcategorías con alguna respuesta cargada, para no diluir el
-  promedio con las que todavía no se empezaron a evaluar.
+  acumulativo alcanzado (nivel N ⇔ todos los controles de nivel ≤ N cumplidos) y la madurez global:
+  el promedio sobre **todas** las subcategorías de la versión del catálogo (0 en las no respondidas o
+  que el perfil no cubre), redondeado a entero, como la planilla de AGESIC (no el promedio de las
+  seis funciones, como enuncia RF-CALC-04). Sin ninguna respuesta queda sin calcular.
 
 ### UC8 — Cargar evidencia
 - **Actores:** `PRISMA_ADMIN`, `INTERNAL_EVALUATOR`, `ORG_RESPONSIBLE`.
 - **Endpoint:** `POST /api/evidence` (sube a RustFS) → dispara indexado asíncrono en `backend-ai`
   (`POST /api/v1/evidence/ingest`) para poder consultarla luego por RAG.
+- **Varios controles:** un mismo archivo se vincula a más controles con
+  `PUT /api/evidence/{id}/controls/{controlId}` y el vínculo se quita con `DELETE` sobre la misma ruta, sin
+  borrar el archivo (mismos actores, solo con la evaluación editable). Vincular exige un archivo limpio
+  para el antivirus y un control con «Cumple» guardado; también se hace desde el cuestionario.
 
 ### UC9 — Consultar evidencia por RAG
 - **Actores:** `PRISMA_ADMIN`, `AUDITOR` (solo con la evaluación en `IN_AUDIT`).
@@ -188,11 +204,18 @@ graph LR
   específico que puede dispararla — no sólo que el rol pueda llamar al endpoint.
 
 ### UC11 — Revisar evaluación en auditoría
-- **Actores:** `PRISMA_ADMIN`, `AUDITOR`.
+- **Actores:** `PRISMA_ADMIN`, `AUDITOR`. Una cuenta que ya era además `ORG_RESPONSIBLE` (la
+  combinación no se asigna más) no puede auditar la
+  organización de la que es responsable (aplica a UC11, UC12 y a las transiciones de auditoría de
+  UC10).
 - **Endpoints:** `GET /api/audit/observations/{evaluationId}` y el dictamen por control
   (`GET /api/audit/verdicts/{evaluationId}`, `PUT /api/audit/verdicts/{evaluationId}/controls/{controlId}`).
   La organización ve las observaciones recién cuando la evaluación vuelve (`RETURNED`, `APPROVED` o
   `ARCHIVED`).
+  La pantalla muestra además, en solo lectura, los comentarios del Responsable de Organización
+  (`GET /api/evaluations/{id}/org-comments`) y lo anotado por el evaluador
+  (`GET /api/evaluations/{id}/subcategory-comments` y `.../response-observations`), por subcategoría
+  y por control, con el nombre del autor.
 
 ### UC12 — Registrar observación / no conformidad
 - **Actores:** `PRISMA_ADMIN`, `AUDITOR`.
@@ -214,9 +237,11 @@ graph LR
 
 ### UC15 — Ver dashboard / KPIs
 - **Actor:** cualquier usuario autenticado.
-- **Endpoint:** `GET /api/dashboard/stats`.
+- **Endpoints:** `GET /api/dashboard/stats` y `GET /api/dashboard/maturity-by-function`.
 - **Descripción:** evaluaciones totales, organizaciones activas (`countByEnabledTrue`), madurez
-  promedio, mejoras pendientes, distribución por estado y por función.
+  promedio, mejoras pendientes y distribución por estado. La madurez por función es la de una
+  evaluación con resultados calculados: por defecto la más reciente, con selector de organización
+  (para quien ve varias) y de evaluación.
 
 ### UC16 — Exportar reporte PDF / Excel
 - **Actores:** `PRISMA_ADMIN` y `ORG_RESPONSIBLE` (reporte final, ejecutivo y técnico, con la

@@ -57,6 +57,7 @@ class MaturityQueryCountIT {
   }
 
   @Autowired private EvaluationService evaluationService;
+  @Autowired private uy.edu.prisma.application.EvaluationSaveService saveService;
   @Autowired private EvaluationOverviewService overviewService;
   @Autowired private OrganizationRepository orgRepo;
   @Autowired private EntityManagerFactory entityManagerFactory;
@@ -94,7 +95,7 @@ class MaturityQueryCountIT {
             .controls()
             .get(0)
             .id();
-    evaluationService.saveResponse(created.id(), new SaveResponseDto(controlId, true, "ok"));
+    saveService.saveResponse(created.id(), new SaveResponseDto(controlId, true, "ok"));
 
     Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
 

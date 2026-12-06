@@ -47,6 +47,7 @@ class ImprovementPlanServiceTest {
   @Mock private EvaluationRepository evaluationRepo;
   @Mock private CatalogControlRepository controlRepo;
   @Mock private EvaluationResponseRepository responseRepo;
+  @Mock private uy.edu.prisma.domain.repository.MaturityResultRepository maturityRepo;
   @Mock private AiEvidenceClient aiClient;
   @Mock private CurrentUserService currentUser;
   @Mock private AuditLogService auditLog;
@@ -80,6 +81,7 @@ class ImprovementPlanServiceTest {
             evaluationRepo,
             controlRepo,
             responseRepo,
+            maturityRepo,
             aiClient,
             currentUser,
             auditLog,
@@ -788,6 +790,54 @@ class ImprovementPlanServiceTest {
     assertEquals(LocalDate.now().plusMonths(1).toString(), result.get(0).suggestedDueDate());
     assertEquals(LocalDate.now().plusMonths(4).toString(), result.get(1).suggestedDueDate());
     verify(deadlines, times(1)).currentMonths();
+  }
+
+  @Test
+  void suggestSendsTheStoredLevelOfTheMainSubcategory() {
+    CatalogControl first = buildControl(4);
+    CatalogControl second = buildControl(3);
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(first, second));
+    when(responseRepo.findByEvaluationId(eval.getId())).thenReturn(List.of());
+    when(repo.findByEvaluationIdOrderByCreatedAtDesc(eval.getId())).thenReturn(List.of());
+    when(maturityRepo.findByEvaluationId(eval.getId()))
+        .thenReturn(List.of(storedLevel(first, 2), storedLevel(second, 1)));
+
+    List<SuggestedImprovementDto> result = service.suggest(eval.getId());
+
+    assertEquals(second.getId(), result.get(0).controlId());
+    assertEquals(1, result.get(0).currentLevel());
+    assertEquals(first.getId(), result.get(1).controlId());
+    assertEquals(2, result.get(1).currentLevel());
+  }
+
+  @Test
+  void suggestComputesTheLevelOfASubcategoryWithoutStoredResult() {
+    CatalogControl met = buildControl(1);
+    CatalogControl gap = buildControl(2);
+    gap.setSubcategories(
+        new java.util.HashSet<>(
+            List.of(met.getRequirement().getSubcategories().get(0)))); // misma subcategoría
+    EvaluationResponse resp = EvaluationResponse.builder().control(met).compliant(true).build();
+    when(evaluationRepo.findById(eval.getId())).thenReturn(Optional.of(eval));
+    when(controlRepo.findByVersionOrdered("5.0")).thenReturn(List.of(met, gap));
+    when(responseRepo.findByEvaluationId(eval.getId())).thenReturn(List.of(resp));
+    when(repo.findByEvaluationIdOrderByCreatedAtDesc(eval.getId())).thenReturn(List.of());
+    when(maturityRepo.findByEvaluationId(eval.getId())).thenReturn(List.of());
+
+    List<SuggestedImprovementDto> result = service.suggest(eval.getId());
+
+    assertEquals(1, result.size());
+    assertEquals(1, result.get(0).currentLevel());
+  }
+
+  private uy.edu.prisma.domain.entity.MaturityResult storedLevel(
+      CatalogControl control, int level) {
+    return uy.edu.prisma.domain.entity.MaturityResult.builder()
+        .evaluation(eval)
+        .subcategoryId(control.getRequirement().getSubcategories().get(0).getId())
+        .currentLevel(level)
+        .build();
   }
 
   @Test

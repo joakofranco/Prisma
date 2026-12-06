@@ -148,6 +148,8 @@ services:
       EVIDENCE_MAX_SIZE: ${EVIDENCE_MAX_SIZE:-100MB}
       CLAMAV_HOST: clamav
       CLAMAV_PORT: 3310
+      CLAMAV_TIMEOUT: ${CLAMAV_TIMEOUT:-60s}
+      CLAMAV_RESCAN_INTERVAL_MS: ${CLAMAV_RESCAN_INTERVAL_MS:-60000}
       AI_SERVICE_URL: https://backend-ai:8000
       AI_INTERNAL_API_KEY: ${AI_INTERNAL_API_KEY}
       AI_CONNECT_TIMEOUT: ${AI_CONNECT_TIMEOUT:-3s}
@@ -350,6 +352,10 @@ services:
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      # Clave inicial de admin@prisma.local, propia de cada instalación (scripts/ensure-seed-password.sh).
+      # Solo se usa al importar el realm por primera vez. Si falta, el valor por defecto no cumple la
+      # política de contraseñas y la importación falla: no queda una cuenta con clave conocida ni vacía.
+      KEYCLOAK_SEED_ADMIN_PASSWORD: ${KEYCLOAK_SEED_ADMIN_PASSWORD:-FALTA_KEYCLOAK_SEED_ADMIN_PASSWORD}
       KC_CACHE: ispn
       KC_CACHE_STACK: jdbc-ping
       JAVA_OPTS_APPEND: -Djgroups.bind.address=match-interface:eth0
@@ -389,8 +395,11 @@ services:
     image: clamav/clamav:1.4
     environment:
       CLAMD_CONF_StreamMaxLength: 105M
-      CLAMD_CONF_MaxFileSize: 105M
       CLAMD_CONF_MaxScanSize: 210M
+      # Por encima de MaxScanSize y con la alerta activada: ver el comentario en docker-compose.yml.
+      CLAMD_CONF_MaxFileSize: 220M
+      CLAMD_CONF_AlertExceedsMax: "yes"
+      CLAMD_CONF_AlertEncrypted: "yes"
     volumes:
       - clamav-data:/var/lib/clamav
     healthcheck:

@@ -74,7 +74,8 @@ class EvidenceUploadRealAntivirusTest {
         clamAv,
         auditLog,
         mock(EvidenceIndexService.class),
-        mock(EvidenceCitationStore.class));
+        mock(EvidenceCitationStore.class),
+        mock(uy.edu.prisma.domain.repository.EvaluationResponseRepository.class));
   }
 
   private ClamAvClient realClamAv() {

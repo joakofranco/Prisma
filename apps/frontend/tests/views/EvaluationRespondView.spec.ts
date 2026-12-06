@@ -1,15 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 
 const evaluationsService = vi.hoisted(() => ({
   getById: vi.fn(),
   getResponses: vi.fn(),
-  saveResponse: vi.fn(),
+  saveProgress: vi.fn(),
   getSubcategoryComments: vi.fn(),
+  getOrgComments: vi.fn().mockResolvedValue({ data: [] }),
   getFlags: vi.fn(),
   setFlag: vi.fn(),
-  saveSubcategoryComment: vi.fn(),
   calculateMaturity: vi.fn(),
 }));
 const catalogService = vi.hoisted(() => ({ getByVersion: vi.fn() }));
@@ -20,9 +20,14 @@ vi.mock('@/composables/useUtils', () => ({ useNotification: () => notification }
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'eval-1' } }),
   useRouter: () => ({ push: vi.fn() }),
+  onBeforeRouteLeave: vi.fn(),
 }));
 
 import EvaluationRespondView from '@/views/evaluations/EvaluationRespondView.vue';
+
+enableAutoUnmount(afterEach);
+
+const saved = { data: { changed: 0, auditEntryRecorded: false, conflicts: [] } };
 
 const catalog = {
   id: 'cat',
@@ -76,10 +81,9 @@ describe('EvaluationRespondView: comentario por subcategoría (RF-EVA-06)', () =
     });
     evaluationsService.getResponses.mockResolvedValue({ data: [] });
     evaluationsService.getSubcategoryComments.mockResolvedValue({ data: [] });
-    evaluationsService.saveResponse.mockResolvedValue({ data: {} });
+    evaluationsService.saveProgress.mockResolvedValue(saved);
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evaluationsService.setFlag.mockResolvedValue({});
-    evaluationsService.saveSubcategoryComment.mockResolvedValue({ data: {} });
     catalogService.getByVersion.mockResolvedValue({ data: catalog });
   });
 
@@ -101,11 +105,11 @@ describe('EvaluationRespondView: comentario por subcategoría (RF-EVA-06)', () =
     await save!.trigger('click');
     await flushPromises();
 
-    expect(evaluationsService.saveSubcategoryComment).toHaveBeenCalledWith(
-      'eval-1',
-      'sub-1',
-      'nuevo texto',
-    );
+    expect(evaluationsService.saveProgress).toHaveBeenCalledWith('eval-1', {
+      mode: 'MANUAL',
+      responses: [],
+      subcategoryComments: [{ subcategoryId: 'sub-1', comment: 'nuevo texto', expected: [''] }],
+    });
   });
 
   it('no reenvía un comentario que no cambió', async () => {
@@ -118,7 +122,11 @@ describe('EvaluationRespondView: comentario por subcategoría (RF-EVA-06)', () =
     await save!.trigger('click');
     await flushPromises();
 
-    expect(evaluationsService.saveSubcategoryComment).not.toHaveBeenCalled();
+    expect(evaluationsService.saveProgress).toHaveBeenCalledWith('eval-1', {
+      mode: 'MANUAL',
+      responses: [],
+      subcategoryComments: [],
+    });
   });
 
   // ---- PRI-352: «marcar para revisar» ----
@@ -245,10 +253,9 @@ describe('EvaluationRespondView: acciones según el estado de la evaluación', (
     vi.clearAllMocks();
     evaluationsService.getResponses.mockResolvedValue({ data: [] });
     evaluationsService.getSubcategoryComments.mockResolvedValue({ data: [] });
-    evaluationsService.saveResponse.mockResolvedValue({ data: {} });
+    evaluationsService.saveProgress.mockResolvedValue(saved);
     evaluationsService.getFlags.mockResolvedValue({ data: [] });
     evaluationsService.setFlag.mockResolvedValue({});
-    evaluationsService.saveSubcategoryComment.mockResolvedValue({ data: {} });
     evaluationsService.calculateMaturity.mockResolvedValue({});
     catalogService.getByVersion.mockResolvedValue({ data: catalog });
   });
@@ -323,8 +330,7 @@ describe('EvaluationRespondView: acciones según el estado de la evaluación', (
     await wrapper.find('[data-testid="save-progress"]').trigger('click');
     await flushPromises();
 
-    expect(evaluationsService.saveResponse).not.toHaveBeenCalled();
-    expect(evaluationsService.saveSubcategoryComment).not.toHaveBeenCalled();
+    expect(evaluationsService.saveProgress).not.toHaveBeenCalled();
   });
 
   it('en solo lectura se puede recorrer el catálogo y la última pregunta ofrece volver, sin guardar', async () => {
@@ -337,7 +343,7 @@ describe('EvaluationRespondView: acciones según el estado de la evaluación', (
     await wrapper.find('[data-testid="next-or-finish"]').trigger('click');
     await flushPromises();
 
-    expect(evaluationsService.saveResponse).not.toHaveBeenCalled();
+    expect(evaluationsService.saveProgress).not.toHaveBeenCalled();
     expect(evaluationsService.calculateMaturity).not.toHaveBeenCalled();
   });
 

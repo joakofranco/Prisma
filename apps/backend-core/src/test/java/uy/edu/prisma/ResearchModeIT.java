@@ -205,7 +205,7 @@ class ResearchModeIT {
   @Test
   void withTheModeOffCitationsAndClassificationLeaveNoTrace() {
     Evidence e = globalEvidenceOfEvaluation();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(citation(e.getId(), "f1", 0.7)));
 
     evidenceService.refreshCitations(evaluationId, controlId);
@@ -260,7 +260,7 @@ class ResearchModeIT {
   void citationTracesCarryOnlyIdsAndScoresAndAreLinkedToEachCitation() {
     organizations.setResearchMode(orgId, true);
     Evidence e = globalEvidenceOfEvaluation();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(citation(e.getId(), "f1", 0.71), citation(e.getId(), "f2", 0.52)));
 
     evidenceService.refreshCitations(evaluationId, controlId);
@@ -287,7 +287,7 @@ class ResearchModeIT {
   void anObservationCreatedFromACitationInheritsItsTrace() {
     organizations.setResearchMode(orgId, true);
     Evidence e = globalEvidenceOfEvaluation();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(citation(e.getId(), "f1", 0.7)));
     evidenceService.refreshCitations(evaluationId, controlId);
     UUID citationId =

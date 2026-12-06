@@ -90,7 +90,26 @@ def token_admin():
     clave = os.environ.get("PERF_ADMIN_PASSWORD", "")
     if not usuario or not clave:
         sys.exit("Definí PERF_ADMIN_USER y PERF_ADMIN_PASSWORD en perf/data/admin.env.")
-    return token_password(usuario, clave, os.environ.get("PERF_ADMIN_TOTP") or None)
+    token = token_password(usuario, clave, os.environ.get("PERF_ADMIN_TOTP") or None)
+    if terminos_pendientes(token):
+        # La aceptación queda registrada a nombre de la cuenta: solo si se pide expresamente.
+        if os.environ.get("PERF_ACEPTAR_TERMINOS") != "1":
+            sys.exit(
+                f"{usuario} no aceptó la versión vigente de los términos de uso: ingresá una vez por la web y "
+                "aceptalos, o definí PERF_ACEPTAR_TERMINOS=1 en perf/data/admin.env (solo si es una cuenta de pruebas)."
+            )
+        aceptar_terminos(token)
+    return token
+
+
+def terminos_pendientes(token):
+    return not api("GET", "/api/agreement/status", token)["accepted"]
+
+
+def aceptar_terminos(token):
+    estado = api("GET", "/api/agreement/status", token)
+    if not estado["accepted"]:
+        api("POST", "/api/agreement/acceptance", token, {"version": estado["version"]})
 
 
 def paginar(ruta, token, extra=""):

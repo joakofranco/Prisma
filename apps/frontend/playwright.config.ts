@@ -60,6 +60,9 @@ export default defineConfig({
       testMatch: /auth\.setup\.ts/,
       use: { ...devices['Desktop Safari'] },
       metadata: { storageState: WEBKIT_STORAGE_STATE },
+      // Después de "setup", no en paralelo: contra un realm recién importado el primer login hace
+      // el cambio obligatorio de contraseña y dos a la vez se pisan.
+      dependencies: ['setup'],
     },
 
     // Suite pública: no depende de "setup" porque debe correr SIN sesión (ej. accesibilidad de

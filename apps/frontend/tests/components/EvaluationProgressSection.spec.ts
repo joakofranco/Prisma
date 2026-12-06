@@ -14,9 +14,12 @@ const ChartStub = defineComponent({
   name: 'EvaluationProgressChart',
   props: { progress: { type: Object, required: true } },
   emits: ['select'],
-  setup(_props, { emit }) {
+  setup(_props, { emit, slots }) {
     return () =>
-      h('button', { 'data-testid': 'progress-chart', onClick: () => emit('select', 0) }, 'chart');
+      h('div', [
+        h('button', { 'data-testid': 'progress-chart', onClick: () => emit('select', 0) }, 'chart'),
+        slots.legend?.(),
+      ]);
   },
 });
 

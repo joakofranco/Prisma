@@ -159,6 +159,18 @@ describe('ControlGuidePanel: guía de los controles', () => {
     expect(notification.error).toHaveBeenCalledWith('Formato no soportado.');
   });
 
+  it('si la carga queda sin respuesta avisa que puede haberse aplicado y recarga el listado', async () => {
+    await mountPanel();
+    catalogService.importGuide.mockRejectedValue({ code: 'ECONNABORTED' });
+
+    await chooseFile('guia.csv');
+
+    expect(notification.error).toHaveBeenCalledWith(
+      expect.stringContaining('puede que se haya aplicado igual'),
+    );
+    expect(catalogService.getGuideItems).toHaveBeenCalledTimes(2);
+  });
+
   it('descarga el CSV de la versión', async () => {
     await mountPanel();
     catalogService.exportGuide.mockResolvedValue({ data: 'codigo' });

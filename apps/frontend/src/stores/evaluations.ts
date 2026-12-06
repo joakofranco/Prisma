@@ -6,6 +6,7 @@ import type {
   MaturityResult,
   SubcategoryComment,
   ControlFlag,
+  SaveProgressRequest,
 } from '@/types';
 import { evaluationsService } from '@/services/resources';
 
@@ -99,27 +100,8 @@ export const useEvaluationsStore = defineStore('evaluations', () => {
     return data;
   }
 
-  async function saveSubcategoryComment(
-    evaluationId: string,
-    subcategoryId: string,
-    comment: string,
-  ): Promise<SubcategoryComment> {
-    const { data } = await evaluationsService.saveSubcategoryComment(
-      evaluationId,
-      subcategoryId,
-      comment,
-    );
-    return data;
-  }
-
-  async function saveResponse(evaluationId: string, responseData: Partial<EvaluationResponse>) {
-    const { data } = await evaluationsService.saveResponse(evaluationId, responseData);
-    const index = responses.value.findIndex((r) => r.controlId === responseData.controlId);
-    if (index !== -1) {
-      responses.value[index] = data;
-    } else {
-      responses.value.push(data);
-    }
+  async function saveProgress(evaluationId: string, request: SaveProgressRequest) {
+    const { data } = await evaluationsService.saveProgress(evaluationId, request);
     return data;
   }
 
@@ -154,11 +136,10 @@ export const useEvaluationsStore = defineStore('evaluations', () => {
     updateStatus,
     changeProfile,
     fetchResponses,
-    saveResponse,
+    saveProgress,
     fetchSubcategoryComments,
     fetchFlags,
     setFlag,
-    saveSubcategoryComment,
     fetchResults,
     calculateMaturity,
     deleteEvaluation,

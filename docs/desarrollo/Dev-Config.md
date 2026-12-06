@@ -98,6 +98,7 @@ de revisión.
 ```bash
 cp .env.example .env
 # Editá `.env` para poner contraseñas locales (nunca commitear .env)
+bash scripts/ensure-seed-password.sh   # clave inicial de admin@prisma.local (los make up* ya lo hacen)
 ```
 
 ### 4.2 Certificados HTTPS locales
@@ -170,14 +171,14 @@ make ps
 ```
 
 Abrí estas URLs en el navegador (usuario/contraseña son los que hayas puesto en tu `.env` al copiar
-`.env.example` — las contraseñas iniciales de ahí (`Admin1234!`) sirven tal cual para desarrollo local, ver la nota en el
+`.env.example` — las contraseñas de ejemplo de los servicios sirven tal cual para desarrollo local, ver la nota en el
 propio `.env.example`; **excepción:** `KEYCLOAK_ADMIN_CLIENT_SECRET` debe coincidir EXACTO con
-`CHANGE_ME_IN_PRODUCTION`, el valor que trae hardcodeado `infra/keycloak/realm-prisma.json` —
-Keycloak no lee variables de entorno de ese JSON, así que rotarlo solo en `.env` rompe el alta de
+`CHANGE_ME_IN_PRODUCTION`, el valor que trae fijo `infra/keycloak/realm-prisma.json` —
+ese secreto no se toma del `.env`, así que rotarlo solo en `.env` rompe el alta de
 usuarios nuevos, ver [`SECURITY.md`](../SECURITY.md)):
 
 - 🌐 **PRISMA:** https://prisma.local (o https://localhost — el login funciona en ambos, ver [`Certificados-TLS.md`](../operacion/Certificados-TLS.md#3-hostname-dinámico-de-keycloak-el-login-funciona-por-cualquier-host-configurado); `http://localhost:8080` sirve la SPA directo desde el contenedor `frontend`, sin pasar por nginx/TLS)
-  - Usuario semilla: `admin@prisma.local` / `Admin1234!` (temporal — Keycloak pide cambiarla al primer login)
+  - Usuario semilla: `admin@prisma.local` / valor de `KEYCLOAK_SEED_ADMIN_PASSWORD` de tu `.env` (en un realm recién importado Keycloak obliga a cambiarla en el primer login; ver la [clave inicial](../SECURITY.md#clave-inicial-de-la-cuenta-semilla) y la [política](../SECURITY.md#política-de-contraseñas-rf-auth-02))
 - 📘 **API docs (backend-core):** http://localhost:8081/swagger-ui
 - 🤖 **API docs (backend-ai):** http://localhost:8000/docs
 - 🔐 **Keycloak admin:** http://localhost:8180/auth (usuario `admin`, contraseña = `KEYCLOAK_ADMIN_PASSWORD` de tu `.env`)

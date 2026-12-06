@@ -14,6 +14,8 @@ import type { MaturityResult, MaturityFunction } from '@/types';
  * planilla oficial de Agesic. Si el árbol del catálogo todavía no cargó, se cae al conjunto
  * de subcategorías presentes en `results`.
  *
+ * En el objetivo, una subcategoría que el perfil no exige (`targetLevel` null) suma 0.
+ *
  * El `currentLevel` por subcategoría lo calcula el backend (`EvaluationService.calculateMaturity`).
  * El orden y las siglas salen del árbol (`catalogFunctions`, ya ordenado por `sortOrder`).
  */
@@ -76,7 +78,7 @@ export function useMaturitySummary(
         name: r.categoryName,
       };
       a.currentSum += r.currentLevel;
-      a.targetSum += r.targetLevel;
+      a.targetSum += r.targetLevel ?? 0;
       a.present += 1;
       map.set(r.categoryId, a);
     }
@@ -93,7 +95,7 @@ export function useMaturitySummary(
         name: r.functionName,
       };
       a.currentSum += r.currentLevel;
-      a.targetSum += r.targetLevel;
+      a.targetSum += r.targetLevel ?? 0;
       a.present += 1;
       map.set(r.functionId, a);
     }

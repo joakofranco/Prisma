@@ -34,6 +34,7 @@
         <CatalogImportPanel v-else-if="activeTab === 'catalog'" />
         <ControlGuidePanel v-else-if="activeTab === 'guide'" />
         <PlanDeadlinesPanel v-else-if="activeTab === 'plan'" />
+        <SessionSettingsPanel v-else-if="activeTab === 'session'" />
       </div>
     </div>
   </div>
@@ -47,14 +48,16 @@
     BookOpenIcon,
     ArrowTrendingUpIcon,
     LightBulbIcon,
+    ClockIcon,
   } from '@heroicons/vue/24/outline';
   import EmailSettingsPanel from '@/components/settings/EmailSettingsPanel.vue';
   import AlertSettingsPanel from '@/components/settings/AlertSettingsPanel.vue';
   import CatalogImportPanel from '@/components/settings/CatalogImportPanel.vue';
   import ControlGuidePanel from '@/components/settings/ControlGuidePanel.vue';
   import PlanDeadlinesPanel from '@/components/settings/PlanDeadlinesPanel.vue';
+  import SessionSettingsPanel from '@/components/settings/SessionSettingsPanel.vue';
 
-  type TabKey = 'email' | 'alerts' | 'catalog' | 'guide' | 'plan';
+  type TabKey = 'email' | 'alerts' | 'catalog' | 'guide' | 'plan' | 'session';
 
   const tabs: { key: TabKey; label: string; icon: unknown }[] = [
     { key: 'email', label: 'Correo electrónico', icon: EnvelopeIcon },
@@ -63,6 +66,8 @@
     { key: 'guide', label: 'Guía de controles', icon: LightBulbIcon },
     // RF-PLN-03: plazos por defecto del plan de mejora.
     { key: 'plan', label: 'Plan de mejora', icon: ArrowTrendingUpIcon },
+    // RF-AUTH-06: cierre de sesión por inactividad.
+    { key: 'session', label: 'Sesión', icon: ClockIcon },
   ];
 
   const activeTab = ref<TabKey>('email');

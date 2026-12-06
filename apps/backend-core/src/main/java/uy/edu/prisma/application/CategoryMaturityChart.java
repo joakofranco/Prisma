@@ -42,7 +42,7 @@ final class CategoryMaturityChart {
   static Image render(PdfWriter writer, List<Point> points, float width)
       throws DocumentException, IOException {
     List<RadarChart.Axis> axes =
-        points.stream().map(p -> new RadarChart.Axis(p.label(), p.level(), 0)).toList();
+        points.stream().map(p -> new RadarChart.Axis(p.label(), p.level(), null)).toList();
     float height = points.size() > 12 ? 280 : 230;
     return RadarChart.render(writer, axes, width - WIDTH_PADDING, height, false);
   }

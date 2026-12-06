@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import uy.edu.prisma.domain.entity.EvaluationResponse;
 import uy.edu.prisma.domain.entity.ImprovementPlan;
 import uy.edu.prisma.domain.entity.ImprovementPlan.PlanStatus;
 import uy.edu.prisma.domain.entity.ImprovementPlan.Priority;
+import uy.edu.prisma.domain.entity.MaturityResult;
 import uy.edu.prisma.domain.exception.ConflictException;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
@@ -30,6 +32,7 @@ import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.EvaluationRepository;
 import uy.edu.prisma.domain.repository.EvaluationResponseRepository;
 import uy.edu.prisma.domain.repository.ImprovementPlanRepository;
+import uy.edu.prisma.domain.repository.MaturityResultRepository;
 import uy.edu.prisma.infrastructure.AiEvidenceClient;
 import uy.edu.prisma.web.dto.Dto.AiSuggestionFeedbackBatchDto;
 import uy.edu.prisma.web.dto.Dto.AiSuggestionFeedbackDto;
@@ -54,6 +57,7 @@ public class ImprovementPlanService {
   private final EvaluationRepository evaluationRepo;
   private final CatalogControlRepository controlRepo;
   private final EvaluationResponseRepository responseRepo;
+  private final MaturityResultRepository maturityRepo;
   private final AiEvidenceClient aiClient;
   private final CurrentUserService currentUser;
   private final AuditLogService auditLog;
@@ -66,6 +70,7 @@ public class ImprovementPlanService {
       EvaluationRepository evaluationRepo,
       CatalogControlRepository controlRepo,
       EvaluationResponseRepository responseRepo,
+      MaturityResultRepository maturityRepo,
       AiEvidenceClient aiClient,
       CurrentUserService currentUser,
       AuditLogService auditLog,
@@ -76,6 +81,7 @@ public class ImprovementPlanService {
     this.evaluationRepo = evaluationRepo;
     this.controlRepo = controlRepo;
     this.responseRepo = responseRepo;
+    this.maturityRepo = maturityRepo;
     this.aiClient = aiClient;
     this.currentUser = currentUser;
     this.auditLog = auditLog;
@@ -450,8 +456,13 @@ public class ImprovementPlanService {
     Map<Priority, Integer> monthsByPriority = deadlines.currentMonths();
     LocalDate today = LocalDate.now();
 
+    List<CatalogControl> versionControls =
+        controlRepo.findByVersionOrdered(eval.getCatalogVersion());
+    Map<UUID, Integer> levels =
+        subcategoryLevels(evaluationId, versionControls, responsesByControl);
+
     List<SuggestedImprovementDto> suggestions = new java.util.ArrayList<>();
-    for (CatalogControl control : controlRepo.findByVersionOrdered(eval.getCatalogVersion())) {
+    for (CatalogControl control : versionControls) {
       if (alreadyPlanned.contains(control.getId())) {
         continue;
       }
@@ -494,7 +505,7 @@ public class ImprovementPlanService {
               subcategories.stream().map(CatalogSubcategory::getName).toList(),
               control.getCode(),
               suggestAction(control, main.getName()),
-              0,
+              levels.get(main.getId()),
               control.getTargetLevel(),
               priority.name(),
               today.plusMonths(monthsByPriority.get(priority)).toString()));
@@ -504,6 +515,33 @@ public class ImprovementPlanService {
         Comparator.<SuggestedImprovementDto>comparingInt(s -> priorityRank(s.priority()))
             .thenComparingInt(SuggestedImprovementDto::targetLevel));
     return suggestions;
+  }
+
+  /**
+   * Nivel actual de cada subcategoría (viaja a la IA con la sugerencia): el guardado por el último
+   * cálculo de madurez. Si una subcategoría no tiene resultado guardado, se calcula con las
+   * respuestas vigentes y la misma regla acumulativa, para no informar un 0 que nadie calculó.
+   */
+  private Map<UUID, Integer> subcategoryLevels(
+      UUID evaluationId,
+      List<CatalogControl> versionControls,
+      Map<UUID, EvaluationResponse> responsesByControl) {
+    Set<UUID> compliantControlIds =
+        responsesByControl.entrySet().stream()
+            .filter(e -> Boolean.TRUE.equals(e.getValue().getCompliant()))
+            .map(Map.Entry::getKey)
+            .collect(Collectors.toSet());
+    Map<UUID, Integer> levels = new HashMap<>();
+    for (MaturityCatalogModel.Subcategory sub :
+        MaturityCatalogModel.from(versionControls).subcategories()) {
+      levels.put(sub.id(), sub.levelReached(compliantControlIds));
+    }
+    for (MaturityResult result : maturityRepo.findByEvaluationId(evaluationId)) {
+      if (result.getSubcategoryId() != null) {
+        levels.put(result.getSubcategoryId(), result.getCurrentLevel());
+      }
+    }
+    return levels;
   }
 
   private Priority suggestPriority(int controlLevel) {

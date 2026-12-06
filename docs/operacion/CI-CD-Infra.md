@@ -94,7 +94,7 @@ Cada servicio en `docker-compose.yml` tiene un rol claro. Los perfiles (`--profi
 | **`backend-core`** | Build local Spring Boot | API principal. Endpoints REST, motor de cálculo de madurez, workflow de auditoría, RBAC. Actuator expuesto en `/actuator`. |
 | **`backend-ai`** | Build local FastAPI | Servicio de IA que consulta a Ollama y hace RAG sobre la documentación MCU. |
 | **`ollama`** | `ollama/ollama:0.40.6` | Motor de LLM local (Llama 3 8B por defecto). Corre inferencia sin salir a internet — cumple con requisito de privacidad. |
-| **`clamav`** | `clamav/clamav:1.4` | Antivirus. `backend-core` le envía cada evidencia antes de guardarla (RNF-09). |
+| **`clamav`** | `clamav/clamav:1.4` | Antivirus. `backend-core` le envía cada evidencia antes de guardarla (RNF-09). Corre con `AlertExceedsMax` y `AlertEncrypted`: lo que supera sus límites o tiene contenido cifrado queda en cuarentena. Se actualiza junto con `backend-core` (ver RUNBOOK). |
 | **`frontend`** | Build local Nginx+Vue | SPA con dashboards, cuestionario, visor de evidencias. |
 
 ### Perfil `security` — IAM y almacenamiento

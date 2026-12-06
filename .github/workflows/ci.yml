@@ -133,6 +133,17 @@ jobs:
         working-directory: .
         run: ./scripts/generate-internal-ca.sh --force
 
+      # Cada corrida es una instalación nueva con su propia clave inicial para la cuenta semilla: se
+      # genera en el .env, se enmascara en los logs y se pasa a Playwright.
+      - name: Generar la clave inicial de la cuenta semilla
+        working-directory: .
+        run: |
+          bash scripts/ensure-seed-password.sh
+          inicial="$(grep '^KEYCLOAK_SEED_ADMIN_PASSWORD=' .env | tail -1 | cut -d= -f2-)"
+          [ -n "$inicial" ] || { echo "No se generó la clave inicial" >&2; exit 1; }
+          echo "::add-mask::$inicial"
+          echo "E2E_ADMIN_PASSWORD=$inicial" >> "$GITHUB_ENV"
+
       - name: Levantar Postgres + Redis + backend-core + Keycloak
         working-directory: .
         env:
@@ -174,6 +185,15 @@ jobs:
           VITE_KEYCLOAK_REALM=prisma
           VITE_KEYCLOAK_CLIENT_ID=prisma-frontend
           EOF
+
+      # El realm recién importado obliga a la cuenta semilla a cambiar la contraseña en el primer
+      # login (RF-AUTH-02). La nueva se genera en cada corrida, se enmascara en los logs y solo vive
+      # en este job; el prefijo y el sufijo garantizan mayúscula, minúscula, dígito y símbolo.
+      - name: Generar la contraseña nueva de la cuenta de prueba
+        run: |
+          nueva="E2e-$(openssl rand -hex 16)-aA1"
+          echo "::add-mask::$nueva"
+          echo "E2E_ADMIN_NEW_PASSWORD=$nueva" >> "$GITHUB_ENV"
 
       - name: E2E + WCAG 2.1 AA (Playwright)
         run: npx playwright test

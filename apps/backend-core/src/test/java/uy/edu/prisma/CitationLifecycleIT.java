@@ -120,7 +120,7 @@ class CitationLifecycleIT {
         evidenceRepo.save(
             Evidence.builder()
                 .evaluation(eval)
-                .control(control)
+                .controls(new java.util.HashSet<>(java.util.Set.of(control)))
                 .fileName("a.pdf")
                 .fileType("application/pdf")
                 .storageKey("evidence/" + UUID.randomUUID())

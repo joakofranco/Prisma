@@ -305,7 +305,9 @@ class BatchAndGlobalEvidenceIT {
         evidenceRepo.save(
             Evidence.builder()
                 .evaluation(evaluationRepo.getReferenceById(evaluationId))
-                .control(CatalogControl.builder().id(controls.get(0)).build())
+                .controls(
+                    new java.util.HashSet<>(
+                        List.of(CatalogControl.builder().id(controls.get(0)).build())))
                 .fileName("p.pdf")
                 .fileType("application/pdf")
                 .storageKey("evidence/" + UUID.randomUUID())
@@ -353,9 +355,8 @@ class BatchAndGlobalEvidenceIT {
 
     assertEquals("ACCEPTED", dto.status());
     // D7: sigue sin control (solo una sugerencia).
-    assertNull(
-        jdbc.queryForObject(
-            "SELECT control_id FROM prisma.evidence WHERE id = ?", UUID.class, e.getId()));
+    assertEquals(
+        0, count("SELECT count(*) FROM prisma.evidence_controls WHERE evidence_id = ?", e.getId()));
     Map<String, Object> feedback =
         jdbc.queryForMap(
             "SELECT control_id, score, rank, decision FROM prisma.ai_evidence_classification_feedback");
@@ -434,35 +435,18 @@ class BatchAndGlobalEvidenceIT {
 
   @Test
   void citationsFromGlobalEvidenceArePersistedAsUnassigned() {
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    Evidence global = globalEvidence();
+    Evidence linked = globalEvidence();
+    jdbc.update(
+        "INSERT INTO prisma.evidence_controls (evidence_id, control_id) VALUES (?, ?)",
+        linked.getId(),
+        controls.get(0));
+    // backend-ai no sabe de vínculos: la marca la pone backend-core a partir de la base.
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(
             List.of(
-                new EvidenceCitationDto(
-                    null,
-                    "politica-general.pdf",
-                    "p1",
-                    "texto",
-                    0.7,
-                    "g::1",
-                    null,
-                    null,
-                    null,
-                    null,
-                    false,
-                    true),
-                new EvidenceCitationDto(
-                    null,
-                    "del-control.pdf",
-                    "p2",
-                    "texto",
-                    0.6,
-                    "c::1",
-                    null,
-                    null,
-                    null,
-                    null,
-                    false,
-                    false)));
+                citation(global.getId(), "politica-general.pdf", "g::1", 0.7),
+                citation(linked.getId(), "del-control.pdf", "c::1", 0.6)));
 
     List<EvidenceCitationDto> result = evidenceService.getCitations(evaluationId, controls.get(0));
 
@@ -474,5 +458,22 @@ class BatchAndGlobalEvidenceIT {
             "SELECT count(*) FROM prisma.evidence_citation_result WHERE unassigned AND fragment_id = 'g::1'"));
     // Al reconsultar (de lo guardado) la marca se conserva.
     assertTrue(evidenceService.getCitations(evaluationId, controls.get(0)).get(0).unassigned());
+  }
+
+  private static EvidenceCitationDto citation(
+      UUID evidenceId, String fileName, String fragmentId, double score) {
+    return new EvidenceCitationDto(
+        evidenceId,
+        fileName,
+        "p1",
+        "texto",
+        score,
+        fragmentId,
+        null,
+        null,
+        null,
+        null,
+        false,
+        false);
   }
 }

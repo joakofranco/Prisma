@@ -24,21 +24,39 @@
       />
     </div>
 
+    <BaseAlert v-if="profiles.some((p) => p.locked)" variant="info">
+      Los perfiles usados por evaluaciones aprobadas no admiten cambios de nombre ni de controles,
+      ni se pueden eliminar, porque cambiarían sus reportes. Para modificar uno, cree otro con
+      «Nuevo Perfil» y elíjalo en «Partir de un perfil existente».
+    </BaseAlert>
+
     <DataTable :columns="columns" :data="profiles" :loading="loading">
+      <template #cell-name="{ row, value }">
+        <span>{{ value }}</span>
+        <span
+          v-if="row.locked"
+          class="ml-2 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+        >
+          En uso en evaluaciones aprobadas
+        </span>
+      </template>
       <template #cell-controlCount="{ value }">
         <span class="text-sm text-slate-600 dark:text-slate-300">{{ value }} controles</span>
       </template>
       <template #actions="{ row }">
         <button
           class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-          title="Editar perfil"
+          :title="row.locked ? 'Ver perfil y editar su descripción' : 'Editar perfil'"
           @click="editProfile(row)"
         >
           <PencilIcon class="w-4 h-4" />
         </button>
         <button
-          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300"
-          title="Eliminar perfil"
+          class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-40"
+          :title="
+            row.locked ? 'No se puede eliminar: lo usan evaluaciones aprobadas' : 'Eliminar perfil'
+          "
+          :disabled="row.locked"
           @click="confirmDelete(row)"
         >
           <TrashIcon class="w-4 h-4" />
@@ -46,17 +64,19 @@
       </template>
     </DataTable>
 
-    <BaseModal
-      v-model="showModal"
-      :title="editingProfile ? 'Editar Perfil Comunitario' : 'Nuevo Perfil Comunitario'"
-      size="lg"
-    >
+    <BaseModal v-model="showModal" :title="modalTitle" size="lg">
       <form class="space-y-4" @submit.prevent="handleSubmit">
+        <BaseAlert v-if="locked" variant="info">
+          Este perfil lo usan evaluaciones aprobadas: solo se puede editar la descripción. Para
+          cambiar lo demás, cree otro con «Nuevo Perfil» y elija este en «Partir de un perfil
+          existente».
+        </BaseAlert>
         <BaseInput
           v-model="form.name"
           label="Nombre"
           placeholder="Ej: Gobierno / Sector Público"
           :error="errors.name"
+          :disabled="locked"
           required
         />
         <BaseTextarea
@@ -69,9 +89,14 @@
           v-model="form.catalogVersion"
           label="Versión del catálogo"
           :options="catalogOptions"
+          :disabled="locked || inUse"
           required
           @update:model-value="onVersionChange"
         />
+        <p v-if="inUse && !locked" class="text-xs text-slate-500 dark:text-slate-400">
+          La versión del catálogo no se puede cambiar porque hay evaluaciones que usan este perfil.
+          Para otra versión, cree un perfil nuevo.
+        </p>
 
         <div v-if="!editingProfile" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <BaseSelect
@@ -97,6 +122,7 @@
                 Exportar CSV
               </button>
               <label
+                v-if="!locked"
                 class="text-xs text-blue-600 hover:underline cursor-pointer dark:text-blue-400"
               >
                 Importar
@@ -108,7 +134,10 @@
                   @change="handleImportFile"
                 />
               </label>
-              <label class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+              <label
+                v-if="!locked"
+                class="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400"
+              >
                 <input
                   v-model="importMerge"
                   type="checkbox"
@@ -135,6 +164,7 @@
             v-model="form.controlIds"
             :controls="flatControls"
             :loading="loadingControls"
+            :readonly="locked"
           />
         </div>
       </form>
@@ -172,6 +202,8 @@
   const loadingControls = ref(false);
   const showModal = ref(false);
   const editingProfile = ref<CommunityProfileSummary | null>(null);
+  const locked = ref(false);
+  const inUse = ref(false);
   const catalogVersion = ref('5.0');
   const catalogOptions = ref<{ value: string; label: string }[]>([
     { value: '5.0', label: 'MCU 5.0' },
@@ -204,6 +236,11 @@
 
   const idToCode = computed(() => new Map(flatControls.value.map((c) => [c.id, c.code] as const)));
   const codeToId = computed(() => new Map(flatControls.value.map((c) => [c.code, c.id] as const)));
+
+  const modalTitle = computed(() => {
+    if (!editingProfile.value) return 'Nuevo Perfil Comunitario';
+    return locked.value ? 'Perfil Comunitario en uso' : 'Editar Perfil Comunitario';
+  });
 
   const duplicateOptions = computed(() => [
     { value: '', label: '— Ninguno (empezar vacío) —' },
@@ -254,6 +291,8 @@
 
   function openCreateModal() {
     editingProfile.value = null;
+    locked.value = false;
+    inUse.value = false;
     form.name = '';
     form.description = '';
     form.catalogVersion = catalogVersion.value;
@@ -265,6 +304,8 @@
 
   async function editProfile(summary: CommunityProfileSummary) {
     editingProfile.value = summary;
+    locked.value = summary.locked;
+    inUse.value = summary.inUse;
     form.name = summary.name;
     form.description = summary.description || '';
     form.catalogVersion = summary.catalogVersion;
@@ -275,6 +316,8 @@
     try {
       const { data } = await communityProfilesService.getById(summary.id);
       form.controlIds = [...data.controlIds];
+      locked.value = data.locked;
+      inUse.value = data.inUse;
     } catch (err) {
       notification.error(getErrorMessage(err, 'Error al cargar el perfil'));
     }
@@ -369,6 +412,8 @@
       await fetchProfiles();
     } catch (err) {
       notification.error(getErrorMessage(err, 'Error al eliminar el perfil'));
+      // El perfil puede haber quedado bloqueado después de cargar la lista.
+      await fetchProfiles();
     }
   }
 
@@ -402,6 +447,7 @@
       await fetchProfiles();
     } catch (err) {
       notification.error(getErrorMessage(err, 'Error al guardar el perfil'));
+      await fetchProfiles();
     } finally {
       saving.value = false;
     }

@@ -205,7 +205,7 @@
     </template>
 
     <section
-      v-if="inAuditEvaluations.length > 0"
+      v-if="canGetPreliminary && inAuditEvaluations.length > 0"
       aria-labelledby="preliminary-title"
       class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
     >
@@ -229,11 +229,19 @@
             <p class="text-xs text-slate-500 dark:text-slate-400">
               {{ eval_.organizationName }} — {{ formatDate(eval_.createdAt) }}
             </p>
+            <p
+              v-if="eval_.auditConflict"
+              class="mt-1 text-xs text-amber-700 dark:text-amber-400"
+              data-testid="preliminary-conflict"
+            >
+              {{ AUDIT_CONFLICT_REASON }}
+            </p>
           </div>
           <div class="flex gap-2">
             <BaseButton
               variant="ghost"
               size="sm"
+              :disabled="eval_.auditConflict"
               :loading="generatingPreliminaryPdf === eval_.id"
               @click="generatePreliminaryPDF(eval_.id)"
             >
@@ -242,6 +250,7 @@
             <BaseButton
               variant="ghost"
               size="sm"
+              :disabled="eval_.auditConflict"
               :loading="generatingPreliminaryExcel === eval_.id"
               @click="generatePreliminaryExcel(eval_.id)"
             >
@@ -264,7 +273,9 @@
     getStatusLabel,
   } from '@/utils/helpers';
   import { saveBlob } from '@/utils/files';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
   import { useNotification } from '@/composables/useUtils';
+  import { useAuthStore } from '@/stores/auth';
   import BaseButton from '@/components/common/BaseButton.vue';
   import ReportVerifier from '@/components/reports/ReportVerifier.vue';
   import {
@@ -291,6 +302,9 @@
   }
 
   const notification = useNotification();
+  // El informe preliminar es del auditor (mismos roles que su @PreAuthorize): al responsable de la
+  // organización no se le ofrece.
+  const canGetPreliminary = useAuthStore().hasAnyRole('PRISMA_ADMIN', 'AUDITOR');
 
   const loading = ref(true);
   const evaluations = ref<Evaluation[]>([]);

@@ -209,13 +209,16 @@ class ControllersMockMvcTest {
   void communityProfilesList() throws Exception {
     when(communityProfileService.listByVersion("5.0"))
         .thenReturn(
-            List.of(new CommunityProfileSummaryDto(UUID.randomUUID(), "PYME", "desc", "5.0", 6)));
+            List.of(
+                new CommunityProfileSummaryDto(
+                    UUID.randomUUID(), "PYME", "desc", "5.0", 6, true, true)));
 
     communityProfiles
         .perform(get("/api/community-profiles").param("catalogVersion", "5.0"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0].name").value("PYME"))
-        .andExpect(jsonPath("$[0].controlCount").value(6));
+        .andExpect(jsonPath("$[0].controlCount").value(6))
+        .andExpect(jsonPath("$[0].locked").value(true));
   }
 
   @Test
@@ -224,7 +227,14 @@ class ControllersMockMvcTest {
     when(communityProfileService.getById(id))
         .thenReturn(
             new CommunityProfileDto(
-                id, "PYME", "desc", "5.0", java.util.Set.of(UUID.randomUUID()), null));
+                id,
+                "PYME",
+                "desc",
+                "5.0",
+                java.util.Set.of(UUID.randomUUID()),
+                null,
+                false,
+                false));
 
     communityProfiles
         .perform(get("/api/community-profiles/{id}", id))
@@ -238,7 +248,8 @@ class ControllersMockMvcTest {
     UUID controlId = UUID.randomUUID();
     when(communityProfileService.create(any(CreateCommunityProfileDto.class)))
         .thenReturn(
-            new CommunityProfileDto(id, "PYME", "desc", "5.0", java.util.Set.of(controlId), null));
+            new CommunityProfileDto(
+                id, "PYME", "desc", "5.0", java.util.Set.of(controlId), null, false, false));
 
     communityProfiles
         .perform(
@@ -266,9 +277,7 @@ class ControllersMockMvcTest {
 
   @Test
   void dashboardStats() throws Exception {
-    DashboardStatsDto stats =
-        new DashboardStatsDto(
-            1L, 1L, 3.0, 0L, Map.of("DRAFT", 1L), List.of(new MaturityByFunctionDto("R", 3)));
+    DashboardStatsDto stats = new DashboardStatsDto(1L, 1L, 3.0, 0L, Map.of("DRAFT", 1L));
     when(dashboardService.getStats()).thenReturn(stats);
 
     dashboard
@@ -276,6 +285,31 @@ class ControllersMockMvcTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalEvaluations").value(1))
         .andExpect(jsonPath("$.avgMaturityLevel").value(3.0));
+  }
+
+  @Test
+  void dashboardMaturityByFunction() throws Exception {
+    UUID organizationId = UUID.randomUUID();
+    UUID evaluationId = UUID.randomUUID();
+    when(dashboardService.getMaturityByFunction(organizationId, evaluationId))
+        .thenReturn(
+            new MaturityByFunctionViewDto(
+                organizationId,
+                "Org",
+                evaluationId,
+                "Eval",
+                List.of(),
+                List.of(),
+                List.of(new MaturityByFunctionDto(UUID.randomUUID(), "GV", "Gobernar", 0.0))));
+
+    dashboard
+        .perform(
+            get("/api/dashboard/maturity-by-function")
+                .param("organizationId", organizationId.toString())
+                .param("evaluationId", evaluationId.toString()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.evaluationName").value("Eval"))
+        .andExpect(jsonPath("$.functions[0].level").value(0.0));
   }
 
   // ---------------- Evaluations ----------------
@@ -403,26 +437,6 @@ class ControllersMockMvcTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.evaluationName").value("Eva"))
         .andExpect(jsonPath("$.catalogVersion").value("5.0"));
-  }
-
-  @Test
-  void evaluationSaveResponse() throws Exception {
-    UUID id = UUID.randomUUID();
-    UUID controlId = UUID.randomUUID();
-    when(evaluationService.saveResponse(eq(id), any(SaveResponseDto.class)))
-        .thenReturn(
-            new EvaluationResponseDto(UUID.randomUUID(), id, controlId, true, "obs", null, null));
-
-    evaluations
-        .perform(
-            post("/api/evaluations/{id}/responses", id)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(
-                    "{\"controlId\":\""
-                        + controlId
-                        + "\",\"compliant\":true,\"observations\":\"obs\"}"))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.compliant").value(true));
   }
 
   @Test
@@ -701,7 +715,8 @@ class ControllersMockMvcTest {
   void evidenceUpload() throws Exception {
     UUID evalId = UUID.randomUUID();
     when(evidenceService.upload(eq(evalId), any(), any(), any()))
-        .thenReturn(new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN"));
+        .thenReturn(
+            new UploadEvidenceResponseDto(UUID.randomUUID(), "doc.pdf", 10L, "CLEAN", false, null));
 
     evidence
         .perform(
@@ -719,6 +734,53 @@ class ControllersMockMvcTest {
 
     evidence.perform(delete("/api/evidence/{id}", id)).andExpect(status().isNoContent());
     verify(evidenceService, times(1)).delete(id);
+  }
+
+  @Test
+  void evidenceLinkAndUnlinkAControl() throws Exception {
+    UUID id = UUID.randomUUID();
+    UUID evalId = UUID.randomUUID();
+    UUID controlId = UUID.randomUUID();
+    var linked =
+        new uy.edu.prisma.web.dto.Dto.EvidenceDto(
+            id,
+            evalId,
+            List.of(
+                new uy.edu.prisma.web.dto.Dto.EvidenceControlDto(controlId, "PR.AA-01", "desc")),
+            "doc.pdf",
+            10L,
+            "application/pdf",
+            null,
+            null,
+            null,
+            null,
+            true,
+            "CLEAN");
+    when(evidenceService.linkControl(id, controlId)).thenReturn(linked);
+    when(evidenceService.unlinkControl(id, controlId)).thenReturn(linked);
+
+    evidence
+        .perform(put("/api/evidence/{id}/controls/{controlId}", id, controlId))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.controls[0].id").value(controlId.toString()))
+        .andExpect(jsonPath("$.controls[0].code").value("PR.AA-01"));
+    evidence
+        .perform(delete("/api/evidence/{id}/controls/{controlId}", id, controlId))
+        .andExpect(status().isOk());
+
+    verify(evidenceService).linkControl(id, controlId);
+    verify(evidenceService).unlinkControl(id, controlId);
+    verify(evidenceService, never()).delete(any());
+  }
+
+  @Test
+  void evidenceLinksAreRestrictedToTheRolesThatUpload() throws Exception {
+    var preAuthorize = org.springframework.security.access.prepost.PreAuthorize.class;
+    String expected = "hasAnyRole('PRISMA_ADMIN','INTERNAL_EVALUATOR','ORG_RESPONSIBLE')";
+    for (String name : List.of("linkControl", "unlinkControl")) {
+      var method = EvidenceController.class.getMethod(name, UUID.class, UUID.class);
+      assertEquals(expected, method.getAnnotation(preAuthorize).value(), name);
+    }
   }
 
   @Test
@@ -996,7 +1058,7 @@ class ControllersMockMvcTest {
   @Test
   void evidenceAllowedFormatsIsNotRestrictedToAnyParticularRole() throws Exception {
     // Cualquier usuario autenticado puede ver las reglas (la pantalla las necesita antes de subir):
-    // sin @PreAuthorize propio, solo rige el "anyRequest().authenticated()" de SecurityConfig.
+    // sin @PreAuthorize propio, solo rige la regla general de SecurityConfig.
     var method = EvidenceController.class.getMethod("allowedFormats");
 
     assertNull(
@@ -1247,13 +1309,18 @@ class ControllersMockMvcTest {
                     false,
                     "CLEAN",
                     "ERROR",
-                    "No se pudo indexar")));
+                    "No se pudo indexar",
+                    true,
+                    false,
+                    null)));
 
     evidence
         .perform(get("/api/evidence/evaluation/{e}", evalId))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].notAnalyzable").value(false))
         .andExpect(jsonPath("$[0].indexStatus").value("ERROR"))
-        .andExpect(jsonPath("$[0].indexError").value("No se pudo indexar"));
+        .andExpect(jsonPath("$[0].indexError").value("No se pudo indexar"))
+        .andExpect(jsonPath("$[0].canDelete").value(true));
   }
 
   @Test
@@ -1911,10 +1978,22 @@ class ControllersMockMvcTest {
         .perform(
             put("/api/account/password")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"new-password-123\"}"))
+                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"New-password-123\"}"))
         .andExpect(status().isNoContent());
 
     verify(accountService, times(1)).changePassword(any());
+  }
+
+  @Test
+  void accountChangePasswordRejectsAPasswordOutsideThePolicy() throws Exception {
+    account
+        .perform(
+            put("/api/account/password")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"old-pass\",\"newPassword\":\"new-password-123\"}"))
+        .andExpect(status().isBadRequest());
+
+    verify(accountService, never()).changePassword(any());
   }
 
   // ---------------- Audit log (bitácora, RF-TRZ-05) ----------------

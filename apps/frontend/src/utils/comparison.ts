@@ -1,5 +1,6 @@
 // RF-VIZ-06 (PRI-320): utilidades de la pantalla «Comparar evaluaciones». Funciones puras.
 import type { ComparisonCandidate, SubcategoryDelta } from '@/types';
+import { NOT_REQUIRED } from '@/utils/maturityTarget';
 
 export type DeltaFilter = 'all' | 'changed' | 'up' | 'down';
 
@@ -61,9 +62,9 @@ export function deltaClass(delta: number | null): string {
   return delta > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400';
 }
 
-/** «3 · alcanzado» o «3 · falta 1» según el nivel más reciente disponible. */
+/** «3 · alcanzado», «3 · falta 1» (según el nivel más reciente disponible) o «No exigido». */
 export function targetLabel(row: SubcategoryDelta): string {
-  if (row.targetLevel === null) return '—';
+  if (row.targetLevel === null) return NOT_REQUIRED;
   const reached = row.levelB ?? row.levelA ?? 0;
   const missing = row.targetLevel - reached;
   return `${row.targetLevel} · ${missing <= 0 ? 'alcanzado' : `falta ${missing}`}`;

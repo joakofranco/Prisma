@@ -89,13 +89,15 @@ public class OrganizationService {
   public OrganizationDto create(CreateOrganizationDto dto) {
     ResolvedIdentifier identifier = resolveIdentifier(dto);
     assertIdentifierAvailable(identifier.value(), null);
+    String sector = OrganizationAttributes.sector(dto.sector(), null);
+    String size = OrganizationAttributes.size(dto.size(), null);
     Organization org =
         Organization.builder()
             .name(dto.name())
             .identifier(identifier.value())
             .identifierIsRut(identifier.isRut())
-            .sector(dto.sector())
-            .size(dto.size())
+            .sector(sector)
+            .size(size)
             .enabled(true)
             .build();
     OrganizationDto result = toDto(repo.save(org));
@@ -109,11 +111,13 @@ public class OrganizationService {
         repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Organización", id));
     ResolvedIdentifier identifier = resolveIdentifier(dto);
     assertIdentifierAvailable(identifier.value(), id);
+    String sector = OrganizationAttributes.sector(dto.sector(), org.getSector());
+    String size = OrganizationAttributes.size(dto.size(), org.getSize());
     org.setName(dto.name());
     org.setIdentifier(identifier.value());
     org.setIdentifierIsRut(identifier.isRut());
-    org.setSector(dto.sector());
-    org.setSize(dto.size());
+    org.setSector(sector);
+    org.setSize(size);
     OrganizationDto result = toDto(repo.save(org));
     auditLog.record("UPDATE", "organization:" + id, "{\"name\":\"" + result.name() + "\"}");
     return result;
