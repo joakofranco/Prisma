@@ -142,7 +142,8 @@ implementar rate-limiting real.
   - Lo que clamd da por limpio sin haberlo abierto lo busca `backend-core` (`UnscannableContentInspector`) en
     los `.zip` y `.docx` y en los ZIP que lleven adentro: entradas con un método de compresión distinto de
     sin comprimir, Deflate, Deflate64 o BZip2 (por ejemplo LZMA, PPMd, XZ, Zstandard), cabeceras local y
-    central que no coinciden, ZIP anidados que no se pueden abrir y documentos de Office con contraseña
+    central que no coinciden, entradas o directorio en formato ZIP64 (clamd 1.4 no las abre y contesta
+    `OK`; firma `PRISMA.Unreadable.Zip64`), ZIP anidados que no se pueden abrir y documentos de Office con contraseña
     (OOXML, `.xls`, `.doc`). Topes propios: 16 niveles, 10.000 entradas y 210 MB de ZIP y documentos
     anidados. Sus firmas empiezan con `PRISMA.`.
   - `backend-core` comprueba aparte, con un ZIP inofensivo marcado como cifrado, que el clamd en uso tenga

@@ -798,6 +798,27 @@ class EvidenceServiceTest {
   }
 
   @Test
+  void aZip64UploadTheAntivirusCalledCleanIsStoredInQuarantine() throws Exception {
+    readyToUpload();
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file",
+            "respaldo.zip",
+            "application/zip",
+            UnscannableContentInspectorTest.zip64("a.txt", "contenido".getBytes()));
+
+    UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
+
+    assertEquals("QUARANTINED", result.scanStatus());
+    assertTrue(result.notAnalyzable());
+    assertEquals("UNREADABLE", result.notAnalyzableCause());
+    verify(auditLog)
+        .recordIndependently(
+            eq("EVIDENCE_QUARANTINED"), any(), contains("PRISMA.Unreadable.Zip64"));
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
   void anUploadWithEncryptedContentGetsItsOwnAdvice() throws Exception {
     readyToUpload();
     when(clamAv.scan(any()))

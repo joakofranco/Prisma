@@ -169,7 +169,7 @@ public class Evidence {
               "suba una copia sin contraseña ni cifrado (en un PDF, tampoco con restricciones de"
                   + " impresión, copia o edición).";
           case UNREADABLE ->
-              "vuelva a comprimir los archivos con el método estándar de ZIP (Deflate) y súbalos.";
+              "vuelva a comprimir los archivos en un ZIP común (método Deflate, sin ZIP64) y súbalos.";
         };
     indexError =
         NOT_ANALYZABLE_REASON + why + detail + "). No se puede usar: elimínela y " + advice;
