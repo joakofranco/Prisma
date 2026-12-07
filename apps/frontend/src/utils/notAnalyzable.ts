@@ -20,9 +20,9 @@ const NOT_ANALYZABLE_TEXTS: Record<
   },
   UNREADABLE: {
     why: 'tiene un comprimido que no puede abrir',
-    example: ' (con un método de compresión no admitido, como LZMA, o dañado)',
+    example: ' (con un método de compresión no admitido, como LZMA, en formato ZIP64 o dañado)',
     blocked: 'tiene un comprimido que el antivirus no puede abrir',
-    fix: 'vuelva a comprimir los archivos con el método estándar de ZIP (Deflate) y súbalos',
+    fix: 'vuelva a comprimir los archivos en un ZIP común (método Deflate, sin ZIP64) y súbalos',
   },
 };
 

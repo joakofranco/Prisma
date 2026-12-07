@@ -7,13 +7,17 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.zip.CRC32;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.apache.commons.compress.archivers.zip.Zip64Mode;
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream;
@@ -69,6 +73,55 @@ class UnscannableContentInspectorTest {
     byte[] copy = zip.clone();
     copy[indexOf(copy, 3, 4) + 6] |= 1;
     copy[indexOf(copy, 1, 2) + 8] |= 1;
+    return copy;
+  }
+
+  static byte[] zip64(String name, byte[] content) {
+    byte[] file = name.getBytes(StandardCharsets.US_ASCII);
+    Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+    deflater.setInput(content);
+    deflater.finish();
+    byte[] deflated = new byte[content.length + 64];
+    int compressed = deflater.deflate(deflated);
+    deflater.end();
+    CRC32 crc = new CRC32();
+    crc.update(content);
+    ByteBuffer out =
+        ByteBuffer.allocate(compressed + 2 * file.length + 128).order(ByteOrder.LITTLE_ENDIAN);
+    out.putInt(0x04034b50).putShort((short) 45).putShort((short) 0).putShort((short) 8);
+    out.putShort((short) 0).putShort((short) 0x21).putInt((int) crc.getValue());
+    out.putInt(-1).putInt(-1).putShort((short) file.length).putShort((short) 20).put(file);
+    out.putShort((short) 1).putShort((short) 16).putLong(content.length).putLong(compressed);
+    out.put(deflated, 0, compressed);
+    int directory = out.position();
+    out.putInt(0x02014b50).putShort((short) 45).putShort((short) 45).putShort((short) 0);
+    out.putShort((short) 8).putShort((short) 0).putShort((short) 0x21);
+    out.putInt((int) crc.getValue()).putInt(compressed).putInt(content.length);
+    out.putShort((short) file.length).putShort((short) 0).putShort((short) 0);
+    out.putShort((short) 0).putShort((short) 0).putInt(0).putInt(0).put(file);
+    int size = out.position() - directory;
+    out.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) 1);
+    out.putShort((short) 1).putInt(size).putInt(directory).putShort((short) 0);
+    return Arrays.copyOf(out.array(), out.position());
+  }
+
+  private static byte[] zipWithExtraField(String name) throws IOException {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+      ZipEntry entry = new ZipEntry(name);
+      entry.setExtra(new byte[] {(byte) 0xFE, (byte) 0xCA, 0, 0});
+      zip.putNextEntry(entry);
+      zip.write(TEXT);
+      zip.closeEntry();
+    }
+    return bytes.toByteArray();
+  }
+
+  private static byte[] withZip64ExtraId(byte[] zip, int extraOffset) {
+    byte[] copy = zip.clone();
+    assertEquals((byte) 0xFE, copy[extraOffset]);
+    copy[extraOffset] = 1;
+    copy[extraOffset + 1] = 0;
     return copy;
   }
 
@@ -144,6 +197,43 @@ class UnscannableContentInspectorTest {
     assertEquals(
         "PRISMA.Encrypted.Zip",
         signatureOf(zip("dentro.zip", withMethod(zip("a.txt", TEXT), 99, 99))));
+  }
+
+  @Test
+  void aZip64EntryIsFoundAtAnyDepthBecauseTheAntivirusSkipsIt() throws Exception {
+    String expected = "PRISMA.Unreadable.Zip64";
+    byte[] zip64 = zip64("a.txt", TEXT);
+
+    assertEquals(expected, signatureOf(zip64));
+    assertEquals(expected, signatureOf(zip("dentro.zip", zip64)));
+    assertEquals(expected, signatureOf(zip("o.zip", zip("dentro.zip", zip64))));
+  }
+
+  @Test
+  void aZip64ArchiveWrittenByAStandardToolIsFound() throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (ZipArchiveOutputStream zip = new ZipArchiveOutputStream(bytes)) {
+      zip.setUseZip64(Zip64Mode.Always);
+      zip.putArchiveEntry(new ZipArchiveEntry("a.txt"));
+      zip.write(TEXT);
+      zip.closeArchiveEntry();
+    }
+
+    assertEquals("PRISMA.Unreadable.Zip64", signatureOf(bytes.toByteArray()));
+    assertEquals("PRISMA.Unreadable.Zip64", signatureOf(zip("dentro.zip", bytes.toByteArray())));
+  }
+
+  @Test
+  void aZip64ExtraFieldInEitherHeaderIsEnough() throws Exception {
+    String name = "a.txt";
+    byte[] plain = zipWithExtraField(name);
+    assertNothingFound(plain);
+
+    int local = indexOf(plain, 3, 4) + 30 + name.length();
+    int central = indexOf(plain, 1, 2) + 46 + name.length();
+
+    assertEquals("PRISMA.Unreadable.Zip64", signatureOf(withZip64ExtraId(plain, local)));
+    assertEquals("PRISMA.Unreadable.Zip64", signatureOf(withZip64ExtraId(plain, central)));
   }
 
   @Test

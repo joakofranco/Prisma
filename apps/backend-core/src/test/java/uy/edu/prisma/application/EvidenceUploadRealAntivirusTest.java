@@ -134,6 +134,27 @@ class EvidenceUploadRealAntivirusTest {
   }
 
   @Test
+  void anEicarInsideAZip64IsNeverStoredAsClean() {
+    EvidenceService service = serviceWith(realClamAv());
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file",
+            "eicar64.zip",
+            "application/zip",
+            UnscannableContentInspectorTest.zip64(
+                "eicar.txt", EICAR.getBytes(StandardCharsets.US_ASCII)));
+
+    try {
+      UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
+      assertEquals("QUARANTINED", result.scanStatus());
+      assertTrue(result.notAnalyzable());
+    } catch (MalwareDetectedException detected) {
+      assertTrue(detected.getSignature().toUpperCase().contains("EICAR"));
+    }
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
+  }
+
+  @Test
   void aCleanFileIsStoredAndTheScanIsRecorded() {
     EvidenceService service = serviceWith(realClamAv());
 

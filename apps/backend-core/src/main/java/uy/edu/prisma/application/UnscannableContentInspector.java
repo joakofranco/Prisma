@@ -33,6 +33,15 @@ final class UnscannableContentInspector {
   private static final byte[] OLE2_MAGIC = {
     (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1
   };
+  private static final byte[] CENTRAL_HEADER_MAGIC = {0x50, 0x4B, 0x01, 0x02};
+  private static final byte[] END_OF_DIRECTORY_MAGIC = {0x50, 0x4B, 0x05, 0x06};
+  private static final byte[] ZIP64_LOCATOR_MAGIC = {0x50, 0x4B, 0x06, 0x07};
+  private static final int LOCAL_HEADER_SIZE = 30;
+  private static final int CENTRAL_HEADER_SIZE = 46;
+  private static final int END_OF_DIRECTORY_SIZE = 22;
+  private static final int ZIP64_LOCATOR_SIZE = 20;
+  private static final int ZIP64_EXTRA_ID = 0x0001;
+  private static final long ZIP64_MAGIC = 0xFFFFFFFFL;
   // Métodos de compresión que clamd 1.4 abre: sin comprimir, Deflate, Deflate64 y BZip2.
   private static final Set<Integer> SCANNABLE_METHODS = Set.of(0, 8, 9, 12);
   // Método con el que se marca una entrada cifrada con AES (WinZip).
@@ -67,6 +76,9 @@ final class UnscannableContentInspector {
     if (depth > MAX_DEPTH) {
       return finding("Limits.ZipDepth");
     }
+    if (directoryUsesZip64(content)) {
+      return finding("Unreadable.Zip64");
+    }
     try (ZipFile zip = new ZipFile(new SeekableInMemoryByteChannel(content))) {
       for (ZipArchiveEntry entry : Collections.list(zip.getEntries())) {
         if (--budget.entries < 0) {
@@ -96,9 +108,19 @@ final class UnscannableContentInspector {
   private static Optional<ScanResult> inspectHeaders(byte[] content, ZipArchiveEntry entry) {
     int offset = Math.toIntExact(entry.getLocalHeaderOffset());
     if (offset < 0
-        || offset > content.length - 10
+        || offset > content.length - LOCAL_HEADER_SIZE
         || !Arrays.equals(content, offset, offset + 4, ZIP_MAGIC, 0, 4)) {
       return finding("Unreadable.Zip");
+    }
+    int extraStart = offset + LOCAL_HEADER_SIZE + uint16(content, offset + 26);
+    int extraEnd = extraStart + uint16(content, offset + 28);
+    if (extraEnd > content.length) {
+      return finding("Unreadable.Zip");
+    }
+    if (uint32(content, offset + 18) == ZIP64_MAGIC
+        || uint32(content, offset + 22) == ZIP64_MAGIC
+        || hasZip64Extra(content, extraStart, extraEnd)) {
+      return finding("Unreadable.Zip64");
     }
     int localFlags = uint16(content, offset + 6);
     int localMethod = uint16(content, offset + 8);
@@ -116,6 +138,63 @@ final class UnscannableContentInspector {
       return finding("Unreadable.ZipMethod" + localMethod);
     }
     return method == localMethod ? Optional.empty() : finding("Unreadable.ZipHeaders");
+  }
+
+  private static boolean directoryUsesZip64(byte[] content) {
+    int end = lastIndexOf(content, END_OF_DIRECTORY_MAGIC, content.length - END_OF_DIRECTORY_SIZE);
+    if (end < 0) {
+      return false;
+    }
+    if (end >= ZIP64_LOCATOR_SIZE
+        && Arrays.equals(content, end - ZIP64_LOCATOR_SIZE, end - 16, ZIP64_LOCATOR_MAGIC, 0, 4)) {
+      return true;
+    }
+    int entries = uint16(content, end + 10);
+    long directoryOffset = uint32(content, end + 16);
+    if (uint16(content, end + 8) == 0xFFFF
+        || entries == 0xFFFF
+        || uint32(content, end + 12) == ZIP64_MAGIC
+        || directoryOffset == ZIP64_MAGIC) {
+      return true;
+    }
+    long position = directoryOffset;
+    for (int i = 0; i < entries && position <= content.length - CENTRAL_HEADER_SIZE; i++) {
+      int header = (int) position;
+      if (!Arrays.equals(content, header, header + 4, CENTRAL_HEADER_MAGIC, 0, 4)) {
+        return false;
+      }
+      int extraStart = header + CENTRAL_HEADER_SIZE + uint16(content, header + 28);
+      int extraEnd = extraStart + uint16(content, header + 30);
+      if (uint32(content, header + 20) == ZIP64_MAGIC
+          || uint32(content, header + 24) == ZIP64_MAGIC
+          || uint32(content, header + 42) == ZIP64_MAGIC
+          || hasZip64Extra(content, extraStart, Math.min(extraEnd, content.length))) {
+        return true;
+      }
+      position = (long) extraEnd + uint16(content, header + 32);
+    }
+    return false;
+  }
+
+  private static boolean hasZip64Extra(byte[] content, int start, int end) {
+    int position = start;
+    while (position <= end - 4) {
+      if (uint16(content, position) == ZIP64_EXTRA_ID) {
+        return true;
+      }
+      position += 4 + uint16(content, position + 2);
+    }
+    return false;
+  }
+
+  private static int lastIndexOf(byte[] data, byte[] magic, int from) {
+    int lowest = Math.max(0, from - 0xFFFF);
+    for (int i = from; i >= lowest; i--) {
+      if (Arrays.equals(data, i, i + magic.length, magic, 0, magic.length)) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   private static Optional<ScanResult> inspectData(
@@ -199,6 +278,10 @@ final class UnscannableContentInspector {
 
   private static int uint16(byte[] data, int offset) {
     return (data[offset] & 0xFF) | (data[offset + 1] & 0xFF) << 8;
+  }
+
+  private static long uint32(byte[] data, int offset) {
+    return uint16(data, offset) | (long) uint16(data, offset + 2) << 16;
   }
 
   private static boolean startsWith(byte[] data, byte[] prefix) {
