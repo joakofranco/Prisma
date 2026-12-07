@@ -469,7 +469,7 @@ Postgres como a RustFS por igual.
 ## Vulnerabilidades conocidas en dependencias (excepciones aceptadas)
 
 Trivy (jobs `trivy-fs` y `trivy-images` de `security.yml`, `CRITICAL,HIGH` con `ignore-unfixed`)
-detecta tres CVEs con fix disponible que **no se corrigen todavía** porque el fix es un salto de
+detecta dos CVEs con fix disponible que **no se corrigen todavía** porque el fix es un salto de
 versión mayor. Están aceptados y justificados en [`.trivyignore`](../.trivyignore), que es la
 fuente de verdad (la justificación completa y el seguimiento están ahí); el CI los respeta y los
 jobs de Trivy pasan.
@@ -478,9 +478,8 @@ jobs de Trivy pasan.
 |---|---|---|---|---|---|---|
 | backend-core | `spring-webmvc` | CVE-2026-47884 (RCE por limitación de ruta en `XsltView`) | CRÍTICA | 6.2.19 | 7.0.9 | El fix existe solo en Spring Framework 7 (exige Spring Boot 4); no se usa `XsltView` |
 | backend-core | `spring-webmvc` | CVE-2026-47890 (corrupción de stream en SSE con vistas) | CRÍTICA | 6.2.19 | 7.0.9 | Ídem; no se usan vistas con SSE (API REST con JSON) |
-| backend-ai | `langchain-core` | CVE-2026-34070 (path traversal en `load_prompt`) | ALTA | 0.3.86 | 1.2.22 | Pasar a LangChain 1.x es un cambio de API mayor que puede romper el pipeline RAG; no se usa `load_prompt` |
 
-**Seguimiento:** migrar a Spring Boot 4 y a LangChain 1.x en tareas aparte. La excepción de Spring se
+**Seguimiento:** migrar a Spring Boot 4 en una tarea aparte. La excepción de Spring se
 revisa cada mes (próxima revisión: 2026-11-30) o antes si aparece un 6.2.x con el fix. Cada fila se
 borra de acá y de `.trivyignore` cuando su versión corregida esté desplegada.
 

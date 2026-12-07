@@ -2,7 +2,7 @@
 5.0) y EvidenceStore (evidencias subidas por las organizaciones).
 
 Para PDF, cada pagina llega como un Document separado con ``metadata['page']`` (0-indexed, via
-PyPDFLoader): es la unica fuente real de "pagina" que tenemos, asi que el resto del pipeline la
+pypdf): es la unica fuente real de "pagina" que tenemos, asi que el resto del pipeline la
 usa tal cual en vez de inventar paginacion para formatos que no la tienen (DOCX/TXT).
 
 Para la seccion (titulo/encabezado bajo el que cae cada fragmento) no hay una fuente estructurada
@@ -59,9 +59,15 @@ def load_file(path: Path) -> list[Document]:
 
 
 def _load_pdf(path: Path) -> list[Document]:
-    from langchain_community.document_loaders import PyPDFLoader
+    from pypdf import PdfReader
 
-    return PyPDFLoader(str(path)).load()
+    return [
+        Document(
+            page_content=(page.extract_text() or "").strip(),
+            metadata={"source": str(path), "page": number},
+        )
+        for number, page in enumerate(PdfReader(str(path)).pages)
+    ]
 
 
 def _load_docx(path: Path) -> list[Document]:
