@@ -469,22 +469,17 @@ Postgres como a RustFS por igual.
 ## Vulnerabilidades conocidas en dependencias (excepciones aceptadas)
 
 Trivy (jobs `trivy-fs` y `trivy-images` de `security.yml`, `CRITICAL,HIGH` con `ignore-unfixed`)
-detecta dos CVEs con fix disponible que **no se corrigen todavía** porque el fix es un salto de
-versión mayor. Están aceptados y justificados en [`.trivyignore`](../.trivyignore), que es la
-fuente de verdad (la justificación completa y el seguimiento están ahí); el CI los respeta y los
-jobs de Trivy pasan.
+no detecta hoy ningún CVE con fix disponible: **no hay excepciones aceptadas**.
+[`.trivyignore`](../.trivyignore) queda sin entradas y sigue siendo la fuente de verdad: si en el
+futuro hay que aceptar un CVE, se anota ahí con su justificación y seguimiento, y se agrega una
+fila a esta sección.
 
-| Imagen | Dependencia | CVE | Severidad | Instalada | Corregida en | Por qué no se corrige ya |
-|---|---|---|---|---|---|---|
-| backend-core | `spring-webmvc` | CVE-2026-47884 (RCE por limitación de ruta en `XsltView`) | CRÍTICA | 6.2.19 | 7.0.9 | El fix existe solo en Spring Framework 7 (exige Spring Boot 4); no se usa `XsltView` |
-| backend-core | `spring-webmvc` | CVE-2026-47890 (corrupción de stream en SSE con vistas) | CRÍTICA | 6.2.19 | 7.0.9 | Ídem; no se usan vistas con SSE (API REST con JSON) |
+Excepciones cerradas:
 
-**Seguimiento:** migrar a Spring Boot 4 en una tarea aparte. La excepción de Spring se
-revisa cada mes (próxima revisión: 2026-11-30) o antes si aparece un 6.2.x con el fix. Cada fila se
-borra de acá y de `.trivyignore` cuando su versión corregida esté desplegada.
-
-**Al escanear en local**, usar el mismo archivo (`--ignorefile .trivyignore`); sin él, Trivy
-informa estos tres como fallos aunque el CI los dé por aceptados.
+| Imagen | Dependencia | CVE | Cómo se corrigió |
+|---|---|---|---|
+| backend-ai | `langchain-core` | CVE-2026-34070 | Migración a LangChain 1.x |
+| backend-core | `spring-webmvc` | CVE-2026-47884, CVE-2026-47890 | Migración a Spring Boot 4.0.10 (Spring Framework 7.0.11) |
 
 ## Cumplimiento MCU 5.0
 

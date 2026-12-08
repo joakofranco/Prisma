@@ -5,7 +5,7 @@
 > [`diagramas/diagrama-clases.md`](diagramas/diagrama-clases.md) (modelo de dominio): este
 > documento cubre además la capa de aplicación (servicios), infraestructura y el frontend.
 
-## backend-core (Spring Boot 3.5 / Java 25) — arquitectura por capas
+## backend-core (Spring Boot 4.0 / Java 25) — arquitectura por capas
 
 ```
 uy.edu.prisma

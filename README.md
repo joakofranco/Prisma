@@ -155,7 +155,7 @@ Además del diagrama: **SonarQube** (calidad de código), **Portainer** y **pgAd
 prisma/
 ├── apps/                          # Código fuente de las aplicaciones
 │   ├── frontend/                  # Vue 3 + Vite + Tailwind + Pinia
-│   ├── backend-core/              # Spring Boot 3.5 (JDK 25) — API principal
+│   ├── backend-core/              # Spring Boot 4.0 (JDK 25) — API principal
 │   └── backend-ai/                # FastAPI + LangChain + Ollama (RAG)
 │
 ├── infra/                         # Infraestructura como código (IaC)
@@ -203,7 +203,7 @@ prisma/
 | Capa | Tecnología | Notas |
 |---|---|---|
 | **Frontend** | Vue 3 + Vite 6 + Tailwind 4 + Pinia + Vue Router + Chart.js | SPA con dashboards, formularios y gráficos (`chart.js`/`vue-chartjs`). |
-| **Backend Core** | Spring Boot 3.5.16, JDK 25 (bytecode target 21) + JPA/Hibernate + Flyway | APIs REST, seguridad, RBAC, cálculo de madurez. |
+| **Backend Core** | Spring Boot 4.0.10, JDK 25 (bytecode target 21) + JPA/Hibernate + Flyway | APIs REST, seguridad, RBAC, cálculo de madurez. |
 | **Backend IA** | FastAPI + LangChain + Ollama (Llama 3) + ChromaDB | RAG sobre evidencia cargada y sobre la documentación del MCU 5.0. |
 | **BD Relacional** | PostgreSQL 17 | Esquema versionado con Flyway (`apps/backend-core/src/main/resources/db/migration`). |
 | **Caché / sesiones** | Redis 7 | Dependencia declarada en el stack; sin uso activo todavía en el código (no hay sesiones ni rate-limiting implementados sobre Redis a la fecha). |

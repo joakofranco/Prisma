@@ -113,7 +113,7 @@ PRISMA es una arquitectura de microservicios enteramente contenerizada. Platafor
 | Componente | Tecnología | Estado | Persistencia |
 | :---- | :---- | :---- | :---- |
 | frontend | Vue 3 \+ Vite \+ Nginx | **stateless** | — |
-| backend-core | Spring Boot 3.5 / JDK 25 \+ JPA \+ Flyway | **stateless** | Postgres / Redis / MinIO |
+| backend-core | Spring Boot 4.0 / JDK 25 \+ JPA \+ Flyway | **stateless** | Postgres / Redis / MinIO |
 | backend-ai | FastAPI \+ LangChain \+ Ollama \+ ChromaDB | **stateless** (desde que el índice se separó a chroma) | vía servicio chroma |
 | chroma | ChromaDB standalone | **con estado** | PVC 10 GB (índice vectorial RAG) |
 | postgres | PostgreSQL 17 | **con estado** | PVC 50 GB |

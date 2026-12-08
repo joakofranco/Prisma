@@ -12,15 +12,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
-import org.springframework.boot.autoconfigure.http.HttpMessageConvertersAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.ServerProperties;
-import org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.HttpEncodingAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.MultipartAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.ServletWebServerFactoryAutoConfiguration;
-import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
+import org.springframework.boot.http.converter.autoconfigure.HttpMessageConvertersAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.HttpEncodingAutoConfiguration;
+import org.springframework.boot.servlet.autoconfigure.MultipartAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.tomcat.autoconfigure.TomcatServerProperties;
+import org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebServerAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -52,7 +52,7 @@ class EvidenceUploadLimitTest {
   @Configuration
   @Import({EvidenceConfig.class, GlobalExceptionHandler.class, Echo.class})
   @ImportAutoConfiguration({
-    ServletWebServerFactoryAutoConfiguration.class,
+    TomcatServletWebServerAutoConfiguration.class,
     DispatcherServletAutoConfiguration.class,
     MultipartAutoConfiguration.class,
     HttpMessageConvertersAutoConfiguration.class,
@@ -72,7 +72,7 @@ class EvidenceUploadLimitTest {
   @Value("${local.server.port}")
   private int port;
 
-  @Autowired private ServerProperties serverProperties;
+  @Autowired private TomcatServerProperties tomcatProperties;
 
   private record Reply(int status, String body) {}
 
@@ -137,7 +137,7 @@ class EvidenceUploadLimitTest {
 
   @Test
   void tomcatSwallowSizeIsApplied() {
-    assertEquals(64L * 1024 * 1024, serverProperties.getTomcat().getMaxSwallowSize().toBytes());
+    assertEquals(64L * 1024 * 1024, tomcatProperties.getMaxSwallowSize().toBytes());
   }
 
   @Test

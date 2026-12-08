@@ -290,7 +290,7 @@ class GlobalExceptionHandlerTest {
     @GetMapping("/no-resource")
     public String noResource() throws Exception {
       throw new org.springframework.web.servlet.resource.NoResourceFoundException(
-          org.springframework.http.HttpMethod.GET, "no-resource");
+          org.springframework.http.HttpMethod.GET, "/no-resource", "no-resource");
     }
 
     @GetMapping("/client-gone")
