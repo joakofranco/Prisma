@@ -193,21 +193,23 @@ public class TechnicalReportService {
       List<ControlRow> controls,
       List<AuditObservation> observations,
       List<EvidenceRow> evidences,
-      List<EvaluationAuditCycleEventDto> trail) {}
+      List<EvaluationAuditCycleEventDto> trail,
+      List<String> notRequired) {}
 
   private Data collect(Evaluation eval) {
     UUID id = eval.getId();
 
-    Set<UUID> profileControlIds =
-        eval.getCommunityProfile() != null
-            ? eval.getCommunityProfile().getControls().stream()
-                .map(CatalogControl::getId)
-                .collect(Collectors.toSet())
-            : null;
+    Set<UUID> profileControlIds = MaturityTargets.profileControlIds(eval);
+    List<CatalogControl> versionControls =
+        controlRepo.findByVersionOrdered(eval.getCatalogVersion());
     List<CatalogControl> controls =
-        controlRepo.findByVersionOrdered(eval.getCatalogVersion()).stream()
+        versionControls.stream()
             .filter(c -> profileControlIds == null || profileControlIds.contains(c.getId()))
             .toList();
+    Map<UUID, Integer> profileTargets =
+        profileControlIds == null
+            ? Map.of()
+            : MaturityTargets.bySubcategory(versionControls, profileControlIds);
 
     Map<UUID, EvaluationResponse> responses = new HashMap<>();
     for (EvaluationResponse r : responseRepo.findByEvaluationId(id)) {
@@ -231,8 +233,8 @@ public class TechnicalReportService {
       Evidence e = evidences.get(i);
       String ref = String.format("E-%02d", i + 1);
       evidenceRows.add(new EvidenceRow(ref, e));
-      if (e.getControl() != null) {
-        refsByControl.computeIfAbsent(e.getControl().getId(), k -> new ArrayList<>()).add(ref);
+      for (CatalogControl control : e.supportedControls()) {
+        refsByControl.computeIfAbsent(control.getId(), k -> new ArrayList<>()).add(ref);
       }
     }
 
@@ -298,16 +300,18 @@ public class TechnicalReportService {
               .toList();
       MaturityResult m = resultsBySub.get(sub.getId());
       int maxLevel = subRows.stream().mapToInt(r -> r.control().getTargetLevel()).max().orElse(1);
+      // Con perfil, el objetivo es el del perfil (un bloque tiene al menos un control suyo, así que
+      // está exigido); sin perfil, el del marco.
+      Integer profileTarget = profileTargets.get(sub.getId());
+      int frameworkTarget = m != null && m.getTargetLevel() != null ? m.getTargetLevel() : maxLevel;
       blocks.add(
           new SubcategoryBlock(
               sub.getCategory().getFunction_().getName(),
               sub.getCategory().getName(),
               sub.getCategory().getCode(),
-              sub.getCode() != null && !sub.getCode().isBlank()
-                  ? sub.getCode() + " · " + sub.getName()
-                  : sub.getName(),
+              subcategoryTitle(sub),
               m != null && m.getCurrentLevel() != null ? m.getCurrentLevel() : 0,
-              m != null && m.getTargetLevel() != null ? m.getTargetLevel() : maxLevel,
+              profileTarget != null ? profileTarget : frameworkTarget,
               subRows,
               subObs));
     }
@@ -317,7 +321,28 @@ public class TechnicalReportService {
         List.copyOf(rows.values()),
         observations,
         evidenceRows,
-        auditLog.getEvaluationAuditTrail(id));
+        auditLog.getEvaluationAuditTrail(id),
+        notRequired(versionControls, profileTargets));
+  }
+
+  /** Las subcategorías que el perfil no exige, en el orden del catálogo. */
+  private static List<String> notRequired(
+      List<CatalogControl> versionControls, Map<UUID, Integer> profileTargets) {
+    Map<UUID, String> titles = new LinkedHashMap<>();
+    for (CatalogControl c : versionControls) {
+      for (CatalogSubcategory sub : c.effectiveSubcategories()) {
+        if (profileTargets.containsKey(sub.getId()) && profileTargets.get(sub.getId()) == null) {
+          titles.putIfAbsent(sub.getId(), subcategoryTitle(sub));
+        }
+      }
+    }
+    return titles.values().stream().sorted().toList();
+  }
+
+  private static String subcategoryTitle(CatalogSubcategory sub) {
+    return sub.getCode() != null && !sub.getCode().isBlank()
+        ? sub.getCode() + " · " + sub.getName()
+        : sub.getName();
   }
 
   // =====================================================================================
@@ -333,6 +358,11 @@ public class TechnicalReportService {
   }
 
   static String whyText(SubcategoryBlock b) {
+    if (b.target() == 0) {
+      // El perfil pide controles de esta subcategoría pero no completa su primer nivel.
+      return "Su objetivo es 0: los controles que pide el perfil no completan el primer nivel de la"
+          + " subcategoría.";
+    }
     if (b.current() >= b.target()) {
       return "Alcanza su nivel objetivo: cumple todos los controles " + upTo(b.target()) + ".";
     }
@@ -478,7 +508,7 @@ public class TechnicalReportService {
     doc.add(info);
 
     writeSummary(doc, data);
-    writeHowToRead(doc);
+    writeHowToRead(doc, eval);
   }
 
   private void writeSummary(Document doc, Data data) throws DocumentException {
@@ -597,7 +627,7 @@ public class TechnicalReportService {
     return text.toString();
   }
 
-  private void writeHowToRead(Document doc) throws DocumentException {
+  private void writeHowToRead(Document doc, Evaluation eval) throws DocumentException {
     sectionTitle(doc, "2. Cómo leer este reporte");
     // Un Paragraph vacío trae Helvetica (sin embeber) para su salto de línea: PDF/A lo rechaza.
     Paragraph p = new Paragraph("", font(FontFactory.HELVETICA, 9.5f, SLATE_700));
@@ -609,6 +639,8 @@ public class TechnicalReportService {
                 + " pendiente de nivel 1 deja la subcategoría en nivel 0, aunque cumpla los de"
                 + " niveles superiores.",
             font(FontFactory.HELVETICA, 9.5f, SLATE_700)));
+    p.add(new Chunk(" Objetivo. ", font(FontFactory.HELVETICA_BOLD, 9.5f, SLATE_700)));
+    p.add(new Chunk(targetRule(eval), font(FontFactory.HELVETICA, 9.5f, SLATE_700)));
     p.setLeading(13);
     p.setSpacingAfter(8);
     doc.add(p);
@@ -630,6 +662,14 @@ public class TechnicalReportService {
         "No conformidad · incumple el marco\nObservación · desvío a corregir\n"
             + "Recomendación · mejora sugerida");
     doc.add(legend);
+  }
+
+  private static String targetRule(Evaluation eval) {
+    return eval.getCommunityProfile() == null
+        ? "Es el nivel más alto que el marco define para la subcategoría."
+        : "Es el nivel más alto alcanzable cumpliendo solo los controles del perfil «"
+            + eval.getCommunityProfile().getName()
+            + "». Las subcategorías que el perfil no exige no tienen objetivo ni brecha.";
   }
 
   private void writeFunctionMaturity(Document doc, Data data) throws DocumentException {
@@ -671,6 +711,17 @@ public class TechnicalReportService {
       table.addCell(empty);
     }
     doc.add(table);
+    if (!data.notRequired().isEmpty()) {
+      doc.add(
+          paragraph(
+              MaturityTargets.NOT_REQUIRED
+                  + " por el perfil ("
+                  + data.notRequired().size()
+                  + "), sin objetivo ni brecha y fuera de esta tabla: "
+                  + String.join("; ", data.notRequired())
+                  + ".",
+              8.5f));
+    }
   }
 
   /**
@@ -987,10 +1038,10 @@ public class TechnicalReportService {
         body(table, row.ref(), bg, true);
         body(
             table,
-            e.getFileName() + (e.getControl() == null ? " (general, sin control)" : ""),
+            e.getFileName() + (e.isUnassigned() ? " (general, sin control)" : ""),
             bg,
             false);
-        body(table, e.getControl() != null ? e.getControl().getCode() : "—", bg, false);
+        body(table, controlCodes(e), bg, false);
         body(table, shortHash(e.getFileHash()), bg, false);
         body(table, nameOf(e.getUploadedBy(), "—"), bg, false);
         body(table, e.getUploadedAt() != null ? e.getUploadedAt().format(DATE) : "—", bg, false);
@@ -1332,6 +1383,20 @@ public class TechnicalReportService {
   private static boolean isOpen(AuditObservation o) {
     return o.getStatus() == AuditObservation.ObservationStatus.OPEN
         || o.getStatus() == AuditObservation.ObservationStatus.IN_PROGRESS;
+  }
+
+  /** Códigos de los controles que respalda la evidencia; «—» si no tiene ninguno. */
+  private static String controlCodes(Evidence e) {
+    if (e.isUnassigned()) {
+      return "—";
+    }
+    String codes =
+        e.controlsByCode().stream().map(CatalogControl::getCode).collect(Collectors.joining(", "));
+    return switch (e.getScanStatus()) {
+      case CLEAN -> codes;
+      case QUARANTINED -> codes + " (pendiente de antivirus)";
+      case INFECTED -> codes + " (sin efecto: rechazada)";
+    };
   }
 
   private static String shortHash(String hash) {

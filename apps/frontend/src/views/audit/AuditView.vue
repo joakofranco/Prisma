@@ -33,7 +33,12 @@
 
     <template v-else>
       <EvaluationLifecycleStepper v-if="evaluation" :status="evaluation.status" />
+      <BaseAlert v-if="auditConflict" variant="warning" data-testid="audit-conflict">
+        <strong>{{ AUDIT_CONFLICT_REASON }}</strong> La auditoría la tiene que hacer otra persona.
+        Lo que corresponde a la organización se consulta desde el detalle de la evaluación.
+      </BaseAlert>
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
       >
         <div class="flex items-center gap-2 mb-1">
@@ -308,7 +313,22 @@
         </ul>
       </div>
 
+      <AuditEvaluatorNotes
+        v-if="!auditConflict"
+        :model="evaluatorNotes"
+        :catalog="verdictCatalog"
+        :catalog-version="evaluation?.catalogVersion"
+      />
+
+      <AuditOrgComments
+        v-if="!auditConflict"
+        :model="orgComments"
+        :catalog="verdictCatalog"
+        :catalog-version="evaluation?.catalogVersion"
+      />
+
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
         data-testid="verdict-section"
       >
@@ -367,10 +387,10 @@
           <div
             v-for="c in visibleVerdictControls"
             :key="c.id"
-            class="flex items-center justify-between gap-3 border border-slate-200 dark:border-slate-700 rounded-lg p-3"
+            class="flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-700 rounded-lg p-3"
             data-testid="verdict-row"
           >
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <p class="text-sm font-medium text-slate-900 dark:text-white">{{ c.code }}</p>
               <p class="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {{ c.description }}
@@ -406,6 +426,38 @@
                 {{ o.label }}
               </option>
             </select>
+            <details
+              v-if="controlsWithEvaluatorNote.has(c.id)"
+              class="min-w-0 basis-full"
+              data-testid="verdict-evaluator-notes"
+            >
+              <summary class="cursor-pointer text-xs font-medium text-blue-700 dark:text-blue-300">
+                Observación del Evaluador
+                <span class="sr-only">sobre {{ c.code }}</span>
+              </summary>
+              <div class="max-h-64 overflow-y-auto">
+                <EvaluatorNoteList :notes="evaluatorNotes.of({ controlId: c.id })" />
+              </div>
+            </details>
+            <details
+              v-if="commentsPerControl.get(c.id)"
+              class="min-w-0 basis-full"
+              data-testid="verdict-org-comments"
+            >
+              <summary class="cursor-pointer text-xs font-medium text-blue-700 dark:text-blue-300">
+                Comentarios del responsable ({{ commentsPerControl.get(c.id) }})
+                <span class="sr-only">sobre {{ c.code }}</span>
+              </summary>
+              <div class="max-h-64 overflow-y-auto">
+                <OrgCommentList
+                  :model="orgComments"
+                  :target="{ controlId: c.id }"
+                  title=""
+                  :can-write="false"
+                  embedded
+                />
+              </div>
+            </details>
           </div>
           <button
             v-if="visibleVerdictControls.length < filteredVerdictControls.length"
@@ -419,6 +471,7 @@
       </div>
 
       <div
+        v-if="!auditConflict"
         class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6"
       >
         <div class="flex items-center justify-between mb-1 gap-3">
@@ -604,12 +657,14 @@
   } from '@/services/resources';
   import { formatDate, getErrorMessage } from '@/utils/helpers';
   import { useNotification } from '@/composables/useUtils';
+  import BaseAlert from '@/components/common/BaseAlert.vue';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import AiTraceButton from '@/components/ai/AiTraceButton.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
   import BaseTextarea from '@/components/common/BaseTextarea.vue';
   import { useAuthStore } from '@/stores/auth';
+  import { AUDIT_CONFLICT_REASON } from '@/utils/auditConflict';
   import {
     VERDICT_OPTIONS,
     VERDICT_LABELS,
@@ -619,6 +674,12 @@
     type VerdictControl,
   } from '@/utils/auditVerdicts';
   import EvaluationLifecycleStepper from '@/components/evaluations/EvaluationLifecycleStepper.vue';
+  import AuditEvaluatorNotes from '@/components/evaluations/AuditEvaluatorNotes.vue';
+  import AuditOrgComments from '@/components/evaluations/AuditOrgComments.vue';
+  import EvaluatorNoteList from '@/components/evaluations/EvaluatorNoteList.vue';
+  import OrgCommentList from '@/components/evaluations/OrgCommentList.vue';
+  import { useOrgComments } from '@/composables/useOrgComments';
+  import { useEvaluatorNotes } from '@/composables/useEvaluatorNotes';
   import {
     ArrowLeftIcon,
     ArrowTrendingUpIcon,
@@ -653,7 +714,12 @@
   const evaluation = ref<Evaluation | null>(null);
   // Crear, editar y cambiar el estado de una observación solo se puede mientras la evaluación está
   // en auditoría (el backend lo exige igual y responde 409): fuera de eso quedan como registro.
-  const canWriteObservations = computed(() => evaluation.value?.status === 'IN_AUDIT');
+  const canWriteObservations = computed(
+    () => evaluation.value?.status === 'IN_AUDIT' && !auditConflict.value,
+  );
+  // Quien además es responsable de la organización no audita: el backend rechaza todo lo propio
+  // del auditor, así que la pantalla muestra solo el motivo.
+  const auditConflict = computed(() => evaluation.value?.auditConflict === true);
   const editingObservation = ref<AuditObservation | null>(null);
   const obsError = ref('');
 
@@ -703,7 +769,7 @@
   // Evidencia sin control asignado (global) y las sugerencias de la IA sobre a qué controles podría
   // pertenecer (D7): solo sugerencias, aceptar una no asigna el archivo.
   const globalEvidences = computed(() =>
-    evidences.value.filter((e) => !e.controlId && (e.scanStatus ?? 'CLEAN') === 'CLEAN'),
+    evidences.value.filter((e) => !e.controls?.length && (e.scanStatus ?? 'CLEAN') === 'CLEAN'),
   );
   const suggestions = ref<EvidenceSuggestion[]>([]);
 
@@ -744,7 +810,7 @@
   });
 
   async function loadSuggestions() {
-    if (evaluation.value?.status !== 'IN_AUDIT' || globalEvidences.value.length === 0) return;
+    if (!canWriteObservations.value || globalEvidences.value.length === 0) return;
     try {
       const { data } = await evidenceService.getSuggestions(evaluationId);
       suggestions.value = data;
@@ -975,9 +1041,14 @@
       evidences.value = evidenceData;
       evaluation.value = evaluationData;
 
+      // Los vínculos de un archivo en cuarentena o rechazado no respaldan el control.
       const controlIds = [
-        ...new Set(evidenceData.map((e) => e.controlId).filter(Boolean)),
-      ] as string[];
+        ...new Set(
+          evidenceData
+            .filter((e) => (e.scanStatus ?? 'CLEAN') === 'CLEAN')
+            .flatMap((e) => (e.controls ?? []).map((c) => c.id)),
+        ),
+      ];
       if (controlIds.length === 0) {
         controlsWithEvidence.value = [];
         return;
@@ -1019,7 +1090,7 @@
   // Al abrir la evaluación en auditoría las citas ya están calculadas y guardadas, con sus
   // decisiones: se muestran sin buscar. Si no hay (o la evaluación no está en auditoría) no pasa nada.
   async function loadSavedCitations() {
-    if (evaluation.value?.status !== 'IN_AUDIT') return;
+    if (!canWriteObservations.value) return;
     try {
       const { data } = await evidenceService.getSavedCitations(evaluationId);
       const grouped: Record<string, EvidenceCitation[]> = {};
@@ -1273,6 +1344,23 @@
 
   // ---------------- Dictamen por control (RF-AUD-06) ----------------
 
+  // Comentarios propios del Responsable de Organización: acá solo se leen (sin usuario no hay
+  // respaldo local, y ninguna lista se monta con escritura).
+  const orgComments = useOrgComments(evaluationId, () => undefined);
+  const commentsPerControl = computed(() => {
+    const counts = new Map<string, number>();
+    for (const { controlId } of orgComments.comments.value) {
+      if (controlId) counts.set(controlId, (counts.get(controlId) ?? 0) + 1);
+    }
+    return counts;
+  });
+  const verdictCatalog = ref<MaturityCatalog | null>(null);
+  // Lo anotado por quien respondió el cuestionario, también de solo lectura.
+  const evaluatorNotes = useEvaluatorNotes(evaluationId);
+  const controlsWithEvaluatorNote = computed(
+    () => new Set(evaluatorNotes.notes.value.map((n) => n.controlId)),
+  );
+
   const verdictControls = ref<VerdictControl[]>([]);
   const flaggedIds = ref<Set<string>>(new Set());
   const flagAuthors = reactive<Record<string, string>>({});
@@ -1305,6 +1393,10 @@
     try {
       const { data: evaluationData } = await evaluationsService.getById(evaluationId);
       evaluation.value = evaluationData;
+      if (evaluationData.auditConflict) return;
+      // Sin esperar: si falla otra de las cargas, los comentarios y anotaciones se ven igual.
+      void orgComments.load(false);
+      void evaluatorNotes.load();
       const [{ data: catalog }, { data: saved }, { data: flags }] = await Promise.all([
         catalogService.getByVersion(
           evaluationData.catalogVersion,
@@ -1317,6 +1409,7 @@
       for (const fl of flags) {
         if (fl.flaggedByName) flagAuthors[fl.controlId] = fl.flaggedByName;
       }
+      verdictCatalog.value = catalog as MaturityCatalog;
       verdictControls.value = flattenControls(catalog as MaturityCatalog);
       for (const v of saved) {
         verdicts[v.controlId] = v.verdict;

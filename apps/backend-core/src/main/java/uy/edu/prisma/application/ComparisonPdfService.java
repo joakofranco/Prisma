@@ -269,7 +269,9 @@ public class ComparisonPdfService {
                 + " La madurez global es el promedio sobre todas las subcategorías del catálogo."
                 + (c.sameProfile()
                     ? " Ambas evaluaciones usan el perfil " + c.evaluationA().profileName() + "."
-                    : ""),
+                    : "")
+                + " El objetivo es el del perfil de la evaluación B (el nivel más alto alcanzable"
+                + " cumpliendo solo sus controles; sin perfil, el máximo del marco).",
             font(false, 9, SLATE_700)));
     List<SubcategoryDeltaDto> same =
         c.subcategories().stream().filter(r -> r.delta() != null && r.delta() == 0).toList();
@@ -297,7 +299,7 @@ public class ComparisonPdfService {
   }
 
   private static String target(SubcategoryDeltaDto r) {
-    if (r.targetLevel() == null) return "—";
+    if (r.targetLevel() == null) return MaturityTargets.NOT_REQUIRED;
     Integer reached = r.levelB() != null ? r.levelB() : r.levelA();
     int missing = r.targetLevel() - (reached != null ? reached : 0);
     return r.targetLevel() + (missing <= 0 ? " · alcanzado" : " · falta " + missing);

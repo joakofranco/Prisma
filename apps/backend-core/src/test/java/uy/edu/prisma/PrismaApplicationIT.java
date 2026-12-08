@@ -23,6 +23,7 @@ import uy.edu.prisma.domain.entity.Organization;
 import uy.edu.prisma.domain.repository.CatalogControlRepository;
 import uy.edu.prisma.domain.repository.CatalogVersionRepository;
 import uy.edu.prisma.domain.repository.OrganizationRepository;
+import uy.edu.prisma.domain.repository.UserRepository;
 import uy.edu.prisma.infrastructure.KeycloakAdminClient;
 import uy.edu.prisma.web.dto.Dto.*;
 
@@ -56,9 +57,12 @@ class PrismaApplicationIT {
   @Autowired private CatalogVersionRepository versionRepo;
   @Autowired private OrganizationRepository orgRepo;
   @Autowired private EvaluationService evaluationService;
+  @Autowired private uy.edu.prisma.application.EvaluationSaveService saveService;
   @Autowired private DashboardService dashboardService;
+  @Autowired private uy.edu.prisma.domain.repository.EvaluationRepository evalRepo;
   @Autowired private OrganizationService organizationService;
   @Autowired private UserService userService;
+  @Autowired private UserRepository userRepo;
   @Autowired private CatalogService catalogService;
 
   // Este test no pasa por el filtro de seguridad HTTP, asi que no hay un JWT autenticado en el
@@ -101,12 +105,16 @@ class PrismaApplicationIT {
   void servicesExposeAllDataTransferRecords() {
     OrganizationDto org =
         organizationService.create(
-            new CreateOrganizationDto("Acme S.A.", "NIT-ACME-SERV", false, "TECH", "MEDIUM", null));
+            new CreateOrganizationDto(
+                "Acme S.A.", "NIT-ACME-SERV", false, "Tecnología", "Mediana", null));
     assertNotNull(org.id());
     assertEquals("Acme S.A.", org.name());
 
     PaginatedDto<OrganizationDto> organizations = organizationService.list("Acme", 0, 10);
     assertTrue(organizations.data().stream().anyMatch(dto -> dto.id().equals(org.id())));
+
+    // Gestionar usuarios exige la ficha guardada de quien pide: la de la cuenta semilla.
+    when(currentUser.currentUser()).thenReturn(userRepo.findByEmail("admin@prisma.local"));
 
     UserDto user =
         userService.create(
@@ -239,14 +247,14 @@ class PrismaApplicationIT {
             .toList();
 
     EvaluationResponseDto response =
-        evaluationService.saveResponse(
+        saveService.saveResponse(
             created.id(), new SaveResponseDto(first.getId(), false, "evidencia parcial"));
     assertEquals(false, response.compliant());
 
     // Cumplir TODOS los controles de esta subcategoria -> debe alcanzar su nivel maximo.
     subcatControls.forEach(
         control ->
-            evaluationService.saveResponse(
+            saveService.saveResponse(
                 created.id(), new SaveResponseDto(control.getId(), true, "implementado")));
 
     evaluationService.calculateMaturity(created.id());
@@ -270,6 +278,33 @@ class PrismaApplicationIT {
 
     DashboardStatsDto stats = dashboardService.getStats();
     assertTrue(stats.totalEvaluations() >= 1);
+
+    // «Madurez por Función»: una evaluación posterior sin resultados no desplaza a la calculada.
+    evaluationService.create(new CreateEvaluationDto("Sin calcular", org.getId(), "5.0", null));
+    EvaluationDto onlyCalculated =
+        evaluationService.create(
+            new CreateEvaluationDto("Sin respuestas", org.getId(), "5.0", null));
+    evaluationService.calculateMaturity(onlyCalculated.id());
+    MaturityByFunctionViewDto card = dashboardService.getMaturityByFunction(org.getId(), null);
+    assertEquals(created.id(), card.evaluationId());
+    assertEquals(1, card.evaluations().size());
+    assertEquals(
+        List.of("GV", "ID", "PR", "DE", "RS", "RC"),
+        card.functions().stream().map(MaturityByFunctionDto::code).toList());
+    // Archivada sin aprobar: deja de contar.
+    var stored = evalRepo.findById(created.id()).orElseThrow();
+    stored.setStatus(uy.edu.prisma.domain.entity.Evaluation.Status.ARCHIVED);
+    assertTrue(dashboardService.getMaturityByFunction(org.getId(), null).evaluations().isEmpty());
+    stored.setApprovedAt(java.time.OffsetDateTime.now());
+    // Archivada después de aprobarse: vuelve a contar, como en los reportes.
+    assertEquals(
+        created.id(), dashboardService.getMaturityByFunction(org.getId(), null).evaluationId());
+    // La misma consulta acotada por organizaciones (usuarios sin acceso global).
+    when(currentUser.hasAllOrganizationsAccess()).thenReturn(false);
+    when(currentUser.organizationIds()).thenReturn(Set.of(org.getId()));
+    assertEquals(created.id(), dashboardService.getMaturityByFunction(null, null).evaluationId());
+    when(currentUser.organizationIds()).thenReturn(Set.of(UUID.randomUUID()));
+    assertTrue(dashboardService.getMaturityByFunction(null, null).organizations().isEmpty());
     assertEquals(TOTAL_CONTROLS, controlRepo.findByVersionOrdered("5.0").size());
   }
 
@@ -298,9 +333,7 @@ class PrismaApplicationIT {
                         .anyMatch(s -> s.getId().equals(subcategoryId)))
             .toList();
     subcatControls.forEach(
-        c ->
-            evaluationService.saveResponse(
-                created.id(), new SaveResponseDto(c.getId(), true, null)));
+        c -> saveService.saveResponse(created.id(), new SaveResponseDto(c.getId(), true, null)));
 
     evaluationService.calculateMaturity(created.id());
     List<MaturityResultDto> firstRun = evaluationService.getResults(created.id());
@@ -318,7 +351,7 @@ class PrismaApplicationIT {
         subcatControls.stream()
             .max(java.util.Comparator.comparingInt(CatalogControl::getTargetLevel))
             .orElseThrow();
-    evaluationService.saveResponse(created.id(), new SaveResponseDto(highest.getId(), false, null));
+    saveService.saveResponse(created.id(), new SaveResponseDto(highest.getId(), false, null));
     evaluationService.calculateMaturity(created.id());
     List<MaturityResultDto> secondRun = evaluationService.getResults(created.id());
     MaturityResultDto ourSecond =

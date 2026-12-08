@@ -88,6 +88,11 @@ public class User {
   @Builder.Default
   private OffsetDateTime updatedAt = OffsetDateTime.now();
 
+  /** Si los roles juntan responsable de organización y auditor, combinación que no se asigna. */
+  public static boolean combinesResponsibleAndAuditor(Set<UserRole> roles) {
+    return roles.contains(UserRole.ORG_RESPONSIBLE) && roles.contains(UserRole.AUDITOR);
+  }
+
   /** Ids de las organizaciones del usuario. */
   public Set<UUID> organizationIds() {
     return organizations.stream().map(Organization::getId).collect(Collectors.toSet());
@@ -99,6 +104,20 @@ public class User {
    */
   public UUID singleOrganizationId() {
     return organizations.size() == 1 ? organizations.iterator().next().getId() : null;
+  }
+
+  /**
+   * Conflicto de interés: quien tiene los roles de responsable de organización y de auditor no
+   * puede auditar una organización de la que es responsable. No depende de los demás roles.
+   */
+  public boolean hasAuditConflict(Organization organization) {
+    if (!combinesResponsibleAndAuditor(roles)) {
+      return false;
+    }
+    return organizationIds().contains(organization.getId())
+        || (organization.getResponsible() != null
+            && id != null
+            && id.equals(organization.getResponsible().getId()));
   }
 
   /** Se lo invitó por correo y todavía no ingresó nunca. */

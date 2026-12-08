@@ -97,9 +97,16 @@ public class AuditLogService {
           Map.entry("UPDATE_STATUS", "Cambio de Estado"),
           Map.entry("UPDATE_PROFILE", "Actualización de Perfil"),
           Map.entry("CHANGE_PASSWORD", "Cambio de Contraseña"),
+          Map.entry("ACCEPT_AGREEMENT", "Aceptación de Términos"),
           Map.entry("LINK_KEYCLOAK_ACCOUNT", "Vinculación de Cuenta"),
           Map.entry("REACTIVATE", "Reactivación"),
           Map.entry("SAVE_RESPONSE", "Respuesta Guardada"),
+          Map.entry("SAVE_PROGRESS", "Progreso Guardado"),
+          Map.entry("EVIDENCE_LINKED", "Evidencia vinculada a control"),
+          Map.entry("EVIDENCE_UNLINKED", "Vínculo de evidencia quitado"),
+          Map.entry("ORG_COMMENT_ADDED", "Comentario del responsable agregado"),
+          Map.entry("ORG_COMMENT_UPDATED", "Comentario del responsable editado"),
+          Map.entry("ORG_COMMENT_DELETED", "Comentario del responsable eliminado"),
           Map.entry("LOGIN", "Inicio de Sesión"),
           Map.entry("LOGOUT", "Cierre de Sesión"),
           Map.entry("SESSION_TIMEOUT", "Sesión Cerrada por Inactividad"),
@@ -157,6 +164,12 @@ public class AuditLogService {
   // puede acotar el filtro de búsqueda/acción.
   private static final int EXPORT_MAX_ROWS = 50_000;
 
+  // Tope del texto de «Detalle» sumado en un export: cada celda puede llevar miles de caracteres.
+  static final int EXPORT_MAX_DETAIL_CHARS = 20_000_000;
+
+  private static final String DETAIL_OMITTED =
+      "(detalle omitido porque la exportación es muy grande: acotá la búsqueda)";
+
   /**
    * RF-TRZ-05: exporta a CSV la bitácora que matchea el mismo filtro de búsqueda/acción que {@link
    * #list}, sin paginar (hasta {@link #EXPORT_MAX_ROWS}), para que un auditor pueda llevarse el set
@@ -175,7 +188,14 @@ public class AuditLogService {
     Page<AuditLog> result = searchLogs(tenantId, action, search, pageable);
 
     StringBuilder csv = new StringBuilder(CSV_HEADER);
+    long detailChars = 0;
     for (AuditLogDto dto : toDtos(result.getContent())) {
+      String detail =
+          "SAVE_PROGRESS".equals(dto.action()) ? SaveProgressCsvDetail.describe(dto.payload()) : "";
+      detailChars += detail.length();
+      if (!detail.isEmpty() && detailChars > EXPORT_MAX_DETAIL_CHARS) {
+        detail = DETAIL_OMITTED;
+      }
       csv.append(
           String.join(
               ",",
@@ -185,22 +205,36 @@ public class AuditLogService {
               csvField(dto.tenantName() != null ? dto.tenantName() : ""),
               csvField(dto.action()),
               csvField(dto.resourceName() != null ? dto.resourceName() : dto.resource()),
-              csvField(dto.ipAddress() != null ? dto.ipAddress() : "")));
+              csvField(dto.ipAddress() != null ? dto.ipAddress() : ""),
+              csvField(detail)));
       csv.append("\r\n");
     }
     return csv.toString();
   }
 
-  private static final String CSV_HEADER = "Fecha,Usuario,Email,Organizacion,Accion,Recurso,IP\r\n";
+  // Empieza con BOM (como el CSV de la guía de controles) para que Excel lo lea como UTF-8 y no
+  // rompa las tildes.
+  private static final String CSV_HEADER =
+      "\uFEFFFecha,Usuario,Email,Organización,Acción,Recurso,IP,Detalle\r\n";
 
   // RFC 4180: un campo que contenga coma, comilla o salto de linea va entre comillas, con las
   // comillas internas duplicadas. El resto de los campos de esta bitacora no necesitan quoting,
   // pero nombres/recursos arbitrarios si pueden traer una coma.
+  // Un valor que empieza como fórmula (=, +, -, @, tabulador o retorno) lleva un apóstrofo para que
+  // la planilla lo muestre como texto en vez de ejecutarlo. El «;» también se entrecomilla porque
+  // es
+  // el separador de las planillas configuradas en español.
   private static String csvField(String value) {
-    if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
-      return "\"" + value.replace("\"", "\"\"") + "\"";
+    String safe =
+        !value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0 ? "'" + value : value;
+    if (safe.contains(",")
+        || safe.contains(";")
+        || safe.contains("\"")
+        || safe.contains("\n")
+        || safe.contains("\r")) {
+      return "\"" + safe.replace("\"", "\"\"") + "\"";
     }
-    return value;
+    return safe;
   }
 
   private List<AuditLogDto> toDtos(List<AuditLog> content) {

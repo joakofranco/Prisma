@@ -21,6 +21,13 @@
           {{ plan.title }}
         </h4>
         <p class="mt-1 text-sm text-slate-600 dark:text-slate-300 max-w-xl">{{ plan.text }}</p>
+        <p
+          v-if="plan.notice"
+          class="mt-2 text-sm font-medium text-amber-800 dark:text-amber-300 max-w-xl"
+          data-testid="action-panel-notice"
+        >
+          {{ plan.notice }}
+        </p>
         <div v-if="plan.showProgress && progress" class="mt-3 w-60" data-testid="action-progress">
           <p class="text-xs text-slate-600 dark:text-slate-300 mb-1">
             Progreso <strong>{{ progress.percent }}%</strong>
@@ -124,6 +131,7 @@
         :key="item.key"
         type="button"
         :disabled="item.disabled || (busy && item.kind === 'status')"
+        :title="item.disabled ? item.disabledReason : undefined"
         class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
         :class="
           item.kind === 'delete'

@@ -15,6 +15,7 @@
         </p>
       </div>
       <BaseButton
+        v-if="canWrite"
         variant="primary"
         :disabled="!canModify"
         :title="canModify ? undefined : lockedReason"
@@ -29,7 +30,7 @@
     <!-- Desde que se envía a auditoría la organización no puede cambiar la evidencia (el backend lo
     rechaza): se avisa y se deshabilitan subir, analizar con IA y eliminar. Descargar y ver siguen. -->
     <div
-      v-if="!canModify"
+      v-if="canWrite && !canModify"
       class="px-4 py-3 rounded-lg bg-slate-100 border border-slate-200 text-sm text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300"
       role="status"
       data-testid="evidence-locked"
@@ -85,10 +86,27 @@
             <p
               v-if="ev.scanStatus === 'QUARANTINED'"
               class="mt-2 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-300"
-              title="El antivirus no estaba disponible al subirla: se analizará automáticamente y mientras tanto no se puede descargar ni usar"
+              :title="quarantineTitle(ev)"
               data-test="quarantine-badge"
             >
-              En cuarentena: pendiente de análisis
+              En cuarentena: {{ quarantineLabel(ev) }}
+            </p>
+            <p
+              v-if="ev.notAnalyzable"
+              class="mt-1 text-xs text-amber-800 dark:text-amber-300"
+              data-test="quarantine-not-analyzable"
+            >
+              El antivirus no puede revisar el archivo entero porque
+              {{ notAnalyzableText(ev.notAnalyzableCause).why }}. No se puede descargar ni usar.
+              {{ notAnalyzableAdvice(ev) }}
+            </p>
+            <p
+              v-else-if="isStuck(ev)"
+              class="mt-1 text-xs text-amber-800 dark:text-amber-300"
+              data-test="quarantine-stuck"
+            >
+              Se subió {{ formatRelativeTime(ev.uploadedAt) }} y el antivirus todavía no pudo
+              analizarla. Se sigue reintentando. {{ stuckAdvice }}
             </p>
             <p
               v-else-if="ev.scanStatus === 'INFECTED'"
@@ -99,6 +117,36 @@
               Rechazada: contenido malicioso
             </p>
           </div>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-1.5" data-testid="evidence-controls">
+          <span
+            v-for="c in ev.controls ?? []"
+            :key="c.id"
+            class="text-[11px] font-medium px-1.5 py-0.5 rounded"
+            :class="
+              isUsable(ev)
+                ? 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                : 'border border-dashed border-amber-500 text-amber-800 dark:text-amber-300'
+            "
+            :title="c.description"
+            data-testid="evidence-control"
+          >
+            {{ c.code }}{{ linkStateSuffix(ev) }}{{ answerSuffix(c.id) }}
+          </span>
+          <span v-if="!ev.controls?.length" class="text-xs text-slate-500 dark:text-slate-400">
+            Sin control asignado
+          </span>
+          <button
+            v-if="canManageLinks"
+            type="button"
+            class="text-xs font-medium text-blue-700 hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline dark:text-blue-300"
+            :disabled="!canModify"
+            :title="canModify ? 'Vincular o quitar controles' : lockedReason"
+            data-testid="manage-controls"
+            @click="openControlsModal(ev)"
+          >
+            Gestionar controles
+          </button>
         </div>
         <div
           class="flex items-center justify-between mt-3 pt-3 border-t border-slate-100 dark:border-slate-700"
@@ -138,6 +186,7 @@
               Error al indexar
             </span>
             <button
+              v-if="canWrite"
               class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 disabled:opacity-50 disabled:cursor-not-allowed dark:hover:text-blue-300 dark:text-slate-400"
               :disabled="reindexingId === ev.id || !canModify"
               :title="canModify ? 'Volver a intentar indexarla' : lockedReason"
@@ -149,9 +198,7 @@
             </button>
           </span>
           <button
-            v-else-if="
-              isUsable(ev) && isAiAnalyzable(ev.fileType) && indexStatus(ev) !== 'NOT_INDEXABLE'
-            "
+            v-else-if="canWrite && canRequestIndex(ev)"
             class="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600 disabled:opacity-50 disabled:cursor-not-allowed dark:hover:text-blue-300 dark:text-slate-400"
             :disabled="reindexingId === ev.id || !canModify"
             :title="canModify ? undefined : lockedReason"
@@ -161,6 +208,9 @@
             <SparklesIcon class="w-3.5 h-3.5" />
             {{ reindexingId === ev.id ? 'Analizando…' : 'Analizar con IA' }}
           </button>
+          <span v-else-if="canRequestIndex(ev)" class="text-xs text-slate-500 dark:text-slate-400">
+            Sin indexar
+          </span>
           <span
             v-else
             class="text-xs text-slate-500 dark:text-slate-400"
@@ -186,9 +236,10 @@
               <ArrowDownTrayIcon class="w-4 h-4" />
             </button>
             <button
+              v-if="canWrite"
               class="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-300 dark:text-slate-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
-              :title="canModify ? 'Eliminar evidencia' : lockedReason"
-              :disabled="!canModify"
+              :title="deleteTitle(ev)"
+              :disabled="!canModify || ev.canDelete === false"
               data-testid="delete-evidence"
               @click="confirmDeleteEvidence(ev)"
             >
@@ -236,6 +287,76 @@
           Descargar
         </BaseButton>
         <BaseButton variant="primary" @click="previewOpen = false"> Cerrar </BaseButton>
+      </template>
+    </BaseModal>
+
+    <BaseModal v-model="controlsOpen" title="Controles de la evidencia" size="lg">
+      <div v-if="controlsEvidence" class="space-y-4">
+        <p class="text-sm text-slate-600 dark:text-slate-300">
+          <span class="font-medium break-all">{{ controlsEvidence.fileName }}</span>
+          se guarda una sola vez y puede respaldar varios controles. Quitar un vínculo no borra el
+          archivo.
+        </p>
+        <ul v-if="controlsEvidence.controls?.length" class="space-y-2">
+          <li
+            v-for="c in controlsEvidence.controls"
+            :key="c.id"
+            class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2"
+            data-testid="linked-control"
+          >
+            <span class="min-w-0 text-sm text-slate-700 dark:text-slate-200">
+              <strong>{{ c.code }}</strong> — {{ c.description }}
+            </span>
+            <BaseButton
+              variant="secondary"
+              :disabled="linking || !canModify"
+              :aria-label="`Quitar vínculo con ${c.code}`"
+              data-testid="unlink-control"
+              @click="unlinkControl(c.id)"
+            >
+              Quitar vínculo
+            </BaseButton>
+          </li>
+        </ul>
+        <p v-else class="text-sm text-slate-500 dark:text-slate-400">
+          Sin control asignado: el asistente de IA puede citarla en cualquier control.
+        </p>
+        <p
+          v-if="linkBlockedReason"
+          id="link-blocked-reason"
+          class="text-sm text-amber-800 dark:text-amber-300"
+          data-testid="link-blocked"
+        >
+          {{ linkBlockedReason }}
+        </p>
+        <div v-if="linkOptions.length > 0 || linkBlockedReason" class="flex items-end gap-3">
+          <div class="flex-1 min-w-0">
+            <BaseSelect
+              v-model="controlToLink"
+              label="Vincular otro control"
+              :options="linkOptions"
+              placeholder="Buscar por código o nombre del control"
+              :disabled="!!linkBlockedReason"
+              clearable
+            />
+          </div>
+          <BaseButton
+            variant="primary"
+            :loading="linking"
+            :disabled="!controlToLink || !canModify || !!linkBlockedReason"
+            :aria-describedby="linkBlockedReason ? 'link-blocked-reason' : undefined"
+            data-testid="link-control"
+            @click="linkControl"
+          >
+            Vincular
+          </BaseButton>
+        </div>
+        <p v-else class="text-sm text-slate-500 dark:text-slate-400">
+          No quedan controles marcados como "Cumple" para vincular.
+        </p>
+      </div>
+      <template #footer>
+        <BaseButton variant="secondary" @click="controlsOpen = false"> Cerrar </BaseButton>
       </template>
     </BaseModal>
 
@@ -300,6 +421,14 @@
             No se guardó. Revise el archivo o suba otro.
           </p>
         </div>
+        <div
+          v-if="unconfirmed"
+          class="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
+          role="alert"
+          data-test="upload-unconfirmed"
+        >
+          {{ unconfirmed }}
+        </div>
       </form>
       <template #footer>
         <BaseButton variant="secondary" @click="showUploadModal = false"> Cancelar </BaseButton>
@@ -315,17 +444,19 @@
   import { ref, reactive, computed, watch, onBeforeUnmount, onMounted } from 'vue';
   import { useRoute } from 'vue-router';
   import { evidenceService, evaluationsService, catalogService } from '@/services/resources';
-  import { formatDate, formatFileSize, getErrorMessage } from '@/utils/helpers';
+  import { formatDate, formatFileSize, formatRelativeTime, getErrorMessage } from '@/utils/helpers';
   import { useNotification } from '@/composables/useUtils';
   import { useAuthStore } from '@/stores/auth';
   import { saveBlob } from '@/utils/files';
+  import { acceptAttribute, isAiAnalyzable } from '@/utils/evidenceFormats';
   import {
-    acceptAttribute,
-    isAiAnalyzable,
-    isAllowedExtension,
-    tooLargeMessage,
-    unsupportedFormatMessage,
-  } from '@/utils/evidenceFormats';
+    evidenceFileProblem,
+    malwareRejection,
+    unconfirmedUploadMessage,
+    uploadErrorMessage,
+  } from '@/utils/evidenceUpload';
+  import { notAnalyzableText } from '@/utils/notAnalyzable';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseModal from '@/components/common/BaseModal.vue';
   import BaseSelect from '@/components/common/BaseSelect.vue';
@@ -372,8 +503,18 @@
   });
 
   const malware = ref<{ message: string; signature: string } | null>(null);
+  const unconfirmed = ref('');
 
   const controlOptions = ref<{ value: string; label: string }[]>([]);
+  // null = respuestas todavía no cargadas: no se señala nada.
+  const compliantControlIds = ref<Set<string> | null>(null);
+
+  // El vínculo se conserva aunque el control deje de estar en «Cumple», pero se señala.
+  function answerSuffix(controlId: string) {
+    return compliantControlIds.value && !compliantControlIds.value.has(controlId)
+      ? ' (sin «Cumple»)'
+      : '';
+  }
 
   // Formatos permitidos, tal como los define el backend. Si no se pudieron cargar queda vacía: no se
   // restringe el selector ni se verifica antes de enviar, y decide el servidor.
@@ -406,20 +547,8 @@
 
   // Verifica la extensión apenas se elige el archivo y otra vez al enviar: el filtro `accept` se
   // puede saltear con «todos los archivos», y así un archivo no permitido no viaja al servidor.
-  // La extensión se mira antes que el tamaño: un .exe de cualquier peso tiene que decir que el tipo
-  // no está permitido (PRI-355), no que es demasiado grande.
   function formatError(file: File | undefined): string {
-    if (!file) return '';
-    if (
-      allowedExtensions.value.length > 0 &&
-      !isAllowedExtension(file.name, allowedExtensions.value)
-    ) {
-      return unsupportedFormatMessage(allowedExtensions.value);
-    }
-    if (maxSizeBytes.value > 0 && file.size > maxSizeBytes.value) {
-      return tooLargeMessage(maxSizeBytes.value);
-    }
-    return '';
+    return evidenceFileProblem(file, allowedExtensions.value, maxSizeBytes.value);
   }
 
   // Estado de indexación (C7). Sin el campo (servidor viejo) se deduce de aiIndexed.
@@ -460,8 +589,43 @@
     return !ev.scanStatus || ev.scanStatus === 'CLEAN';
   }
 
+  // Pasado este tiempo en cuarentena ya no es una espera normal (el reanálisis corre cada minuto):
+  // o el antivirus está caído o no puede con ese archivo.
+  const STUCK_QUARANTINE_MS = 60 * 60 * 1000;
+
+  function isStuck(ev: Evidence) {
+    return (
+      ev.scanStatus === 'QUARANTINED' &&
+      Date.now() - new Date(ev.uploadedAt).getTime() > STUCK_QUARANTINE_MS
+    );
+  }
+
+  const stuckAdvice = computed(() =>
+    canModify.value
+      ? 'Puede eliminarla (quien la subió o el responsable de la organización) y volver a subir el archivo; si queda igual, avise al administrador.'
+      : 'Avise al administrador.',
+  );
+
+  // No se arregla esperando: se dice qué hacer desde el principio.
+  function notAnalyzableAdvice(ev: Evidence) {
+    return canModify.value
+      ? `Elimínela (quien la subió o el responsable de la organización) y ${notAnalyzableText(ev.notAnalyzableCause).fix}.`
+      : 'Avise al administrador.';
+  }
+
+  function quarantineLabel(ev: Evidence) {
+    if (ev.notAnalyzable) return 'no se puede analizar entera';
+    return isStuck(ev) ? 'sigue sin analizarse' : 'pendiente de análisis';
+  }
+
+  function quarantineTitle(ev: Evidence) {
+    if (ev.notAnalyzable) return ev.indexError ?? undefined;
+    return 'El antivirus todavía no pudo analizarla: se reintenta automáticamente y mientras tanto no se puede descargar ni usar';
+  }
+
   function validateSelectedFile() {
     malware.value = null;
+    unconfirmed.value = '';
     uploadErrors.file = formatError(fileInput.value?.files?.[0]);
   }
 
@@ -487,9 +651,8 @@
       evaluationStatus.value = evaluation.status ?? null;
       // Las evidencias solo se cargan para controles cuya respuesta fue "Cumple" -- no tiene
       // sentido pedir respaldo documental de algo que no se cumple, o que todavia no se respondió.
-      const compliantControlIds = new Set(
-        responses.filter((r) => r.compliant).map((r) => r.controlId),
-      );
+      const compliant = new Set(responses.filter((r) => r.compliant).map((r) => r.controlId));
+      compliantControlIds.value = compliant;
       const { data } = await catalogService.getByVersion(
         evaluation.catalogVersion,
         evaluation.communityProfileId,
@@ -504,7 +667,7 @@
               for (const control of requirement.controls ?? []) {
                 // Un Requisito puede pertenecer a varias Subcategorias -- el mismo control puede
                 // aparecer mas de una vez en el árbol, no listarlo repetido en el buscador.
-                if (seenControlIds.has(control.id) || !compliantControlIds.has(control.id)) {
+                if (seenControlIds.has(control.id) || !compliant.has(control.id)) {
                   continue;
                 }
                 seenControlIds.add(control.id);
@@ -544,31 +707,10 @@
     }
   }
 
-  // Un 413 que corta Nginx (por encima de su límite) llega sin el JSON del backend: sin esto el
-  // usuario vería «Error al subir la evidencia» sin saber que el problema es el tamaño.
-  function uploadErrorMessage(err: unknown): string {
-    const response = (err as { response?: { status?: number; data?: { message?: string } } })
-      ?.response;
-    if (response?.status === 413 && !response.data?.message && maxSizeBytes.value > 0) {
-      return tooLargeMessage(maxSizeBytes.value);
-    }
-    return getErrorMessage(err, 'Error al subir la evidencia');
-  }
-
-  interface UploadErrorBody {
-    code?: string;
-    message?: string;
-    details?: Record<string, string[]>;
-  }
-
-  function uploadErrorBody(err: unknown): { status?: number; body?: UploadErrorBody } {
-    const response = (err as { response?: { status?: number; data?: UploadErrorBody } })?.response;
-    return { status: response?.status, body: response?.data };
-  }
-
   async function handleUpload() {
     uploadErrors.file = '';
     malware.value = null;
+    unconfirmed.value = '';
     if (!fileInput.value?.files?.[0]) {
       uploadErrors.file = 'Seleccione un archivo';
       return;
@@ -579,6 +721,7 @@
       return;
     }
 
+    const file = fileInput.value.files[0];
     uploading.value = true;
     try {
       const formData = new FormData();
@@ -586,12 +729,20 @@
       // El control es opcional: sin control, la evidencia queda asociada solo a la evaluación.
       if (uploadForm.controlId) formData.append('controlId', uploadForm.controlId);
       formData.append('description', uploadForm.description);
-      formData.append('file', fileInput.value.files[0]);
+      formData.append('file', file);
 
       const { data: uploaded } = await evidenceService.upload(formData);
-      if (uploaded?.scanStatus === 'QUARANTINED') {
+      if (uploaded?.notAnalyzable) {
+        const text = notAnalyzableText(uploaded.notAnalyzableCause);
         notification.warning(
-          'Evidencia subida en cuarentena: se analizará automáticamente cuando el antivirus se restablezca',
+          `Evidencia subida en cuarentena: el antivirus no puede revisar el archivo entero porque ${text.short}, así que no se podrá usar. Elimínela y ${text.fix}`,
+        );
+      } else if (uploaded?.scanStatus === 'QUARANTINED') {
+        const pendingLink = uploadForm.controlId
+          ? '. El vínculo con el control queda pendiente hasta que se libere'
+          : '';
+        notification.warning(
+          `Evidencia subida en cuarentena: el antivirus no pudo analizarla y se volverá a intentar automáticamente${pendingLink}`,
         );
       } else {
         notification.success('Evidencia subida correctamente');
@@ -601,14 +752,14 @@
       uploadForm.description = '';
       await fetchEvidences();
     } catch (err) {
-      const { status, body } = uploadErrorBody(err);
-      if (status === 422 && body?.code === 'MALWARE_DETECTED') {
-        malware.value = {
-          message: body.message ?? 'El archivo fue rechazado: se detectó contenido malicioso.',
-          signature: body.details?.signature?.[0] ?? '',
-        };
-      } else {
-        notification.error(uploadErrorMessage(err));
+      malware.value = malwareRejection(err);
+      if (isUnconfirmedUpload(err)) {
+        unconfirmed.value = unconfirmedUploadMessage(file.name);
+        // También como aviso: el modal pudo haberse cerrado mientras subía.
+        notification.error(unconfirmed.value);
+        void fetchEvidences();
+      } else if (!malware.value) {
+        notification.error(uploadErrorMessage(err, maxSizeBytes.value));
       }
     } finally {
       uploading.value = false;
@@ -617,6 +768,10 @@
 
   // Descargan PRISMA_ADMIN, ORG_RESPONSIBLE y AUDITOR (el backend lo exige igual). El archivo se pide con
   // el JWT y se guarda desde un blob: no hay un enlace directo al almacenamiento.
+  // Subir, analizar con IA y eliminar: los mismos roles del @PreAuthorize de EvidenceController.
+  // Al resto no se le muestran.
+  const canWrite = authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'INTERNAL_EVALUATOR');
+
   const canDownload = authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE', 'AUDITOR');
 
   async function downloadEvidence(ev: Evidence) {
@@ -681,8 +836,128 @@
   onBeforeUnmount(releasePreviewUrl);
   onBeforeUnmount(stopIndexPolling);
 
+  function canRequestIndex(ev: Evidence) {
+    return isUsable(ev) && isAiAnalyzable(ev.fileType) && indexStatus(ev) !== 'NOT_INDEXABLE';
+  }
+
+  // RF-EVI-08: lo resuelve el backend (`canDelete`), porque el front no conoce el id del usuario en
+  // la base ni si es un evaluador general.
+  function deleteTitle(ev: Evidence) {
+    if (!canModify.value) return lockedReason.value;
+    if (ev.canDelete === false) {
+      return 'Solo quien subió la evidencia o el responsable de la organización puede eliminarla';
+    }
+    return 'Eliminar evidencia';
+  }
+
+  // Vincular y quitar controles: los mismos roles del @PreAuthorize de EvidenceController.
+  const canManageLinks = authStore.hasAnyRole(
+    'PRISMA_ADMIN',
+    'ORG_RESPONSIBLE',
+    'INTERNAL_EVALUATOR',
+  );
+
+  const controlsOpen = ref(false);
+  const controlsEvidenceId = ref<string | null>(null);
+  const controlToLink = ref('');
+  const linking = ref(false);
+  // Se mira la lista (y no una copia) para que el modal refleje cada cambio y los refrescos.
+  const controlsEvidence = computed(
+    () => evidences.value.find((e) => e.id === controlsEvidenceId.value) ?? null,
+  );
+  // Igual que al subir: solo controles marcados «Cumple», sin repetir los ya vinculados.
+  const linkOptions = computed(() => {
+    const linked = new Set((controlsEvidence.value?.controls ?? []).map((c) => c.id));
+    return controlOptions.value.filter((o) => !linked.has(o.value));
+  });
+
+  // Solo un archivo analizado y limpio se puede vincular (el backend lo rechaza igual).
+  const linkBlockedReason = computed(() => {
+    const status = controlsEvidence.value?.scanStatus;
+    if (controlsEvidence.value?.notAnalyzable) {
+      const { blocked } = notAnalyzableText(controlsEvidence.value.notAnalyzableCause);
+      return `En cuarentena: ${blocked}, así que no se puede vincular. Los vínculos que ya tiene siguen pendientes, sin efecto.`;
+    }
+    if (status === 'QUARANTINED') {
+      return 'En cuarentena: se podrá vincular cuando el antivirus libere el archivo. Los vínculos que ya tiene quedan pendientes hasta entonces.';
+    }
+    if (status === 'INFECTED') {
+      return 'Rechazada por el antivirus: no se puede vincular y sus vínculos no tienen efecto.';
+    }
+    return '';
+  });
+
+  function linkStateSuffix(ev: Evidence) {
+    if (ev.scanStatus === 'QUARANTINED') return ' (pendiente)';
+    if (ev.scanStatus === 'INFECTED') return ' (sin efecto)';
+    return '';
+  }
+
+  function openControlsModal(ev: Evidence) {
+    controlsEvidenceId.value = ev.id;
+    controlToLink.value = '';
+    controlsOpen.value = true;
+  }
+
+  function replaceEvidence(updated: Evidence) {
+    const idx = evidences.value.findIndex((e) => e.id === updated.id);
+    if (idx !== -1) evidences.value[idx] = updated;
+  }
+
+  async function linkControl() {
+    const id = controlsEvidenceId.value;
+    if (!id || !controlToLink.value) return;
+    linking.value = true;
+    try {
+      const { data } = await evidenceService.linkControl(id, controlToLink.value);
+      replaceEvidence(data);
+      controlToLink.value = '';
+      notification.success('Control vinculado');
+    } catch (err) {
+      notification.error(getErrorMessage(err, 'No se pudo vincular el control'));
+    } finally {
+      linking.value = false;
+    }
+  }
+
+  async function unlinkControl(controlId: string) {
+    const id = controlsEvidenceId.value;
+    if (!id) return;
+    linking.value = true;
+    try {
+      const { data } = await evidenceService.unlinkControl(id, controlId);
+      replaceEvidence(data);
+      notification.success('Vínculo quitado: el archivo se conserva');
+    } catch (err) {
+      notification.error(getErrorMessage(err, 'No se pudo quitar el vínculo'));
+    } finally {
+      linking.value = false;
+    }
+  }
+
+  // Eliminar borra el archivo para todos los controles: la confirmación dice en cuántos se usa.
+  function deleteWarning(ev: Evidence) {
+    const controls = ev.controls ?? [];
+    const lines = [`¿Eliminar la evidencia "${ev.fileName}"?`];
+    if (controls.length > 0 && !isUsable(ev)) {
+      lines.push(
+        `Tiene vínculos sin efecto por el antivirus${linkStateSuffix(ev)} con: ${controls.map((c) => c.code).join(', ')}.`,
+        'Se borra el archivo y esos vínculos.',
+      );
+    } else if (controls.length > 0) {
+      const usage = controls.length === 1 ? '1 control' : `${controls.length} controles`;
+      lines.push(
+        `Se usa en ${usage}: ${controls.map((c) => c.code).join(', ')}.`,
+        'Se borra el archivo y deja de respaldarlos. Para sacarlo de un solo control, use «Gestionar controles».',
+      );
+    } else {
+      lines.push('No está vinculada a ningún control. Se borra el archivo.');
+    }
+    return lines.join('\n\n');
+  }
+
   function confirmDeleteEvidence(ev: Evidence) {
-    if (confirm(`¿Eliminar la evidencia "${ev.fileName}"?`)) {
+    if (confirm(deleteWarning(ev))) {
       deleteEvidence(ev.id);
     }
   }

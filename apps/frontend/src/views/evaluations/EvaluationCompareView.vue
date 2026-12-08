@@ -251,7 +251,13 @@
                 <th scope="col" class="w-16 px-3 py-2 font-semibold">A</th>
                 <th scope="col" class="w-16 px-3 py-2 font-semibold">B</th>
                 <th scope="col" class="w-32 px-3 py-2 font-semibold">Cambio</th>
-                <th scope="col" class="w-32 px-3 py-2 font-semibold">Objetivo</th>
+                <th
+                  scope="col"
+                  class="w-32 px-3 py-2 font-semibold"
+                  title="Según el perfil de la evaluación B"
+                >
+                  Objetivo (B)
+                </th>
               </tr>
             </thead>
             <tbody v-for="g in groups" :key="g.functionId">

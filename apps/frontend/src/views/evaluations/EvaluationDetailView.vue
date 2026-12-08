@@ -343,6 +343,17 @@
 
           <template v-else>
             <MaturityRadarChart :items="radarItems" />
+            <p
+              v-if="evaluation?.communityProfileId"
+              class="text-xs text-slate-500 dark:text-slate-400"
+              data-testid="target-note"
+            >
+              Objetivo según el perfil: el nivel más alto alcanzable cumpliendo solo sus controles.
+              <template v-if="notRequiredCount > 0">
+                Subcategorías no exigidas: {{ notRequiredCount }}. Quedan fuera de las brechas y
+                suman 0 al promedio del objetivo del gráfico.
+              </template>
+            </p>
 
             <div
               v-for="group in paginatedGroups"
@@ -383,7 +394,7 @@
                       class="text-sm font-semibold maturity-text"
                       :style="getMaturityTextStyle(result.currentLevel)"
                     >
-                      {{ result.currentLevel }}/4 (Objetivo: {{ result.targetLevel }})
+                      {{ result.currentLevel }}/4 ({{ targetText(result) }})
                     </span>
                   </div>
                   <div class="w-full bg-slate-200 rounded-full h-2 dark:bg-slate-700">
@@ -395,7 +406,10 @@
                       }"
                     />
                   </div>
-                  <div v-if="result.gap > 0" class="mt-1 text-xs text-red-600 dark:text-red-400">
+                  <div
+                    v-if="(result.gap ?? 0) > 0"
+                    class="mt-1 text-xs text-red-600 dark:text-red-400"
+                  >
                     Brecha: {{ result.gap }} nivel(es)
                   </div>
                 </div>
@@ -445,6 +459,7 @@
   import { useRoute, useRouter } from 'vue-router';
   import { useEvaluationsStore } from '@/stores/evaluations';
   import { useAuthStore } from '@/stores/auth';
+  import { EVALUATION_CREATOR_ROLES } from '@/utils/permissions';
   import {
     auditService,
     catalogService,
@@ -467,6 +482,7 @@
   import BaseSelect from '@/components/common/BaseSelect.vue';
   import { useNotification } from '@/composables/useUtils';
   import { ALL_FUNCTIONS, functionOptions, filterByFunction } from '@/utils/resultFilters';
+  import { functionRadarItems, isRequired, targetText } from '@/utils/maturityTarget';
   import MaturityRadarChart from '@/components/charts/MaturityRadarChart.vue';
   import MaturitySummaryTables from '@/components/evaluations/MaturitySummaryTables.vue';
   import EvaluationLifecycleStepper from '@/components/evaluations/EvaluationLifecycleStepper.vue';
@@ -555,7 +571,7 @@
       !!evaluation.value &&
       evaluation.value.status === 'DRAFT' &&
       responses.value.length === 0 &&
-      authStore.hasAnyRole('PRISMA_ADMIN', 'ORG_RESPONSIBLE'),
+      authStore.hasAnyRole(...EVALUATION_CREATOR_ROLES),
   );
 
   async function openProfileModal() {
@@ -638,25 +654,8 @@
 
   // El radar necesita un punto por función: agrega los resultados por subcategoría
   // (nivel granular que calcula el backend) promediando nivel actual y objetivo.
-  const radarItems = computed(() => {
-    const byFunction = new Map<string, { name: string; current: number[]; target: number[] }>();
-    for (const r of results.value) {
-      const entry = byFunction.get(r.functionId) ?? {
-        name: r.functionName,
-        current: [],
-        target: [],
-      };
-      entry.current.push(r.currentLevel);
-      entry.target.push(r.targetLevel);
-      byFunction.set(r.functionId, entry);
-    }
-    const avg = (nums: number[]) => nums.reduce((a, b) => a + b, 0) / nums.length;
-    return Array.from(byFunction.values()).map((f) => ({
-      name: f.name,
-      current: Math.round(avg(f.current) * 10) / 10,
-      target: Math.round(avg(f.target) * 10) / 10,
-    }));
-  });
+  const radarItems = computed(() => functionRadarItems(results.value));
+  const notRequiredCount = computed(() => results.value.filter((r) => !isRequired(r)).length);
 
   // Resultados agrupados en secciones colapsables -- por función (jerarquía del catálogo) o por
   // nivel de madurez alcanzado, para poder enfocarse en un grupo sin scrollear las ~100
@@ -908,6 +907,7 @@
       evaluationId: evaluation.value!.id,
       hasRole: (...roles: PlanRole[]) => authStore.hasAnyRole(...roles),
       canDelete: canDelete.value,
+      auditConflict: evaluation.value!.auditConflict,
       showAuditorObservations: showAuditorObservations.value,
       evidenceCount: evidenceCount.value,
       observations: observationCounts.value,

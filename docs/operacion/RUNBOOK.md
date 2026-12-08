@@ -4,6 +4,113 @@
 > Cuando agregues uno nuevo: síntoma → causa raíz → cómo se resolvió, en ese orden — es lo que
 > alguien busca a las 2am, no una explicación teórica.
 
+## Despliegue de la alerta de límites del antivirus
+
+Sin la alerta, clamd contestaba `OK` aunque hubiera dejado de mirar parte del archivo, y PRISMA lo marcaba
+`CLEAN`. `docker-compose.yml` y `docker-stack.yml` activan `AlertExceedsMax` y suben `MaxFileSize` a `220M`
+(por encima de `MaxScanSize`, `210M`). No hay migración.
+
+- **`backend-core` primero, o junto con `clamav`; nunca `clamav` solo.** Un `backend-core` anterior toma
+  `Heuristics.Limits.Exceeded.*` como malware: rechaza la subida y, en el reanálisis, **borra el archivo**.
+  Antes de desplegar, confirmar que la imagen de `backend-core` incluye este cambio (en producción se
+  descarga la de `TAG`).
+- **Vuelta atrás:** si `backend-core` vuelve a la versión anterior (también por la vuelta atrás automática de
+  Swarm), volver atrás `clamav` en el momento (quitar `CLAMD_CONF_AlertExceedsMax` y recrearlo).
+- **Hay que recrear el contenedor `clamav`.** `docker compose up -d` y `make swarm-deploy` lo recrean al ver
+  el entorno cambiado; actualizar solo `backend-core` (o reiniciar `clamav` sin recrearlo) no alcanza. Si no
+  se recrea, la aplicación arranca igual y el problema sigue: `backend-core` lo avisa (ver
+  [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)), pero no bloquea las subidas.
+- Con un clamd externo, poner en su `clamd.conf` `AlertExceedsMax yes` y `MaxFileSize` mayor que `MaxScanSize`.
+
+Comprobarlo después de cada despliegue (en Swarm, reemplazar `prisma-clamav` por el contenedor del servicio):
+
+```bash
+# Tiene que mostrar AlertExceedsMax yes, MaxScanSize 210M y MaxFileSize 220M
+docker exec prisma-clamav grep -E '^(AlertExceedsMax|MaxScanSize|MaxFileSize) ' /etc/clamav/clamd.conf
+# Prueba de punta a punta: 250 MB de ceros comprimidos. Tiene que responder
+# «stream: Heuristics.Limits.Exceeded.MaxScanSize FOUND». Si responde OK, la configuración no está aplicada.
+docker exec prisma-clamav sh -c 'dd if=/dev/zero bs=1M count=250 2>/dev/null | gzip | clamdscan --no-summary -'
+```
+
+### Evidencias ya marcadas como limpias
+
+El despliegue **no cambia datos**: las evidencias `CLEAN` no se vuelven a analizar, y alguna pudo quedar
+limpia sin haberse revisado entera (las anteriores al antivirus, además, nunca se analizaron). La base no
+guarda si un archivo superó un límite; los candidatos son los formatos que se descomprimen:
+
+```sql
+SELECT id, evaluation_id, file_name, file_type, file_size, uploaded_at, storage_key
+FROM prisma.evidence
+WHERE scan_status = 'CLEAN'
+  AND file_type IN ('application/zip', 'application/pdf',
+                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+ORDER BY uploaded_at;
+```
+
+Cada candidato se revisa sin tocar la base, con la configuración nueva ya aplicada: bajar el archivo (desde
+Evidencias o desde el almacenamiento, por `storage_key`) y pasarlo por clamd:
+
+```bash
+docker exec -i prisma-clamav clamdscan --no-summary - < archivo
+```
+
+`OK`: nada que hacer. `Heuristics.Limits.Exceeded.*`: no se revisó entero; acordar con la organización
+reemplazarlo por uno más chico. Cualquier otro `FOUND`: tratarlo como incidente. No cambiar `scan_status` a
+mano.
+
+## Despliegue de la alerta de contenido cifrado del antivirus
+
+Sin la alerta, clamd contestaba `OK` ante un ZIP, 7z o PDF cifrado que no podía abrir, y PRISMA lo marcaba
+`CLEAN`. `docker-compose.yml` y `docker-stack.yml` activan `AlertEncrypted`, y `backend-core` revisa además lo
+que clamd no abre ni avisa (LZMA y otros métodos, Office con contraseña dentro de un ZIP). No hay migración.
+
+- **El mismo orden que con la alerta de límites:** `backend-core` primero o junto con `clamav`; nunca `clamav`
+  solo. Un `backend-core` anterior (incluido el que ya conoce la alerta de límites) toma
+  `Heuristics.Encrypted.*` como malware: rechaza la subida y, en el reanálisis, **borra el archivo**.
+- **Vuelta atrás:** si `backend-core` vuelve atrás, quitar `CLAMD_CONF_AlertEncrypted` y recrear `clamav` en el
+  momento.
+- **Hay que recrear `clamav`.** Si no se recrea, los PDF, 7z y RAR cifrados siguen figurando como limpios;
+  `backend-core` lo detecta y avisa
+  ([«ClamAV sin la alerta de contenido cifrado»](#clamav-sin-la-alerta-de-contenido-cifrado)), sin bloquear las
+  subidas.
+- Con un clamd externo, agregar `AlertEncrypted yes` a su `clamd.conf`.
+- Un PDF protegido que antes entraba limpio ahora queda en cuarentena: avisar a los usuarios.
+
+Comprobarlo después de cada despliegue (en Swarm, reemplazar `prisma-clamav` por el contenedor del servicio):
+
+```bash
+docker exec prisma-clamav grep -E '^AlertEncrypted' /etc/clamav/clamd.conf
+# ZIP inofensivo marcado como cifrado. Tiene que responder «stream: Heuristics.Encrypted.Zip FOUND».
+docker exec prisma-clamav sh -c 'echo UEsDBBQAAQAAALRchV1DHnFGBgAAAAYAAAAFAAAAYS50eHRwcnVlYmFQSwECFAAUAAEAAAC0XIVdQx5xRgYAAAAGAAAABQAAAAAAAAAAAAAAgAEAAAAAYS50eHRQSwUGAAAAAAEAAQAzAAAAKQAAAAAA | base64 -d | clamdscan --no-summary -'
+```
+
+**Evidencias ya marcadas como limpias:** el despliegue no las vuelve a analizar. Los candidatos son los de la
+consulta de la sección anterior y se revisan igual, con `clamdscan` y la configuración nueva. `clamdscan` no
+avisa por los métodos de compresión que no abre ni por un Office con contraseña dentro de un ZIP: en los `.zip`,
+mirar además el listado (`7z l -slt archivo`: `Method` distinto de `Store`, `Deflate`, `Deflate64` o `BZip2`,
+y los comprimidos o documentos que lleve adentro). No cambiar `scan_status` a mano ni poner en cuarentena en
+bloque.
+
+## Despliegue de «una evidencia en varios controles» (migración V50)
+
+- `backend-core` y `backend-ai` se despliegan **juntos**: cambió el contrato de `/api/v1/evidence/citations`
+  (ahora exige `evidence_ids`). Con versiones cruzadas las citas fallan.
+- Los vínculos que `V50` copia sobre archivos en cuarentena o rechazados se conservan sin efecto hasta que
+  el antivirus libere el archivo.
+- **No hay que reindexar.** La migración convierte cada `evidence.control_id` en una fila de
+  `prisma.evidence_controls` y el índice de Chroma no guarda vínculos.
+- La migración **elimina** `evidence.control_id`: para volver a la versión anterior hay que restaurar el
+  respaldo previo de la base. Hacer el respaldo antes de desplegar.
+- Flyway no aplica versiones fuera de orden: `V48` y `V49` tienen que estar integradas antes de aplicar `V50`
+  sobre una base que se vaya a conservar.
+
+```sql
+-- Antes de desplegar: cuántos vínculos tienen que quedar
+SELECT count(*) FROM prisma.evidence WHERE control_id IS NOT NULL;
+-- Después
+SELECT count(*) FROM prisma.evidence_controls;
+```
+
 ## Incidentes reales, con causa raíz
 
 ### El login funciona pero todas las llamadas a la API dan 401 (dashboard cargando infinito)
@@ -180,7 +287,8 @@ Si persiste, reiniciar Docker Desktop antes de reintentar.
 
 **Causa raíz — dos posibles, en orden de probabilidad:**
 1. **Es esperado, no un bug:** todo usuario creado desde la app recibe una contraseña marcada como
-   **temporal** en Keycloak (igual que el usuario semilla `admin@prisma.local`) — Keycloak exige
+   **temporal** en Keycloak (el usuario semilla `admin@prisma.local` de un realm recién importado
+   queda igual, con el cambio de contraseña pendiente) — Keycloak exige
    cambiarla en el primer login real por la UI (la SPA maneja esa pantalla). Si estás probando por
    API directo (ROPC/`grant_type=password`), ese flujo no puede completar el cambio de contraseña
    obligatorio y por eso falla. Para pruebas de API, resetear la contraseña como no-temporal vía la
@@ -205,8 +313,9 @@ Si persiste, reiniciar Docker Desktop antes de reintentar.
 del id de quien hizo el borrado.
 
 **Causa raíz — no es un bug de la bitácora, es la firma de un self-delete:** `AuditLogService`
-resuelve "quién hizo esto" buscando al usuario actual por email **después** de que la operación ya
-corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
+resuelve "quién hizo esto" buscando la ficha de la sesión
+([por su cuenta de Keycloak](#vínculo-entre-fichas-y-cuentas-de-keycloak)) **después** de que la
+operación ya corrió, dentro de la misma transacción (ver [`Arquitectura.md`](../arquitectura/Arquitectura.md)). Si la operación
 fue un usuario borrándose **a sí mismo**, esa búsqueda ya no encuentra la fila (se acaba de borrar,
 en la misma transacción) y el actor queda en blanco. Este patrón fue exactamente cómo se detectó
 en la práctica el bug real de "un usuario podía borrarse a sí mismo o borrar al administrador
@@ -372,6 +481,233 @@ que no está sujeto a esta política.
 
 **Para apagar la MFA por rol** (p. ej. un ambiente de demo): `make mfa-disable`.
 
+### ClamAV sin la alerta de límites
+
+**Síntoma:** alerta `AntivirusLimitsAlertMissing` o `AntivirusLimitsAlertUnchecked`, o en
+`docker logs prisma-backend-core` un mensaje que empieza con `Antivirus:`.
+
+`backend-core` comprueba por comportamiento que clamd avise cuando no revisa algo entero, porque el
+protocolo de clamd no permite leer su configuración. Le manda un correo de prueba inofensivo (unos 10 kB,
+generado en memoria) con un encabezado MIME de 1.000 argumentos: el motor procesa 256 y ese tope no es
+configurable. Con `AlertExceedsMax yes` contesta `Heuristics.Limits.Exceeded.EmailMIMEArguments` (u otro
+límite); sin la alerta, `OK`.
+
+- **Cuándo:** a los 30 s de arrancar y después, mientras la alerta está activa, cada 5 minutos o en cuanto
+  clamd deja de contestar el `PING` (se revisa cada minuto; un reinicio más corto se detecta en la
+  comprobación de los 5 minutos). Si falta o no se pudo comprobar, cada minuto. No demora ni impide el
+  arranque y no bloquea subidas.
+- **Métrica:** `prisma_evidence_antivirus_limits_alert{state}`, con `active`, `missing` y `unknown`; vale 1
+  la del estado actual de cada réplica. Antes de la primera comprobación vale `unknown`.
+- **En el log de clamd** cada comprobación con la alerta activa deja una línea
+  `instream(...): Heuristics.Limits.Exceeded.EmailMIMEArguments FOUND` (unas 290 por día y por réplica de
+  `backend-core`). **No es una detección** ni un archivo de un usuario.
+- **Qué prueba y qué no:** prueba que el clamd que contesta tiene `AlertExceedsMax` activo y analiza
+  correo. **No** prueba los valores de los límites ni que `MaxFileSize` esté por encima de `MaxScanSize`: esos
+  valores se siguen comprobando en cada despliegue (ver
+  [«Despliegue de la alerta de límites del antivirus»](#despliegue-de-la-alerta-de-límites-del-antivirus)). El
+  contenido cifrado tiene su propia comprobación (sección siguiente).
+
+| Estado | Mensaje en el log | Qué hacer |
+|---|---|---|
+| `missing` | `clamd dio por limpia una muestra que supera sus límites` | **recrear** `clamav` con la configuración vigente (`docker compose up -d clamav`; en Swarm, `make swarm-deploy`). Con un clamd externo, `AlertExceedsMax yes` en su `clamd.conf` y no desactivar `ScanMail`. Lo subido mientras faltaba la alerta se revisa como en [«Evidencias ya marcadas como limpias»](#evidencias-ya-marcadas-como-limpias), acotando por `uploaded_at` |
+| `unknown` | `no se pudo comprobar la alerta de límites de clamd: …` | clamd caído, arrancando, sin firmas o muy ocupado: revisar el contenedor `clamav`. No indica que la alerta esté ni que falte. Si el mensaje dice `firma inesperada para la muestra`, clamd contestó algo que no es una alerta de límites |
+
+Al actualizar la versión de ClamAV, confirmar que el estado vuelve a `active`: si el motor dejara de emitir
+esa alerta, se informaría `missing`. Prueba contra un clamd real:
+`CLAMAV_HOST=<host> mvn test -Dtest='ClamAvClientRealTest#theLimitsAlert*'` (con
+`CLAMAV_LIMITS_ALERT=missing` si ese clamd no tiene la alerta).
+
+### ClamAV sin la alerta de contenido cifrado
+
+**Síntoma:** alerta `AntivirusEncryptedAlertMissing` o `AntivirusEncryptedAlertUnchecked`, o en
+`docker logs prisma-backend-core` un mensaje que empieza con `Antivirus:` y habla de contenido cifrado.
+
+Es la misma comprobación que la de límites, aparte y con su propia muestra: un ZIP inofensivo (menos de 1 kB,
+generado en memoria) cuya única entrada de texto está marcada como cifrada. Con `AlertEncrypted yes` clamd
+contesta `Heuristics.Encrypted.Zip`; sin la alerta, `OK`. Corre con la misma frecuencia y tampoco bloquea
+subidas.
+
+- **Métrica:** `prisma_evidence_antivirus_encrypted_alert{state}`, con `active`, `missing` y `unknown`.
+- **En el log de clamd** cada comprobación con la alerta activa deja una línea
+  `instream(...): Heuristics.Encrypted.Zip FOUND` (otras 290 por día y por réplica). **No es una detección** ni
+  un archivo de un usuario.
+- **Qué prueba y qué no:** prueba que el clamd que contesta tiene `AlertEncrypted` activo y abre archivos
+  comprimidos, con un ZIP. **No** prueba los otros formatos (PDF, 7z, RAR).
+
+| Estado | Mensaje en el log | Qué hacer |
+|---|---|---|
+| `missing` | `clamd dio por limpia una muestra con contenido cifrado` | **recrear** `clamav` con la configuración vigente, como en la sección anterior. Con un clamd externo, `AlertEncrypted yes` en su `clamd.conf` y no desactivar `ScanArchive`. Lo subido mientras faltaba la alerta se revisa como en [«Despliegue de la alerta de contenido cifrado»](#despliegue-de-la-alerta-de-contenido-cifrado-del-antivirus), acotando por `uploaded_at` |
+| `unknown` | `no se pudo comprobar la alerta de contenido cifrado de clamd: …` | igual que con la de límites |
+
+Prueba contra un clamd real: `CLAMAV_HOST=<host> mvn test -Dtest='ClamAvClientRealTest#theEncryptedAlert*'`
+(con `CLAMAV_ENCRYPTED_ALERT=missing` si ese clamd no tiene la alerta).
+
+### Evidencias que siguen en cuarentena
+
+**Síntoma:** la pantalla Evidencias avisa que un archivo lleva más de una hora sin analizarse, o
+`prisma_evidence_quarantine_oldest_age_seconds` crece.
+
+1. `docker logs prisma-backend-core` y buscar `cuarentena`. El historial de intentos está en memoria:
+   reiniciar `backend-core` reintenta todo de inmediato.
+2. Según el mensaje:
+
+| Mensaje | Causa | Qué hacer |
+|---|---|---|
+| `ClamAV no responde` | clamd caído, arrancando o sin firmas | revisar el contenedor `clamav`; al volver se reanaliza solo |
+| `ClamAV no pudo analizar la evidencia …: Read timed out` | el análisis tarda más que `CLAMAV_TIMEOUT` (60 s) | subir `CLAMAV_TIMEOUT` (pocos minutos como máximo) y recrear `backend-core`; por encima de unos 90 s la subida se corta antes que el antivirus si no se suben también los plazos de [«Tiempos de una subida»](../arquitectura/Arquitectura.md#6c-tiempos-de-una-subida) |
+| `ClamAV no pudo analizar la evidencia …` con `size limit exceeded`, o `Broken pipe` / `Connection reset` | el archivo supera `CLAMD_CONF_StreamMaxLength` (105M) | subir ese límite (y `EVIDENCE_MAX_SIZE` si corresponde), o eliminar la evidencia y subir un archivo más chico |
+| `ClamAV no puede analizar entera la evidencia …: Heuristics.Limits.Exceeded.<límite>` | el archivo, descomprimido, supera un límite de clamd; no es una detección | lo normal: eliminar la evidencia y subir uno más chico o dividido. Si el archivo es legítimo y hay que admitirlo, subir ese límite (`CLAMD_CONF_<límite>`, con `MaxFileSize` siempre por encima de `MaxScanSize`) y recrear `clamav`; luego reiniciar `backend-core`, porque si no el próximo intento puede demorar hasta 1 día. `MaxScanTime` puede deberse a carga del servidor y se reintenta solo |
+| `ClamAV no puede analizar entera la evidencia …: Heuristics.Encrypted.<formato>` o `PRISMA.Encrypted.*` | contenido cifrado o protegido; no es una detección | eliminar la evidencia y subir una copia sin contraseña ni protección. No se libera sola |
+| `ClamAV no puede analizar entera la evidencia …: PRISMA.Unreadable.*` o `PRISMA.Limits.*` | un ZIP anidado dañado, un método de compresión no admitido (LZMA y otros), un ZIP en formato ZIP64 (`PRISMA.Unreadable.Zip64`: clamd no abre esas entradas), o demasiados niveles o entradas | eliminar la evidencia, volver a comprimir con Deflate (el método estándar), sin ZIP64, y subirla |
+| `… no se puede reanalizar: No existe el objeto …` | el archivo falta en el almacenamiento | restaurarlo desde el respaldo; si no se puede, eliminar la evidencia y volver a subirla |
+
+Listado (solo lectura):
+
+```sql
+SELECT id, evaluation_id, file_name, file_size, storage_key, uploaded_at
+FROM prisma.evidence WHERE scan_status = 'QUARANTINED' ORDER BY uploaded_at;
+```
+
+Las no analizables (límites, cifrado o comprimido que no se abre) se reconocen por `index_error` (`En cuarentena: el antivirus no puede analizar el
+archivo entero …`) y las cuenta `prisma_evidence_quarantine_not_analyzable`. Siguen contando en
+`prisma_evidence_quarantine_oldest_age_seconds` hasta que se eliminen.
+
+No cambiar `scan_status` a mano: una evidencia sale de la cuarentena solo con un análisis completo.
+
+## Cuentas con responsable de organización y auditor (conflicto de interés)
+
+La combinación `ORG_RESPONSIBLE` + `AUDITOR` ya no se puede asignar, pero las cuentas que la tenían
+no se modifican solas: no pueden auditar las organizaciones de las que son responsables. Para
+listarlas (consulta de **solo lectura**):
+
+```sql
+SELECT u.id,
+       u.email,
+       u.first_name,
+       u.last_name,
+       u.enabled,
+       EXISTS (SELECT 1 FROM prisma.user_roles a
+                WHERE a.user_id = u.id AND a.role = 'PRISMA_ADMIN') AS es_administrador,
+       string_agg(o.name, ', ' ORDER BY o.name) AS organizaciones
+  FROM prisma.users u
+  JOIN prisma.user_roles resp ON resp.user_id = u.id AND resp.role = 'ORG_RESPONSIBLE'
+  JOIN prisma.user_roles aud ON aud.user_id = u.id AND aud.role = 'AUDITOR'
+  LEFT JOIN prisma.user_organizations uo ON uo.user_id = u.id
+  LEFT JOIN prisma.organizations o ON o.id = uo.organization_id
+ GROUP BY u.id
+ ORDER BY u.email;
+```
+
+Se puede correr dentro del contenedor, con las variables que ya tiene definidas:
+`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`.
+
+**Para regularizar una cuenta,** un `PRISMA_ADMIN` le quita uno de los dos roles desde
+**Usuarios**; después no se puede volver a sumar. Sus otros datos se pueden editar sin tocar los
+roles. El control es de la aplicación: no asignar la combinación desde la consola de Keycloak.
+
+## Vínculo entre fichas y cuentas de Keycloak
+
+La ficha de quien usa la aplicación es la vinculada a su cuenta de Keycloak (`keycloak_id`). El
+correo solo vale para una ficha sin vincular, habilitada y con el correo verificado en Keycloak (ver
+[`SECURITY.md`](../SECURITY.md#identidad-de-la-sesión-a-quién-corresponde-un-token)).
+
+**Al actualizar un entorno existente:** desplegar `backend-core` y correr `make auth-policy` (sin ese
+paso las personas siguen pudiendo cambiar su correo en Keycloak). Antes del despliegue,
+[comparar los roles](#roles-de-keycloak-y-roles-guardados-en-prisma). Conviene hacer estas revisiones,
+todas de solo lectura, antes del despliegue.
+
+**En la base** (`docker exec -it prisma-postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`):
+
+```sql
+-- 1. Una cuenta de Keycloak vinculada a más de una ficha: no va a resolver ninguna.
+SELECT keycloak_id, string_agg(email, ', ') AS fichas
+  FROM prisma.users WHERE keycloak_id IS NOT NULL
+ GROUP BY keycloak_id HAVING count(*) > 1;
+
+-- 2. Fichas sin vincular: se van a vincular en el próximo ingreso con el correo verificado.
+SELECT email, enabled, created_at FROM prisma.users WHERE keycloak_id IS NULL ORDER BY email;
+
+-- 3. Vínculos actuales, para comparar con la lista de cuentas de Keycloak.
+SELECT keycloak_id, email, enabled FROM prisma.users WHERE keycloak_id IS NOT NULL ORDER BY email;
+
+-- 4. Vínculos que se crearon al ingresar (lo esperable es la semilla y altas antiguas).
+SELECT created_at, resource, ip_address FROM audit.audit_logs
+ WHERE action = 'LINK_KEYCLOAK_ACCOUNT' ORDER BY created_at;
+```
+
+**En Keycloak:**
+
+```bash
+KC="docker exec -it prisma-keycloak /opt/keycloak/bin/kcadm.sh"
+# Pide la contraseña del administrador de Keycloak.
+$KC config credentials --server http://localhost:8080/auth --realm master --user <administrador>
+# Cuentas del realm: id, usuario, correo, verificado, habilitado.
+$KC get users -r prisma -q max=1000 --fields id,username,email,emailVerified,enabled --format csv --noquotes
+# Cambios de perfil hechos por las propias personas (Keycloak guarda los eventos 30 días): mirar los
+# que traigan previous_email / updated_email.
+$KC get events -r prisma -q type=UPDATE_PROFILE -q max=1000
+$KC get events -r prisma -q type=UPDATE_EMAIL -q max=1000
+```
+
+**Qué corregir:**
+
+| Caso | Qué pasa | Cómo se regulariza |
+|---|---|---|
+| El `keycloak_id` de una ficha no es el `id` de la cuenta que usa esa persona (p. ej. se recreó la base de Keycloak y no la de PRISMA, o la cuenta se rehízo en la consola) | No puede usar la aplicación | Confirmar de quién es la cuenta y poner `keycloak_id = NULL` en esa ficha: se vincula en el próximo ingreso |
+| Ficha sin vincular cuya cuenta tiene el correo sin verificar | No puede usar la aplicación | Confirmar de quién es la cuenta y marcar «Email verified» en la consola de Keycloak |
+| Una cuenta vinculada a varias fichas | No resuelve ninguna | Dejar el `keycloak_id` solo en la ficha de su dueño y `NULL` en las demás; revisar qué se hizo con ellas en la bitácora |
+| El correo o el usuario de la cuenta no coinciden con los de su ficha | La persona entra a su ficha, pero con otro correo | Averiguar quién lo cambió; guardar la ficha desde **Usuarios** vuelve a copiar a Keycloak el correo de PRISMA |
+
+El `UPDATE` de `keycloak_id` es manual y solo con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET keycloak_id = NULL WHERE email = '<correo de la ficha>';
+```
+
+## Roles de Keycloak y roles guardados en PRISMA
+
+`backend-core` concede solo los roles que están a la vez en el token y en `prisma.user_roles`, y no
+deja usar la API a una cuenta sin ficha o con la ficha deshabilitada (ver
+[`SECURITY.md`](../SECURITY.md#permisos-de-la-sesión-roles-y-estado-de-la-cuenta)). Los roles se
+administran desde **Usuarios**: asignarlos solo en la consola de Keycloak no concede nada.
+
+**Antes de actualizar un entorno existente,** con Keycloak y PostgreSQL levantados:
+
+```bash
+make role-differences
+```
+
+Es de solo lectura: compara los roles efectivos de cada cuenta del realm (directos, compuestos y de
+grupos) con las fichas, y no lee `.env` (usa las variables de administrador del contenedor de
+Keycloak; si esa contraseña se cambió después de instalar, exportar `PRISMA_KC_USER` y
+`PRISMA_KC_PASSWORD`). Sale con `0` si nadie pierde permisos, `1` si hay casos y `2` si no se pudo
+comprobar. Revisar también la cuenta semilla: tiene que quedar sin diferencias.
+
+| Aviso | Cómo se regulariza (con la identidad y el rol confirmados) |
+|---|---|
+| Rol en Keycloak y no en la ficha | Si corresponde, un `PRISMA_ADMIN` lo asigna desde **Usuarios** (guarda en la ficha y sincroniza Keycloak). Si no, quitarlo en Keycloak |
+| Sin ficha que le corresponda | Dar de alta la ficha desde **Usuarios**, o revisar el [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) si la ficha existe |
+| Ficha deshabilitada con la cuenta habilitada | Habilitar la ficha desde **Usuarios** si la persona debe entrar; si no, deshabilitar la cuenta en Keycloak |
+| Cuenta vinculada a varias fichas | Ver [vínculo](#vínculo-entre-fichas-y-cuentas-de-keycloak) |
+
+Guardar un usuario desde **Usuarios** reemplaza sus roles de Keycloak por los de la ficha.
+
+**Si ningún administrador puede entrar** (la ficha semilla perdió el rol o quedó deshabilitada), se
+corrige en la base, con la identidad confirmada:
+
+```sql
+UPDATE prisma.users SET enabled = true WHERE id = 'b0000000-0000-0000-0000-000000000001';
+INSERT INTO prisma.user_roles (user_id, role)
+VALUES ('b0000000-0000-0000-0000-000000000001', 'PRISMA_ADMIN') ON CONFLICT DO NOTHING;
+```
+
+La cuenta de Keycloak también tiene que estar habilitada y tener `PRISMA_ADMIN`.
+
+**Síntomas en la aplicación:** `401` con `ACCOUNT_DISABLED` = la ficha está deshabilitada (la
+interfaz cierra la sesión). `403` con «Tu cuenta de acceso no corresponde a ningún usuario de
+PRISMA» = no hay ficha para esa cuenta. `403` en una sola acción = el rol no está en la ficha o el
+token es anterior a que se lo dieran (volver a ingresar).
+
 ## Bloqueo de cuenta por intentos fallidos (RF-AUTH-08)
 
 Keycloak bloquea la cuenta tras **10 intentos fallidos consecutivos en 15 minutos** y la mantiene
@@ -415,6 +751,30 @@ NGINX rechaza no llega a Keycloak y no cuenta para el bloqueo. Dos fallos con me
 diferencia activan además la espera de acceso rápido (60 s): al probar, dejá más de 1 segundo entre
 intentos. Para llegar a 10 fallos sin tocar nada de NGINX también se puede probar contra Keycloak
 directo (puerto 8180).
+
+## Política de contraseñas (RF-AUTH-02)
+
+Reglas y alcance: [`SECURITY.md`](../SECURITY.md#política-de-contraseñas-rf-auth-02). Se aplica con
+`make auth-policy` (reemplaza la política de contraseñas completa del realm e imprime la anterior) y
+se verifica con `make auth-policy-status`. En Swarm u otro nombre de contenedor:
+`KEYCLOAK_CONTAINER=<nombre> scripts/keycloak/apply-auth-policy.sh`.
+
+- **Nadie queda obligado a cambiar la contraseña** al aplicarla.
+- En un realm **recién importado**, la cuenta semilla sí tiene que cambiarla en el primer ingreso
+  (acción `UPDATE_PASSWORD` en `realm-prisma.json`). La inicial es la de
+  `KEYCLOAK_SEED_ADMIN_PASSWORD` del `.env`, propia de cada instalación (ver
+  [`SECURITY.md`](../SECURITY.md#clave-inicial-de-la-cuenta-semilla)).
+- **Keycloak no arranca en una instalación nueva** con `invalidPasswordMin...Message` mientras
+  importa el realm: falta `KEYCLOAK_SEED_ADMIN_PASSWORD` o no cumple la política. Correr
+  `bash scripts/ensure-seed-password.sh` (si hay un valor que no cumple, vaciarlo antes) y volver a
+  levantar; el import fallido no deja el realm a medias.
+- **Se perdió la contraseña de `admin@prisma.local`:** restablecerla en la consola de Keycloak
+  (realm `prisma` → Users → Credentials, con el usuario de `KEYCLOAK_ADMIN`). Cambiar la variable
+  del `.env` no la modifica.
+- «La contraseña no puede repetir ninguna de las últimas 5» al restablecerle la clave a alguien: se
+  eligió una que ya usó (la vigente incluida). Generar otra.
+- Un alta con contraseña temporal no se puede volver «permanente» fijando la misma contraseña: la
+  temporal ya cuenta en el historial.
 
 ## Rate limiting de login (RNF-07)
 
@@ -529,6 +889,48 @@ envío. Si corre en modo `start` (producción, cache de temas activado), hay que
 contenedor de Keycloak (`docker compose restart keycloak`) después de cambiar cualquier archivo
 de `infra/keycloak/themes/`.
 
+## Publicar una versión de los términos de uso y privacidad
+
+El texto vigente es `apps/backend-core/src/main/resources/agreement/agreement.md`. Empieza con un
+encabezado:
+
+```
+---
+version: "1.0"
+status: aprobado
+---
+```
+
+1. Reemplazar el texto y cambiar `version` (hasta 20 caracteres: letras, números, punto y guion). Si el
+   cuerpo repite la versión en una línea «**Versión:**», tiene que coincidir.
+2. `status` es `preliminar` o `aprobado`. Mientras sea `preliminar` la pantalla muestra «Texto preliminar,
+   en validación».
+3. Revisar con `bash scripts/check-agreement.sh`: avisa si el estado no es `aprobado` o si quedan campos
+   `[POR COMPLETAR]`. Los despliegues de producción muestran el mismo aviso, sin interrumpirse.
+4. Antes de publicar, confirmar que lo que afirma el texto coincide con la instalación (proveedores,
+   grabación de sesiones, plazos de conservación, anonimización).
+5. Construir y desplegar `backend-core`: el archivo va dentro de la imagen. Un encabezado mal formado
+   impide que arranque.
+
+Al cambiar `version`, **todas las cuentas tienen que aceptar de nuevo**, incluso quienes tienen una sesión
+abierta (la web les muestra la pantalla en su siguiente petición). Cambiar el texto sin cambiar la versión
+no pide aceptar otra vez. Con varias réplicas, durante la actualización conviven las dos versiones: hacerlo
+en un momento de poco uso. Después de una versión nueva, volver a ejecutar `make perf-setup` antes de las
+pruebas de performance.
+
+Quién aceptó qué versión:
+
+```sql
+SELECT u.email, a.version, a.accepted_at
+FROM prisma.agreement_acceptances a LEFT JOIN prisma.users u ON u.id = a.user_id
+ORDER BY a.accepted_at DESC;
+```
+
+El enlace a los términos de la pantalla de ingreso es parte del tema de Keycloak: con Keycloak en modo
+`start` (producción) hay que reiniciarlo para que tome el cambio del tema
+(`docker compose restart keycloak`). El enlace apunta a `/terminos` en el mismo origen, así que funciona
+detrás de NGINX; con Keycloak accedido directo en otro puerto (desarrollo con Vite) no encuentra la página.
+
 ## Rotación de secretos (JWT/DB)
 
 1. Actualizar el valor en Keycloak y en `.env` — **excepción:** `KEYCLOAK_ADMIN_CLIENT_SECRET` no
@@ -591,7 +993,11 @@ Las alertas activas se ven en Grafana → carpeta PRISMA → **«PRISMA · Estad
 CPU, memoria, disco, conexiones de PostgreSQL, heap de la JVM y Redis, errores 5xx y latencia de la
 API, y seguridad: DoS (`DosRateLimit*`, `RequestFloodSpike`, `TcpConnectionsFlood`,
 `SynFloodSuspected`) y fuerza bruta (`LoginFailuresHigh`, `BruteForceInProgress`,
-`LoginRateLimitHit`, `ApiUnauthorizedSpike`). Los umbrales están en cada regla.
+`LoginRateLimitHit`, `ApiUnauthorizedSpike`). Del antivirus: `AntivirusLimitsAlertMissing` y
+`AntivirusLimitsAlertUnchecked` (ver [«ClamAV sin la alerta de límites»](#clamav-sin-la-alerta-de-límites)),
+`AntivirusEncryptedAlertMissing` y `AntivirusEncryptedAlertUnchecked` (ver
+[«ClamAV sin la alerta de contenido cifrado»](#clamav-sin-la-alerta-de-contenido-cifrado)).
+Los umbrales están en cada regla.
 
 **Correo:** por defecto las alertas llegan a Mailpit (buzón de pruebas, <http://localhost:8025>).
 Para producción se definen en `.env` `ALERT_EMAIL_TO`, `ALERT_SMTP_FROM`, `ALERT_SMTP_SMARTHOST`,

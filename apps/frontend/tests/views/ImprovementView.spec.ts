@@ -1856,3 +1856,34 @@ describe('ImprovementView — comparativa con la línea base (RF-PLN-07)', () =>
     expect(improvementService.getBaseline).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('ImprovementView: acciones por rol', () => {
+  const asRole = (role: string) =>
+    auth.hasAnyRole.mockImplementation((...roles: string[]) => roles.includes(role));
+
+  it.each([
+    ['PRISMA_ADMIN', true, true],
+    ['ORG_RESPONSIBLE', true, true],
+    ['AUDITOR', false, true],
+    ['INTERNAL_EVALUATOR', false, false],
+    ['VIEWER', false, false],
+  ])('%s: crear acciones %s, exportar %s', async (role, creates, exports) => {
+    asRole(role);
+    const wrapper = await mountView();
+
+    expect(buttonWithText('Nueva Acción') !== undefined).toBe(creates);
+    expect(wrapper.find('[data-test="export-button"]').exists()).toBe(exports);
+    expect(wrapper.findComponent({ name: 'MaturityGapSection' }).props('canCreate')).toBe(creates);
+  });
+
+  it('en una evaluación aprobada, crear queda deshabilitado y explica por qué', async () => {
+    asRole('ORG_RESPONSIBLE');
+    evaluationsService.getById.mockResolvedValue({ data: { status: 'APPROVED' } });
+    const wrapper = await mountView();
+
+    expect(buttonWithText('Nueva Acción')!.getAttribute('title')).toContain('Aprobada');
+    expect(
+      wrapper.findComponent({ name: 'MaturityGapSection' }).props('createBlockedReason'),
+    ).toContain('Aprobada');
+  });
+});

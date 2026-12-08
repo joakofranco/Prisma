@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 # =====================================================================
-# Política de autenticación del realm "prisma": recuperación de contraseña y bloqueo de cuenta
+# Política de autenticación del realm "prisma": contraseñas, recuperación, bloqueo de cuenta y
+# correo y usuario de cada cuenta
 # ---------------------------------------------------------------------
+# RF-AUTH-02 — Política de contraseñas: 12 caracteres como mínimo, con mayúscula, minúscula, número
+#   y símbolo; distinta del usuario y del email; sin repetir las últimas 5 (incluida la actual); sin
+#   vencimiento periódico. Reemplaza la política de contraseñas completa del realm. Solo se exige a
+#   las contraseñas NUEVAS: las existentes siguen sirviendo hasta el próximo cambio y nadie queda
+#   obligado a cambiarla. El historial se empieza a guardar desde que la política está aplicada.
+#   Los mismos valores están en backend-core (PasswordPolicy.java) y en el frontend
+#   (utils/password.ts): no son configurables por variable para que no se desalineen.
+#   realm-prisma.json trae la misma política para los entornos nuevos; ahí la cuenta semilla se
+#   importa con la clave inicial propia de la instalación (KEYCLOAK_SEED_ADMIN_PASSWORD, ver
+#   scripts/ensure-seed-password.sh) y obligada a cambiarla en el primer ingreso.
+#
 # RF-AUTH-05 (PRI-230) — Vigencia del enlace de "¿Olvidaste tu contraseña?": 30 minutos.
 #   Por defecto Keycloak lo deja en 5 minutos. Se fijan los dos ajustes que pueden aplicar:
 #   el general de acciones iniciadas por el usuario (actionTokenGeneratedByUserLifespan) y el
@@ -17,6 +29,13 @@
 #   NO se tocan minimumQuickLoginWaitSeconds / quickLoginCheckMilliSeconds (acceso rápido): dos
 #   fallos con menos de 1 s de diferencia bloquean 60 s antes de llegar a los 10 intentos. Se dejó
 #   así a propósito; --status los muestra para tenerlos presentes.
+#
+# Correo y nombre de usuario: solo los cambia un administrador (desde PRISMA o la consola de
+#   administración de Keycloak). La persona los ve pero no los edita desde la consola de cuenta ni
+#   desde «actualizar perfil»: se quita "user" de los permisos de edición de username y email en el
+#   perfil de usuario del realm, sin tocar el resto del perfil. editUsernameAllowed queda en true:
+#   con false Keycloak rechaza también el cambio de correo que hace backend-core a pedido de un
+#   administrador.
 #
 # Ojo con el límite de Nginx (RNF-07): infra/nginx/conf.d/prisma-locations.inc deja pasar 5 POST de
 # login por minuto por IP (burst=2). Los intentos que Nginx rechaza no llegan a Keycloak y no
@@ -51,6 +70,7 @@ LOCKOUT_FAILURES="${LOCKOUT_FAILURES:-10}"
 LOCKOUT_WINDOW="${LOCKOUT_WINDOW_SECONDS:-900}"
 LOCKOUT_DURATION="${LOCKOUT_DURATION_SECONDS:-900}"
 RESET_ATTR="actionTokenGeneratedByUserLifespan.reset-credentials"
+PASSWORD_POLICY="length(12) and upperCase(1) and lowerCase(1) and digits(1) and specialChars(1) and notUsername(undefined) and notEmail(undefined) and passwordHistory(5)"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 if [ -f "$ROOT_DIR/.env" ]; then
@@ -87,6 +107,42 @@ json_value() {  # json clave
   printf '%s\n' "$1" | grep -F "\"$2\"" | head -1 | sed -E 's/^[^:]*:[[:space:]]*//; s/[",[:space:]]//g'
 }
 
+# Para recorrer el JSON de `kcadm get users/profile` línea por línea (el host no tiene por qué tener
+# jq): recuerda a qué atributo pertenece cada bloque por su "name".
+AWK_ATTRIBUTE='/"name"[[:space:]]*:/ { name = $0; sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", name); sub(/".*/, "", name) }'
+
+# Quiénes pueden editar un atributo del perfil de usuario, p. ej. "admin,user".
+profile_editors() {  # json atributo
+  printf '%s\n' "$1" | awk -v wanted="$2" "$AWK_ATTRIBUTE"'
+    name == wanted && /"edit"[[:space:]]*:/ { sub(/^[^[]*\[/, ""); sub(/\].*/, ""); gsub(/[" ]/, ""); editors = $0 }
+    END { print editors }'
+}
+
+# Deja username y email editables solo por administradores; el resto del perfil queda igual.
+lock_identity() {
+  local profile
+  profile="$(kcadm get users/profile -r "$REALM")"
+  printf '%s\n' "$profile" | awk "$AWK_ATTRIBUTE"'
+    (name == "username" || name == "email") && /"edit"[[:space:]]*:/ { sub(/\[[^]]*\]/, "[ \"admin\" ]") }
+    { print }' |
+    docker exec -i "$KC_CONTAINER" /opt/keycloak/bin/kcadm.sh update users/profile -r "$REALM" -f -
+  profile="$(kcadm get users/profile -r "$REALM")"
+  if [ "$(profile_editors "$profile" email)" != admin ] || [ "$(profile_editors "$profile" username)" != admin ]; then
+    echo "❌ No se pudo restringir la edición del correo y el usuario en el realm '$REALM'." >&2
+    exit 1
+  fi
+}
+
+# passwordPolicy tal cual (json_value no sirve: le quitaría los espacios entre las reglas).
+password_policy_of() {  # json
+  printf '%s\n' "$1" | grep -F '"passwordPolicy"' | head -1 | sed -E 's/^[^:]*:[[:space:]]*"//; s/",?[[:space:]]*$//' || true
+}
+
+# Una regla por línea.
+policy_rules() {  # política
+  printf '%s\n' "$1" | sed 's/ and /\n/g' | grep -v '^[[:space:]]*$' || true
+}
+
 DRIFT=0
 row() {  # etiqueta clave-actual valor-esperado
   local mark="✅"
@@ -94,12 +150,29 @@ row() {  # etiqueta clave-actual valor-esperado
   printf '  %s %-52s vigente=%-6s esperado=%s\n' "$mark" "$1" "${2:-(sin valor)}" "$3"
 }
 
+show_password_policy() {  # json del realm
+  local current rule found
+  current="$(password_policy_of "$1")"
+  echo "Contraseñas (RF-AUTH-02):"
+  while IFS= read -r rule; do
+    if policy_rules "$current" | grep -qxF "$rule"; then found="$rule"; else found="no"; fi
+    row "Regla $rule" "$found" "$rule"
+  done < <(policy_rules "$PASSWORD_POLICY")
+  # Cualquier otra regla es una diferencia: p.ej. forceExpiredPasswordChange sería un vencimiento.
+  while IFS= read -r rule; do
+    if ! policy_rules "$PASSWORD_POLICY" | grep -qxF "$rule"; then
+      row "Regla no prevista" "$rule" "(ninguna)"
+    fi
+  done < <(policy_rules "$current")
+}
+
 show_status() {
-  local realm
+  local realm profile
   # Se lee el realm completo: con --fields, kcadm muestra los objetos anidados (attributes) vacíos
   # aunque tengan valores.
   realm="$(kcadm get "realms/$REALM")"
   echo "Realm '$REALM':"
+  show_password_policy "$realm"
   echo "Recuperación de contraseña (RF-AUTH-05):"
   row "Vigencia del enlace, general (s)" "$(json_value "$realm" actionTokenGeneratedByUserLifespan)" "$RESET_LINK_LIFESPAN"
   row "Vigencia del enlace, recuperación (s)" "$(json_value "$realm" "$RESET_ATTR")" "$RESET_LINK_LIFESPAN"
@@ -112,14 +185,23 @@ show_status() {
   row "Espera máxima (s)" "$(json_value "$realm" maxFailureWaitSeconds)" "$LOCKOUT_DURATION"
   # Tema de login con el texto del error que explica el bloqueo (infra/keycloak/themes/prisma/login).
   row "Tema de login (texto del error de bloqueo)" "$(json_value "$realm" loginTheme)" "prisma"
+  profile="$(kcadm get users/profile -r "$REALM")"
+  echo "Correo y usuario de cada cuenta:"
+  row "Quién edita el correo" "$(profile_editors "$profile" email)" "admin"
+  row "Quién edita el nombre de usuario" "$(profile_editors "$profile" username)" "admin"
+  row "Cambio de usuario permitido (a administradores)" "$(json_value "$realm" editUsernameAllowed)" "true"
   echo "Acceso rápido (no se modifica):"
   printf '  ℹ️  minimumQuickLoginWaitSeconds=%s quickLoginCheckMilliSeconds=%s\n' \
     "$(json_value "$realm" minimumQuickLoginWaitSeconds)" "$(json_value "$realm" quickLoginCheckMilliSeconds)"
 }
 
 apply_policy() {
+  local previous
+  previous="$(password_policy_of "$(kcadm get "realms/$REALM")")"
+  echo "ℹ️  Política de contraseñas anterior: ${previous:-(ninguna)}"
   # kcadm update con -s hace merge con el realm actual: no pisa el resto de los atributos.
   kcadm update "realms/$REALM" \
+    -s "passwordPolicy=$PASSWORD_POLICY" \
     -s "actionTokenGeneratedByUserLifespan=$RESET_LINK_LIFESPAN" \
     -s "attributes.\"$RESET_ATTR\"=$RESET_LINK_LIFESPAN" \
     -s bruteForceProtected=true \
@@ -129,6 +211,7 @@ apply_policy() {
     -s "waitIncrementSeconds=$LOCKOUT_DURATION" \
     -s "maxFailureWaitSeconds=$LOCKOUT_DURATION" \
     -s loginTheme=prisma \
+    -s editUsernameAllowed=true \
     -s internationalizationEnabled=true \
     -s 'supportedLocales=["es"]' \
     -s defaultLocale=es
@@ -155,7 +238,7 @@ apply_smtp() {
   fi
   kcadm update "realms/$REALM" "${args[@]}"
   local sa
-  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d "")"
+  sa="$(kcadm get users -r "$REALM" -q username=service-account-prisma-backend --fields id --format csv --noquotes | head -n1 | tr -d '\r')"
   if [ -n "$sa" ]; then
     kcadm update "users/$sa" -r "$REALM" -s "email=$SMTP_FROM" -s emailVerified=true
   fi
@@ -164,7 +247,7 @@ apply_smtp() {
 
 MODE="${1:-apply}"
 case "$MODE" in
-  apply|--apply)    login; apply_policy; apply_smtp; show_status ;;
+  apply|--apply)    login; lock_identity; apply_policy; apply_smtp; show_status ;;
   --status)         login; show_status ;;
   --check)          login; show_status; if [ "$DRIFT" -ne 0 ]; then echo "❌ La política vigente difiere de la esperada."; exit 1; fi ;;
   -h|--help)        sed -n '2,/^# =====/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' ;;

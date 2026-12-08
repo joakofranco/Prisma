@@ -8,6 +8,8 @@ const evidenceService = vi.hoisted(() => ({
   upload: vi.fn(),
   reindex: vi.fn(),
   delete: vi.fn(),
+  linkControl: vi.fn(),
+  unlinkControl: vi.fn(),
 }));
 const evaluationsService = vi.hoisted(() => ({ getById: vi.fn(), getResponses: vi.fn() }));
 const catalogService = vi.hoisted(() => ({ getByVersion: vi.fn() }));
@@ -24,6 +26,7 @@ vi.mock('@/stores/auth', () => ({
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { evaluationId: 'eval-1' } }) }));
 
 import EvidenceView from '@/views/evidence/EvidenceView.vue';
+import BaseSelect from '@/components/common/BaseSelect.vue';
 
 const MB = 1024 * 1024;
 const FORMATS = { data: { allowedExtensions: ['pdf', 'zip', 'png'], maxSizeBytes: 50 * MB } };
@@ -612,6 +615,39 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(evidenceService.getByEvaluation).toHaveBeenCalledTimes(2);
   });
 
+  it('si supera los límites del antivirus avisa que no se va a poder usar', async () => {
+    evidenceService.upload.mockResolvedValue({
+      data: { scanStatus: 'QUARANTINED', notAnalyzable: true },
+    });
+    await openUploadWithFile();
+    confirmButton().click();
+    await flushPromises();
+
+    expect(notification.warning).toHaveBeenCalledWith(
+      expect.stringContaining('supera sus límites'),
+    );
+    expect(notification.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining('se volverá a intentar'),
+    );
+    expect(notification.success).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ENCRYPTED', 'cifrado o protegido', 'sin contraseña'],
+    ['UNREADABLE', 'comprimido que no puede abrir', 'Deflate'],
+  ])('al subir algo no analizable (%s) aconseja según el motivo', async (cause, why, fix) => {
+    evidenceService.upload.mockResolvedValue({
+      data: { scanStatus: 'QUARANTINED', notAnalyzable: true, notAnalyzableCause: cause },
+    });
+    await openUploadWithFile();
+    confirmButton().click();
+    await flushPromises();
+
+    expect(notification.warning).toHaveBeenCalledWith(expect.stringContaining(why));
+    expect(notification.warning).toHaveBeenCalledWith(expect.stringContaining(fix));
+    expect(notification.warning).not.toHaveBeenCalledWith(expect.stringContaining('más chico'));
+  });
+
   it('una subida normal sigue avisando que salió bien', async () => {
     evidenceService.upload.mockResolvedValue({ data: { scanStatus: 'CLEAN' } });
     await openUploadWithFile();
@@ -622,7 +658,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(notification.warning).not.toHaveBeenCalled();
   });
 
-  const listWith = async (scanStatus?: string) => {
+  const listWith = async (scanStatus?: string, uploadedAt = '2026-11-10T00:00:00Z') => {
     evidenceService.getByEvaluation.mockResolvedValue({
       data: [
         {
@@ -631,7 +667,7 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
           fileName: 'politica.pdf',
           fileSize: 10,
           fileType: 'application/pdf',
-          uploadedAt: '2026-11-10T00:00:00Z',
+          uploadedAt,
           aiIndexed: false,
           scanStatus,
         },
@@ -650,6 +686,43 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(downloadButton()).toBeNull();
     expect(viewButton()).toBeNull();
     expect(query('button[title="Eliminar evidencia"]')).not.toBeNull();
+  });
+
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+  it('recién puesta en cuarentena solo dice que está pendiente de análisis', async () => {
+    await listWith('QUARANTINED', minutesAgo(10));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('pendiente de análisis');
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
+  });
+
+  it('con más de una hora en cuarentena avisa que no se pudo analizar y qué hacer', async () => {
+    await listWith('QUARANTINED', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-badge"]')!.textContent).toContain('sigue sin analizarse');
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('hace 3 días');
+    expect(notice).toContain('Se sigue reintentando');
+    expect(notice).toContain('Puede eliminarla');
+    expect(downloadButton()).toBeNull();
+  });
+
+  it('si la evaluación ya no admite edición el aviso no propone eliminarla', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: { catalogVersion: '5.0', status: 'IN_AUDIT' },
+    });
+    await listWith('QUARANTINED', minutesAgo(120));
+
+    const notice = query('[data-test="quarantine-stuck"]')!.textContent;
+    expect(notice).toContain('Avise al administrador');
+    expect(notice).not.toContain('Puede eliminarla');
+  });
+
+  it('una evidencia limpia y vieja no lleva el aviso de cuarentena', async () => {
+    await listWith('CLEAN', minutesAgo(3 * 24 * 60));
+
+    expect(query('[data-test="quarantine-stuck"]')).toBeNull();
   });
 
   it('una evidencia rechazada por malware muestra su etiqueta y no se puede descargar', async () => {
@@ -683,6 +756,24 @@ describe('EvidenceView: antivirus al subir (RNF-09)', () => {
     expect(query('[data-test="malware-alert"]')).toBeNull();
     expect(query('[data-test="unscanned-confirm"]')).toBeNull();
   });
+
+  it.each([{ code: 'ECONNABORTED' }, { response: { status: 504, data: '<html>' } }])(
+    'si no hay respuesta avisa que puede haberse guardado y actualiza la lista (%j)',
+    async (failure) => {
+      evidenceService.upload.mockRejectedValue(failure);
+      await openUploadWithFile();
+      confirmButton().click();
+      await flushPromises();
+
+      const notice = query('[data-test="upload-unconfirmed"]')!.textContent;
+      expect(notice).toContain('acta.pdf');
+      expect(notice).toContain('Puede que el archivo se haya guardado igual');
+      expect(notification.error).toHaveBeenCalledWith(
+        expect.stringContaining('Puede que el archivo se haya guardado igual'),
+      );
+      expect(evidenceService.getByEvaluation).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it('mientras sube muestra que está analizando con el antivirus', async () => {
     let release: (v: unknown) => void = () => {};
@@ -832,7 +923,7 @@ describe('EvidenceView: estado de indexación y reintentos (C7)', () => {
   const base = {
     id: 'e1',
     evaluationId: 'eval-1',
-    controlId: null,
+    controls: [],
     fileName: 'politica.pdf',
     fileSize: 100,
     fileType: 'application/pdf',
@@ -1006,5 +1097,217 @@ describe('EvidenceView: estado de indexación y reintentos (C7)', () => {
 
       expect(document.body.textContent).toContain('Indexado');
     });
+  });
+});
+
+describe('EvidenceView: una evidencia en varios controles', () => {
+  const first = { id: 'ctl-1', code: 'AD.1-1', description: 'uno' };
+  const second = { id: 'ctl-2', code: 'AD.1-2', description: 'dos' };
+  const shared = {
+    id: 'e1',
+    evaluationId: 'eval-1',
+    controls: [first, second],
+    fileName: 'politica.pdf',
+    fileSize: 100,
+    fileType: 'application/pdf',
+    description: '',
+    uploadedBy: 'u',
+    uploadedAt: '2026-11-01T10:00:00Z',
+    aiIndexed: true,
+    indexStatus: 'INDEXED',
+    scanStatus: 'CLEAN',
+  };
+  const catalog = {
+    functions: [
+      { categories: [{ subcategories: [{ requirements: [{ controls: [first, second] }] }] }] },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+    authState.roles = ['ORG_RESPONSIBLE'];
+    evidenceService.getAllowedFormats.mockResolvedValue(FORMATS);
+    evaluationsService.getById.mockResolvedValue({
+      data: { catalogVersion: '5.0', status: 'IN_PROGRESS' },
+    });
+    evaluationsService.getResponses.mockResolvedValue({
+      data: [
+        { controlId: 'ctl-1', compliant: true },
+        { controlId: 'ctl-2', compliant: true },
+      ],
+    });
+    catalogService.getByVersion.mockResolvedValue({ data: catalog });
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function mountWith(list: unknown[]) {
+    evidenceService.getByEvaluation.mockResolvedValue({ data: list });
+    const wrapper = mount(EvidenceView, {
+      attachTo: document.body,
+      global: { stubs: { RouterLink: true } },
+    });
+    await flushPromises();
+    return wrapper;
+  }
+
+  const all = (testid: string) =>
+    Array.from(document.body.querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`));
+
+  async function openModal() {
+    all('manage-controls')[0].click();
+    await flushPromises();
+  }
+
+  it('muestra los controles que respalda cada archivo', async () => {
+    await mountWith([shared, { ...shared, id: 'e2', controls: [] }]);
+
+    expect(all('evidence-control').map((n) => n.textContent?.trim())).toEqual(['AD.1-1', 'AD.1-2']);
+    expect(all('evidence-controls')[1].textContent).toContain('Sin control asignado');
+  });
+
+  it('quitar un vínculo no borra el archivo', async () => {
+    evidenceService.unlinkControl.mockResolvedValue({ data: { ...shared, controls: [second] } });
+    await mountWith([shared]);
+    await openModal();
+
+    all('unlink-control')[0].click();
+    await flushPromises();
+
+    expect(evidenceService.unlinkControl).toHaveBeenCalledWith('e1', 'ctl-1');
+    expect(evidenceService.delete).not.toHaveBeenCalled();
+    expect(all('linked-control')).toHaveLength(1);
+    expect(notification.success).toHaveBeenCalledWith('Vínculo quitado: el archivo se conserva');
+  });
+
+  it('vincula otro control a una evidencia ya subida y solo ofrece los no vinculados', async () => {
+    evidenceService.linkControl.mockResolvedValue({ data: shared });
+    const wrapper = await mountWith([{ ...shared, controls: [first] }]);
+    await openModal();
+    const select = wrapper
+      .findAllComponents(BaseSelect)
+      .find((s) => s.props('label') === 'Vincular otro control')!;
+    expect((select.props('options') as { value: string }[]).map((o) => o.value)).toEqual(['ctl-2']);
+
+    select.vm.$emit('update:modelValue', 'ctl-2');
+    await flushPromises();
+    all('link-control')[0].click();
+    await flushPromises();
+
+    expect(evidenceService.linkControl).toHaveBeenCalledWith('e1', 'ctl-2');
+    expect(all('linked-control')).toHaveLength(2);
+  });
+
+  it('al eliminar avisa en cuántos controles se usa', async () => {
+    const confirmSpy = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmSpy);
+    await mountWith([shared]);
+
+    all('delete-evidence')[0].click();
+
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.stringContaining('Se usa en 2 controles: AD.1-1, AD.1-2.'),
+    );
+    expect(evidenceService.delete).not.toHaveBeenCalled();
+  });
+
+  it('con la evaluación cerrada no se pueden cambiar los vínculos', async () => {
+    evaluationsService.getById.mockResolvedValue({
+      data: { catalogVersion: '5.0', status: 'IN_AUDIT' },
+    });
+    await mountWith([shared]);
+
+    expect((all('manage-controls')[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('en cuarentena no se ofrece vincular, dice por qué y los vínculos figuran pendientes', async () => {
+    const wrapper = await mountWith([{ ...shared, controls: [first], scanStatus: 'QUARANTINED' }]);
+    expect(all('evidence-control')[0].textContent).toContain('(pendiente)');
+    await openModal();
+
+    expect(all('link-blocked')[0].textContent).toContain('cuando el antivirus libere el archivo');
+    expect((all('link-control')[0] as HTMLButtonElement).disabled).toBe(true);
+    const select = wrapper
+      .findAllComponents(BaseSelect)
+      .find((s) => s.props('label') === 'Vincular otro control')!;
+    expect(select.props('disabled')).toBe(true);
+    // El vínculo pendiente se puede quitar.
+    expect((all('unlink-control')[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('si supera los límites del antivirus lo dice desde el principio, no como una espera', async () => {
+    await mountWith([
+      {
+        ...shared,
+        controls: [first],
+        scanStatus: 'QUARANTINED',
+        notAnalyzable: true,
+        uploadedAt: '2026-11-10T00:00:00Z',
+        indexError: 'En cuarentena: supera el límite MaxScanSize',
+      },
+    ]);
+
+    expect(all('evidence-control')[0].textContent).toContain('(pendiente)');
+    const badge = document.body.querySelector('[data-test="quarantine-badge"]')!;
+    expect(badge.textContent).toContain('no se puede analizar entera');
+    expect(badge.getAttribute('title')).toContain('MaxScanSize');
+    const message = document.body.querySelector('[data-test="quarantine-not-analyzable"]')!;
+    expect(message.textContent).toContain('supera sus límites');
+    expect(message.textContent).toContain('más chico');
+    expect(document.body.querySelector('[data-test="quarantine-stuck"]')).toBeNull();
+    expect(document.body.querySelector('button[title="Descargar evidencia"]')).toBeNull();
+
+    await openModal();
+    expect(all('link-blocked')[0].textContent).toContain('supera los límites');
+    expect((all('link-control')[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('con contenido cifrado no aconseja achicar el archivo', async () => {
+    await mountWith([
+      {
+        ...shared,
+        controls: [first],
+        scanStatus: 'QUARANTINED',
+        notAnalyzable: true,
+        notAnalyzableCause: 'ENCRYPTED',
+        indexError: 'En cuarentena: tiene contenido cifrado o protegido: PDF',
+      },
+    ]);
+
+    const message = document.body.querySelector('[data-test="quarantine-not-analyzable"]')!;
+    expect(message.textContent).toContain('contenido cifrado o protegido');
+    expect(message.textContent).toContain('sin contraseña');
+    expect(message.textContent).not.toContain('más chico');
+    await openModal();
+    expect(all('link-blocked')[0].textContent).toContain('cifrado o protegido');
+  });
+
+  it('una rechazada por el antivirus tampoco se puede vincular', async () => {
+    await mountWith([{ ...shared, controls: [], scanStatus: 'INFECTED' }]);
+    await openModal();
+
+    expect(all('link-blocked')[0].textContent).toContain('Rechazada por el antivirus');
+    expect((all('link-control')[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('al eliminar una en cuarentena avisa de sus vínculos pendientes', async () => {
+    const confirmSpy = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirmSpy);
+    await mountWith([{ ...shared, scanStatus: 'QUARANTINED' }]);
+
+    all('delete-evidence')[0].click();
+
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.stringContaining('(pendiente) con: AD.1-1, AD.1-2.'),
+    );
+  });
+
+  it('un auditor ve los controles pero no puede gestionarlos', async () => {
+    authState.roles = ['AUDITOR'];
+    await mountWith([shared]);
+
+    expect(all('evidence-control')).toHaveLength(2);
+    expect(all('manage-controls')).toHaveLength(0);
   });
 });

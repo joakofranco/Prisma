@@ -370,6 +370,7 @@
   import { useNotificationStore } from '@/stores/notification';
   import { blobErrorMessage, saveBlob } from '@/utils/files';
   import { getErrorMessage } from '@/utils/helpers';
+  import { isUnconfirmedUpload } from '@/utils/uploadTimeout';
   import BaseButton from '@/components/common/BaseButton.vue';
   import BaseAlert from '@/components/common/BaseAlert.vue';
   import type { ControlGuideImportResult, ControlGuideItem } from '@/types';
@@ -527,7 +528,14 @@
       notification.success(`${data.updated} controles actualizados`);
     } catch (err) {
       importResult.value = null;
-      notification.error(getErrorMessage(err, `No se pudo cargar ${file.name}`));
+      if (isUnconfirmedUpload(err)) {
+        notification.error(
+          `No se pudo confirmar la carga de ${file.name}: puede que se haya aplicado igual. Revise el listado antes de repetirla.`,
+        );
+        await loadItems();
+      } else {
+        notification.error(getErrorMessage(err, `No se pudo cargar ${file.name}`));
+      }
     } finally {
       importing.value = false;
     }

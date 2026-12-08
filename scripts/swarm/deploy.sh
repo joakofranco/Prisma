@@ -11,6 +11,9 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+# Instalación nueva: sin esta clave Keycloak no importa el realm.
+ENV_FILE="$ENV_FILE" bash scripts/ensure-seed-password.sh
+
 CALLER_ENV="$(export -p)"
 set -a
 . "./$ENV_FILE"
@@ -31,3 +34,6 @@ docker node update --label-add app=true --label-add data=true "$NODE_ID" >/dev/n
 
 docker stack deploy --with-registry-auth --resolve-image="${RESOLVE_IMAGE:-changed}" --prune \
   -c docker-stack.yml "$STACK"
+
+# docker-stack.yml es de producción: avisa si los términos siguen sin versión definitiva.
+bash scripts/check-agreement.sh || true

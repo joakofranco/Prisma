@@ -92,6 +92,6 @@ describe('comparativo (PRI-320)', () => {
     expect(targetLabel(rows[0]!)).toBe('3 · alcanzado');
     expect(targetLabel(rows[3]!)).toBe('3 · falta 2');
     expect(targetLabel(row('X', 'gv', 1, null))).toBe('3 · falta 2');
-    expect(targetLabel(row('X', 'gv', 1, 1, null))).toBe('—');
+    expect(targetLabel(row('X', 'gv', 1, 1, null))).toBe('No exigido');
   });
 });

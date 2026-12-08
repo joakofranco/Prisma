@@ -10,11 +10,14 @@
     <div :class="['transition-all duration-300', sidebarCollapsed ? 'lg:ml-16' : 'lg:ml-64']">
       <AppHeader :collapsed="sidebarCollapsed" @toggle-mobile="mobileMenuOpen = !mobileMenuOpen" />
 
-      <main class="pt-16 min-h-screen">
+      <main class="pt-16 min-h-screen flex flex-col">
         <ResearchModeBanner />
-        <div class="p-4 lg:p-6">
+        <div class="p-4 lg:p-6 flex-1">
           <slot />
         </div>
+        <footer class="px-4 pb-4 lg:px-6">
+          <AgreementLink />
+        </footer>
       </main>
     </div>
 
@@ -38,6 +41,7 @@
 
 <script setup lang="ts">
   import { onMounted, onUnmounted, ref } from 'vue';
+  import AgreementLink from '@/components/agreement/AgreementLink.vue';
   import AppSidebar from './AppSidebar.vue';
   import AppHeader from './AppHeader.vue';
   import ResearchModeBanner from './ResearchModeBanner.vue';

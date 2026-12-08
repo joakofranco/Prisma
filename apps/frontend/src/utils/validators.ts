@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { passwordError } from '@/utils/password';
 import { identifierError } from '@/utils/uruguayanRut';
 
 // Email de usuario. Misma idea que el backend (CreateUserDto.email): formato válido, con punto en
@@ -36,11 +37,18 @@ export function personNameSchema(label: 'nombre' | 'apellido') {
 
 // Cambio de contraseña desde "Mi Cuenta" (AccountView). Los `path` de cada refine son los campos
 // del formulario a los que se les muestra el error.
+// A la actual no se le exige la política: las anteriores a ella siguen siendo válidas. `email` es
+// el de la cuenta, para rechazar una contraseña igual a él.
 export const changePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, 'Ingresá tu contraseña actual'),
-    newPassword: z.string().min(8, 'La contraseña nueva debe tener al menos 8 caracteres'),
+    newPassword: z.string(),
     confirmPassword: z.string(),
+    email: z.string().optional(),
+  })
+  .superRefine((d, ctx) => {
+    const message = passwordError(d.newPassword, d.email);
+    if (message) ctx.addIssue({ code: 'custom', message, path: ['newPassword'] });
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
     message: 'Las contraseñas no coinciden',

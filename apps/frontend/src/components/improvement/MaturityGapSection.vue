@@ -10,13 +10,14 @@
           Brechas por subcategoría
         </h2>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Agrupadas por función, categoría y subcategoría: nivel actual, próximo nivel objetivo y
-          los controles del perfil que faltan para alcanzarlo.
+          Agrupadas por función, categoría y subcategoría: nivel actual, próximo nivel (sin pasar
+          del objetivo) y los controles del perfil que faltan para alcanzarlo.
         </p>
       </div>
       <div class="flex flex-col items-end gap-1 shrink-0">
         <p class="text-xs text-slate-500 dark:text-slate-400" data-test="gap-summary">
           {{ rows.length }} con brecha · {{ noGap }} sin brecha
+          <template v-if="notRequired > 0"> · {{ notRequired }} sin exigir</template>
         </p>
         <button
           v-if="rows.length > 0"
@@ -199,9 +200,11 @@
                       Acción creada
                     </span>
                     <button
-                      v-else
+                      v-else-if="canCreate"
                       type="button"
-                      class="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700"
+                      class="shrink-0 text-xs px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                      :disabled="!!createBlockedReason"
+                      :title="createBlockedReason"
                       data-test="gap-create"
                       @click="emit('create-action', toDraft(row, control))"
                     >
@@ -229,6 +232,7 @@
     gapTree,
     levelPriority,
     missingLabel,
+    notRequiredCount,
     statusLabel,
     suggestedAction,
     withoutGapCount,
@@ -240,16 +244,24 @@
     priority: ImprovementPlan['priority'];
   }
 
-  const props = defineProps<{
-    results: MaturityResult[];
-    plannedControlIds: Set<string>;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      results: MaturityResult[];
+      plannedControlIds: Set<string>;
+      /** El rol puede crear acciones; si no, no se ofrece «Crear acción». */
+      canCreate?: boolean;
+      /** El estado de la evaluación lo impide: el botón queda deshabilitado con este motivo. */
+      createBlockedReason?: string;
+    }>(),
+    { canCreate: true, createBlockedReason: undefined },
+  );
 
   const emit = defineEmits<{ 'create-action': [draft: GapActionDraft] }>();
 
   const rows = computed(() => gapRows(props.results));
   const tree = computed(() => gapTree(rows.value));
   const noGap = computed(() => withoutGapCount(props.results));
+  const notRequired = computed(() => notRequiredCount(props.results));
 
   const expanded = ref<Set<string>>(new Set());
 

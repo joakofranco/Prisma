@@ -42,6 +42,10 @@ public class MaturityResult {
   @Column(name = "current_level", nullable = false)
   private Integer currentLevel;
 
+  /**
+   * Objetivo del marco completo al momento del cálculo (igual que {@code gap}). El que le
+   * corresponde a la evaluación según su perfil se resuelve al leer: ver {@code MaturityTargets}.
+   */
   @Column(name = "target_level", nullable = false)
   private Integer targetLevel;
 

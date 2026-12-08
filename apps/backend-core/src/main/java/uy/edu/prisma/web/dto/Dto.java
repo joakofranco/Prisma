@@ -205,7 +205,13 @@ public class Dto {
       // Keycloak, o Keycloak no respondió) -- la pantalla no muestra nada en ese caso.
       // lockedUntil = hasta cuándo dura el bloqueo; solo viene si locked es true.
       Boolean locked,
-      OffsetDateTime lockedUntil) {
+      OffsetDateTime lockedUntil,
+      // true = es la cuenta semilla del sistema: no se puede deshabilitar ni eliminar, y sus datos
+      // solo los edita ella misma.
+      boolean systemAccount,
+      // true = es la cuenta de quien hace la consulta. La web no puede deducirlo: el `sub` del
+      // token de Keycloak no coincide con el id de esta ficha.
+      boolean ownAccount) {
     public UserDto {
       organizationIds = organizationIds == null ? Set.of() : Set.copyOf(organizationIds);
       organizationNames = organizationNames == null ? List.of() : List.copyOf(organizationNames);
@@ -240,7 +246,9 @@ public class Dto {
           invitedAt,
           invitationAcceptedAt,
           null,
-          null);
+          null,
+          false,
+          false);
     }
 
     // Compat: firma previa a la invitación por correo (usuario no invitado).
@@ -356,8 +364,7 @@ public class Dto {
   // contra Keycloak antes de aceptar la nueva.
   public record ChangePasswordDto(
       @NotBlank(message = "La contraseña actual es obligatoria") String currentPassword,
-      @NotBlank(message = "La contraseña nueva es obligatoria")
-          @Size(min = 8, message = "La contraseña nueva debe tener al menos 8 caracteres")
+      @NotBlank(message = "La contraseña nueva es obligatoria") @ValidPassword
           String newPassword) {}
 
   // El login/logout en sí los maneja Keycloak directamente (Authorization Code + PKCE, ver
@@ -417,7 +424,9 @@ public class Dto {
       // cambios"; un set vacío = "quitarle todas" (p.ej. para volver a "sin organización").
       Set<UUID> organizationIds,
       Set<String> roles,
-      String password,
+      // Contraseña temporal en el alta, o la que se le fija al usuario en la edición (en blanco =
+      // sin cambios). La comparación con el email la hace UserService.
+      @ValidPassword String password,
       // CREATE (UserService.create): null equivale a "true" (una cuenta nueva nace habilitada).
       // UPDATE (UserService.update): null equivale a "sin cambios" -- deshabilitar/rehabilitar es
       // opt-in, así que un cliente viejo que todavía no manda este campo (ver los constructores de
@@ -663,9 +672,17 @@ public class Dto {
   // ---- Community Profiles ----
   // Subconjunto curado de controles del catálogo para un sector/comunidad (p.ej. "Gobierno",
   // "PYME"). El summary no trae los controlIds (para no pesar en el selector de "Nueva
-  // Evaluación"); el detalle sí, para la pantalla de edición.
+  // Evaluación"); el detalle sí, para la pantalla de edición. `locked`: lo usa una evaluación
+  // aprobada, así que solo admite editar la descripción y no se puede eliminar. `inUse`: lo usa
+  // alguna evaluación, así que no se le puede cambiar la versión de catálogo.
   public record CommunityProfileSummaryDto(
-      UUID id, String name, String description, String catalogVersion, int controlCount) {}
+      UUID id,
+      String name,
+      String description,
+      String catalogVersion,
+      int controlCount,
+      boolean locked,
+      boolean inUse) {}
 
   public record CommunityProfileDto(
       UUID id,
@@ -673,7 +690,9 @@ public class Dto {
       String description,
       String catalogVersion,
       Set<UUID> controlIds,
-      OffsetDateTime createdAt) {
+      OffsetDateTime createdAt,
+      boolean locked,
+      boolean inUse) {
     public CommunityProfileDto {
       controlIds = controlIds == null ? Set.of() : Set.copyOf(controlIds);
     }
@@ -729,7 +748,10 @@ public class Dto {
       // "quién auditó esta evaluación puntual" (eso queda en AuditObservation.createdBy una vez que
       // hay observaciones), sino "quién está habilitado para auditar cualquier evaluación de esta
       // organización". Vacío si ningún AUDITOR tiene la organización asignada todavía.
-      List<String> assignedAuditorNames) {
+      List<String> assignedAuditorNames,
+      // true = quien consulta no puede auditar esta evaluación porque además es responsable de la
+      // organización (ver User.hasAuditConflict).
+      boolean auditConflict) {
     public EvaluationDto {
       assignedAuditorNames =
           assignedAuditorNames == null ? List.of() : List.copyOf(assignedAuditorNames);
@@ -768,7 +790,8 @@ public class Dto {
           null,
           null,
           null,
-          List.of());
+          List.of(),
+          false);
     }
 
     @Override
@@ -791,6 +814,11 @@ public class Dto {
   // El catalogo real modela cada control como un item de checklist (cumple / no cumple) dentro
   // de un Requisito graduado por nivel 1-4, no como una autoevaluacion de madurez 1-5 por
   // control -- ver EvaluationService.calculateMaturity para el calculo acumulativo por nivel.
+  /**
+   * {@code compliant} es lo que vale para el cálculo. Con {@code automatic}, es el «No cumple»
+   * puesto por el Requisito (RF-EVA-05) y {@code ownCompliant} la respuesta que había dado una
+   * persona ({@code null} = sin respuesta).
+   */
   public record EvaluationResponseDto(
       UUID id,
       UUID evaluationId,
@@ -798,17 +826,196 @@ public class Dto {
       Boolean compliant,
       String observations,
       UUID respondedBy,
-      OffsetDateTime respondedAt) {}
+      OffsetDateTime respondedAt,
+      boolean automatic,
+      Boolean ownCompliant) {
+
+    public EvaluationResponseDto(
+        UUID id,
+        UUID evaluationId,
+        UUID controlId,
+        Boolean compliant,
+        String observations,
+        UUID respondedBy,
+        OffsetDateTime respondedAt) {
+      this(
+          id,
+          evaluationId,
+          controlId,
+          compliant,
+          observations,
+          respondedBy,
+          respondedAt,
+          false,
+          null);
+    }
+  }
 
   public record SaveResponseDto(UUID controlId, Boolean compliant, String observations) {}
 
   // Comentario por subcategoria de una evaluacion (RF-EVA-06). Un comentario vacio lo elimina.
   public record SubcategoryCommentDto(
-      UUID subcategoryId, String comment, UUID updatedBy, OffsetDateTime updatedAt) {}
+      UUID subcategoryId,
+      String comment,
+      UUID updatedBy,
+      OffsetDateTime updatedAt,
+      String updatedByName) {}
+
+  // Observación cargada en la respuesta de un control, con quién la escribió. Sin autor o fecha
+  // cuando no se puede saber. Solo el nombre: ni correo ni otros datos de la cuenta.
+  public record ResponseObservationDto(
+      UUID controlId, String observations, String authorName, OffsetDateTime writtenAt) {}
 
   public record SaveSubcategoryCommentDto(@Size(max = 5000) String comment) {}
 
+  // Comentarios propios del Responsable de Organización. `mine`: lo escribió quien consulta (solo
+  // entonces puede editarlo o eliminarlo).
+  public record OrgCommentDto(
+      UUID id,
+      UUID controlId,
+      UUID subcategoryId,
+      String comment,
+      String authorName,
+      OffsetDateTime createdAt,
+      OffsetDateTime updatedAt,
+      boolean mine) {}
+
+  public record CreateOrgCommentDto(
+      UUID controlId, UUID subcategoryId, @NotBlank @Size(max = 5000) String comment) {}
+
+  public record UpdateOrgCommentDto(@NotBlank @Size(max = 5000) String comment) {}
+
+  // ---- Guardado por lote (autoguardado y «Guardar progreso») ----
+  /** AUTO no deja entrada en la bitácora; MANUAL deja una con todo lo todavía no registrado. */
+  public enum SaveMode {
+    AUTO,
+    MANUAL
+  }
+
+  /** Un valor de una respuesta tal como el cliente cree que puede estar en el servidor. */
+  public record ResponseStateDto(boolean answered, boolean compliant, String observations) {}
+
+  /**
+   * {@code noteOnly}: observación de un control marcado automáticamente que no tiene respuesta
+   * propia ({@code compliant} se ignora).
+   *
+   * <p>{@code expected}: los valores del servidor sobre los que el cliente puede escribir (el que
+   * conoce y los que envió sin recibir confirmación). Si el valor actual no es ninguno de ellos ni
+   * el nuevo, alguien lo cambió después: se informa como conflicto y no se pisa. {@code null} = sin
+   * control.
+   */
+  public record ResponseChangeDto(
+      @NotNull UUID controlId,
+      @NotNull Boolean compliant,
+      String observations,
+      List<ResponseStateDto> expected,
+      Boolean noteOnly) {
+
+    public ResponseChangeDto(
+        UUID controlId, Boolean compliant, String observations, List<ResponseStateDto> expected) {
+      this(controlId, compliant, observations, expected, null);
+    }
+
+    // Copias defensivas (SpotBugs EI_EXPOSE_REP); null se conserva porque significa «sin control».
+    public ResponseChangeDto {
+      expected = readOnlyCopy(expected);
+    }
+
+    @Override
+    public List<ResponseStateDto> expected() {
+      return readOnlyCopy(expected);
+    }
+  }
+
+  /** Igual que {@link ResponseChangeDto}; en {@code expected}, "" significa «sin comentario». */
+  public record SubcategoryCommentChangeDto(
+      @NotNull UUID subcategoryId, @Size(max = 5000) String comment, List<String> expected) {
+
+    public SubcategoryCommentChangeDto {
+      expected = readOnlyCopy(expected);
+    }
+
+    @Override
+    public List<String> expected() {
+      return readOnlyCopy(expected);
+    }
+  }
+
+  public record SaveProgressDto(
+      @NotNull SaveMode mode,
+      @Size(max = 2000) List<@Valid @NotNull ResponseChangeDto> responses,
+      @Size(max = 500) List<@Valid @NotNull SubcategoryCommentChangeDto> subcategoryComments) {
+
+    public SaveProgressDto {
+      responses = readOnlyCopy(responses);
+      subcategoryComments = readOnlyCopy(subcategoryComments);
+    }
+
+    @Override
+    public List<@Valid @NotNull ResponseChangeDto> responses() {
+      return readOnlyCopy(responses);
+    }
+
+    @Override
+    public List<@Valid @NotNull SubcategoryCommentChangeDto> subcategoryComments() {
+      return readOnlyCopy(subcategoryComments);
+    }
+  }
+
+  /** Copia de solo lectura que admite null y elementos null (los rechaza la validación). */
+  private static <T> List<T> readOnlyCopy(List<T> list) {
+    return list == null ? null : Collections.unmodifiableList(new java.util.ArrayList<>(list));
+  }
+
+  /** Lo que hay en el servidor para algo que no se guardó por conflicto. */
+  public record SaveConflictDto(
+      UUID controlId,
+      UUID subcategoryId,
+      EvaluationResponseDto response,
+      String comment,
+      String changedByName,
+      OffsetDateTime changedAt) {}
+
+  /**
+   * Cómo quedó un control que el guardado dejó (o sacó) de la marca automática. {@code response}
+   * {@code null} = sin respuesta en el servidor. {@code replacedAnswerOf}: nombre de otra persona
+   * cuyo «Cumple» quedó reemplazado por la marca en este guardado.
+   */
+  public record SyncedResponseDto(
+      UUID controlId, EvaluationResponseDto response, String replacedAnswerOf) {}
+
+  public record SaveProgressResultDto(
+      int changed,
+      boolean auditEntryRecorded,
+      List<SaveConflictDto> conflicts,
+      List<SyncedResponseDto> synced) {
+
+    public SaveProgressResultDto(
+        int changed, boolean auditEntryRecorded, List<SaveConflictDto> conflicts) {
+      this(changed, auditEntryRecorded, conflicts, List.of());
+    }
+
+    public SaveProgressResultDto {
+      conflicts = readOnlyCopy(conflicts);
+      synced = readOnlyCopy(synced);
+    }
+
+    @Override
+    public List<SyncedResponseDto> synced() {
+      return readOnlyCopy(synced);
+    }
+
+    @Override
+    public List<SaveConflictDto> conflicts() {
+      return readOnlyCopy(conflicts);
+    }
+  }
+
   // ---- Maturity Result ----
+  /**
+   * Resultado de una subcategoría. {@code targetLevel} y {@code gap} dependen del perfil de la
+   * evaluación; ambos {@code null} = «No exigido» por el perfil.
+   */
   public record MaturityResultDto(
       UUID functionId,
       String functionName,
@@ -979,7 +1186,8 @@ public class Dto {
 
   /**
    * Nivel de una subcategoría en A y en B. {@code levelA} o {@code levelB} null = está en una sola
-   * evaluación (perfiles distintos): sin delta.
+   * evaluación (perfiles distintos): sin delta. {@code targetLevel}: el objetivo según el perfil de
+   * B (el de A si solo está en A); null = «No exigido».
    */
   public record SubcategoryDeltaDto(
       UUID subcategoryId,
@@ -1022,32 +1230,54 @@ public class Dto {
       long activeOrganizations,
       double avgMaturityLevel,
       long pendingImprovements,
-      Map<String, Long> evaluationsByStatus,
-      List<MaturityByFunctionDto> maturityByFunction) {
+      Map<String, Long> evaluationsByStatus) {
     public DashboardStatsDto {
       evaluationsByStatus =
           evaluationsByStatus == null ? Map.of() : Map.copyOf(evaluationsByStatus);
-      maturityByFunction = maturityByFunction == null ? List.of() : List.copyOf(maturityByFunction);
     }
 
     @Override
     public Map<String, Long> evaluationsByStatus() {
       return Collections.unmodifiableMap(evaluationsByStatus);
     }
+  }
 
-    @Override
-    public List<MaturityByFunctionDto> maturityByFunction() {
-      return Collections.unmodifiableList(maturityByFunction);
+  /** Madurez de una función (0 a 4, un decimal): promedio de sus subcategorías. */
+  public record MaturityByFunctionDto(UUID functionId, String code, String name, double level) {}
+
+  public record MaturityOrganizationOptionDto(UUID id, String name) {}
+
+  public record MaturityEvaluationOptionDto(
+      UUID id, String name, String status, OffsetDateTime createdAt) {}
+
+  /**
+   * Tarjeta «Madurez por Función» del panel. Sin ninguna evaluación con resultados en el alcance,
+   * las listas vienen vacías y la selección en {@code null}: la pantalla oculta la tarjeta.
+   */
+  public record MaturityByFunctionViewDto(
+      UUID organizationId,
+      String organizationName,
+      UUID evaluationId,
+      String evaluationName,
+      List<MaturityOrganizationOptionDto> organizations,
+      List<MaturityEvaluationOptionDto> evaluations,
+      List<MaturityByFunctionDto> functions) {
+    public MaturityByFunctionViewDto {
+      organizations = organizations == null ? List.of() : List.copyOf(organizations);
+      evaluations = evaluations == null ? List.of() : List.copyOf(evaluations);
+      functions = functions == null ? List.of() : List.copyOf(functions);
     }
   }
 
-  public record MaturityByFunctionDto(String name, int level) {}
-
   // ---- Evidence ----
+  /** Control al que está vinculada una evidencia. */
+  public record EvidenceControlDto(UUID id, String code, String description) {}
+
   public record EvidenceDto(
       UUID id,
       UUID evaluationId,
-      UUID controlId,
+      // Controles vinculados, ordenados por código; vacío = evidencia sin control asignado.
+      List<EvidenceControlDto> controls,
       String fileName,
       Long fileSize,
       String fileType,
@@ -1059,12 +1289,28 @@ public class Dto {
       String scanStatus,
       // QUEUED / INDEXING / INDEXED / ERROR / NOT_INDEXABLE y, si corresponde, el motivo.
       String indexStatus,
-      String indexError) {
+      String indexError,
+      // Si quien consulta puede eliminarla por quién es (RF-EVI-08). El estado de la evaluación se
+      // evalúa aparte.
+      boolean canDelete,
+      // En cuarentena porque el antivirus no puede revisarlo entero; indexError dice por qué y
+      // notAnalyzableCause (LIMITS / ENCRYPTED / UNREADABLE), de qué tipo es el motivo.
+      boolean notAnalyzable,
+      String notAnalyzableCause) {
+
+    public EvidenceDto {
+      controls = controls == null ? List.of() : List.copyOf(controls);
+    }
+
+    @Override
+    public List<EvidenceControlDto> controls() {
+      return Collections.unmodifiableList(controls);
+    }
 
     public EvidenceDto(
         UUID id,
         UUID evaluationId,
-        UUID controlId,
+        List<EvidenceControlDto> controls,
         String fileName,
         Long fileSize,
         String fileType,
@@ -1077,7 +1323,7 @@ public class Dto {
       this(
           id,
           evaluationId,
-          controlId,
+          controls,
           fileName,
           fileSize,
           fileType,
@@ -1088,6 +1334,9 @@ public class Dto {
           aiIndexed,
           scanStatus,
           aiIndexed ? "INDEXED" : "NOT_INDEXABLE",
+          null,
+          false,
+          false,
           null);
     }
   }
@@ -1100,7 +1349,12 @@ public class Dto {
   }
 
   public record UploadEvidenceResponseDto(
-      UUID id, String fileName, Long fileSize, String scanStatus) {}
+      UUID id,
+      String fileName,
+      Long fileSize,
+      String scanStatus,
+      boolean notAnalyzable,
+      String notAnalyzableCause) {}
 
   // ---- Evidence RAG (citas para el auditor) ----
   // Recuperación pura: ningún campo acá representa un veredicto. location es "Página N"
@@ -1122,6 +1376,22 @@ public class Dto {
       // true = el fragmento sale de evidencia SIN control asignado (global): «sin control
       // asignado».
       boolean unassigned) {
+
+    public EvidenceCitationDto withUnassigned(boolean value) {
+      return new EvidenceCitationDto(
+          evidenceId,
+          fileName,
+          location,
+          snippet,
+          score,
+          fragmentId,
+          citationId,
+          status,
+          position,
+          controlId,
+          stale,
+          value);
+    }
 
     public EvidenceCitationDto(
         UUID evidenceId, String fileName, String location, String snippet, double score) {

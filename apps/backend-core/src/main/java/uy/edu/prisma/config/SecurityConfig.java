@@ -1,11 +1,9 @@
 package uy.edu.prisma.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.crypto.SecretKey;
@@ -17,12 +15,11 @@ import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -33,9 +30,12 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import uy.edu.prisma.application.AgreementService;
+import uy.edu.prisma.application.CurrentUserService;
 
 @Configuration
 @EnableWebSecurity
@@ -91,7 +91,12 @@ public class SecurityConfig {
   }
 
   @Bean
-  public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+  public SecurityFilterChain filterChain(
+      HttpSecurity http,
+      JwtAuthenticationConverter jwtAuthenticationConverter,
+      AgreementService agreement,
+      ObjectMapper objectMapper)
+      throws Exception {
     http.cors(Customizer.withDefaults())
         .authorizeHttpRequests(
             auth ->
@@ -100,13 +105,22 @@ public class SecurityConfig {
                     // Versión y entorno: los muestra la pantalla de login, antes de autenticarse.
                     .requestMatchers("/api/version")
                     .permitAll()
+                    // El texto de los términos y la política (RNF-PRV-02): se lee sin ingresar.
+                    .requestMatchers(HttpMethod.GET, "/api/agreement")
+                    .permitAll()
                     .requestMatchers("/api/v1/docs/**", "/swagger-ui/**", "/swagger-ui.html")
                     .permitAll()
+                    // Todo lo demás pide un token de una cuenta que exista y esté habilitada.
                     .anyRequest()
-                    .authenticated())
+                    .hasAuthority(StoredAccountAuthorities.ACTIVE_ACCOUNT))
         .oauth2ResourceServer(
             oauth2 ->
-                oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
+                oauth2
+                    .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter))
+                    .accessDeniedHandler(new AccountAccessDeniedHandler()))
+        // RNF-PRV-03: después de autenticar y antes de autorizar.
+        .addFilterBefore(
+            new AgreementGateFilter(agreement, objectMapper), AuthorizationFilter.class);
 
     return http.build();
   }
@@ -132,30 +146,15 @@ public class SecurityConfig {
   }
 
   /**
-   * Convierte los roles de Keycloak (claim {@code realm_access.roles}) en autoridades Spring {@code
-   * ROLE_*}. El {@code JwtGrantedAuthoritiesConverter} por defecto solo lee scope/scp.
+   * El único punto donde un token se convierte en permisos, venga de Keycloak (RS256) o del
+   * decodificador local (HMAC): ver {@link StoredAccountAuthorities}. El {@code
+   * JwtGrantedAuthoritiesConverter} por defecto solo lee scope/scp.
    */
   @Bean
-  public JwtAuthenticationConverter jwtAuthenticationConverter() {
+  public JwtAuthenticationConverter jwtAuthenticationConverter(CurrentUserService currentUser) {
     JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-    converter.setJwtGrantedAuthoritiesConverter(SecurityConfig::extractRealmRoles);
+    converter.setJwtGrantedAuthoritiesConverter(new StoredAccountAuthorities(currentUser));
     return converter;
-  }
-
-  private static Collection<GrantedAuthority> extractRealmRoles(Jwt jwt) {
-    List<GrantedAuthority> authorities = new ArrayList<>();
-    Map<String, Object> realmAccess = jwt.getClaimAsMap("realm_access");
-    if (realmAccess != null) {
-      Object roles = realmAccess.get("roles");
-      if (roles instanceof Iterable<?> iterable) {
-        for (Object role : iterable) {
-          if (role != null && !role.toString().isBlank()) {
-            authorities.add(new SimpleGrantedAuthority("ROLE_" + role));
-          }
-        }
-      }
-    }
-    return authorities;
   }
 
   static class MissingIssuerCondition implements Condition {

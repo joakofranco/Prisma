@@ -13,8 +13,10 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -154,7 +156,8 @@ class CitationResultsIT {
     return evidenceRepo.save(
         Evidence.builder()
             .evaluation(evaluationRepo.getReferenceById(evaluationId))
-            .control(control == null ? null : controlRef(control))
+            .controls(
+                control == null ? new HashSet<>() : new HashSet<>(Set.of(controlRef(control))))
             .fileName("politica.pdf")
             .fileType(type)
             .storageKey("evidence/" + UUID.randomUUID())
@@ -183,7 +186,7 @@ class CitationResultsIT {
   @Test
   void theFirstQuerySearchesAndSavesTheSecondReturnsWhatIsSaved() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev), fresh("e::4", 0.6, ev)));
 
     List<EvidenceCitationDto> first = evidenceService.getCitations(evaluationId, controlId);
@@ -193,14 +196,15 @@ class CitationResultsIT {
     assertEquals("PENDING", first.get(0).status());
     assertNotNull(first.get(0).citationId());
     assertEquals(first.get(0).citationId(), second.get(0).citationId());
-    verify(aiClient, org.mockito.Mockito.times(1)).citations(any(), any(), any(), anyString());
+    verify(aiClient, org.mockito.Mockito.times(1))
+        .citations(any(), any(), any(), anyString(), any());
     assertEquals(2, count("SELECT count(*) FROM prisma.evidence_citation_result"));
   }
 
   @Test
   void refreshingKeepsTheDecisionsOfTheFragmentsThatStillAppear() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev), fresh("e::4", 0.6, ev)));
     List<EvidenceCitationDto> first = evidenceService.getCitations(evaluationId, controlId);
     UUID acceptedId = first.get(0).citationId();
@@ -219,7 +223,7 @@ class CitationResultsIT {
                     acceptedId))));
 
     // La búsqueda nueva reordena, suma un fragmento y ya no trae e::4.
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::7", 0.95, ev), fresh("e::0", 0.8, ev)));
     List<EvidenceCitationDto> refreshed = evidenceService.refreshCitations(evaluationId, controlId);
 
@@ -237,7 +241,7 @@ class CitationResultsIT {
   @Test
   void decisionsSurviveAReload() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     UUID id = evidenceService.getCitations(evaluationId, controlId).get(0).citationId();
     feedbackService.record(
@@ -263,7 +267,7 @@ class CitationResultsIT {
   @Test
   void theDatabaseDoesNotAllowTheSameFragmentTwiceForAControl() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     evidenceService.getCitations(evaluationId, controlId);
 
@@ -280,7 +284,7 @@ class CitationResultsIT {
   @Test
   void theSameFragmentIdInAnotherControlIsFine() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
 
     evidenceService.getCitations(evaluationId, controlId);
@@ -292,7 +296,7 @@ class CitationResultsIT {
   @Test
   void deletingTheEvidenceDeletesItsSavedCitations() {
     Evidence ev = evidence(controlId, "application/pdf");
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev.getId())));
     evidenceService.getCitations(evaluationId, controlId);
 
@@ -304,7 +308,7 @@ class CitationResultsIT {
   @Test
   void whenTheEvidenceChangesTheDecidedCitationsAreMarkedStaleAndRefreshedOnTheNextQuery() {
     Evidence ev = evidence(controlId, "application/pdf");
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev.getId()), fresh("e::1", 0.8, ev.getId())));
     List<EvidenceCitationDto> first = evidenceService.getCitations(evaluationId, controlId);
     feedbackService.record(
@@ -331,7 +335,7 @@ class CitationResultsIT {
             "SELECT count(*) FROM prisma.evidence_citation_result WHERE stale AND status = 'REJECTED'"));
 
     // La próxima consulta vuelve a buscar y conserva la decisión del fragmento que sigue.
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev.getId()), fresh("e::9", 0.7, ev.getId())));
     List<EvidenceCitationDto> after = evidenceService.getCitations(evaluationId, controlId);
 
@@ -344,7 +348,7 @@ class CitationResultsIT {
   @Test
   void ifTheAssistantIsDownTheStaleSavedCitationsAreStillShown() {
     Evidence ev = evidence(controlId, "application/pdf");
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev.getId())));
     List<EvidenceCitationDto> first = evidenceService.getCitations(evaluationId, controlId);
     feedbackService.record(
@@ -361,7 +365,7 @@ class CitationResultsIT {
                     ev.getId(),
                     first.get(0).citationId()))));
     indexService.markIndexed(ev.getId());
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenThrow(new uy.edu.prisma.domain.exception.AiUnavailableException("caída", null));
 
     List<EvidenceCitationDto> shown = evidenceService.getCitations(evaluationId, controlId);
@@ -375,7 +379,7 @@ class CitationResultsIT {
   @Test
   void rejectingTheOnlyBackingCitationRevertsTheVerdictThatCameFromIt() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     UUID id = evidenceService.getCitations(evaluationId, controlId).get(0).citationId();
     feedbackService.record(
@@ -408,7 +412,7 @@ class CitationResultsIT {
   @Test
   void aVerdictConfirmedByHandSurvivesRejectingTheCitation() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     UUID id = evidenceService.getCitations(evaluationId, controlId).get(0).citationId();
     feedbackService.record(
@@ -433,7 +437,7 @@ class CitationResultsIT {
   @Test
   void undoRemovesTheVerdictAndLeavesTheCitationUndecided() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     UUID id = evidenceService.getCitations(evaluationId, controlId).get(0).citationId();
     feedbackService.record(
@@ -455,7 +459,7 @@ class CitationResultsIT {
   @Test
   void leavingTheAuditDropsTheSavedCitationsButKeepsTheVerdict() {
     UUID ev = evidence(controlId, "application/pdf").getId();
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev)));
     UUID id = evidenceService.getCitations(evaluationId, controlId).get(0).citationId();
     feedbackService.record(
@@ -480,7 +484,7 @@ class CitationResultsIT {
   void enteringTheAuditQueuesOnePrecomputeJobAndItSavesTheCitations() {
     Evidence ev = evidence(controlId, "application/pdf");
     indexService.markIndexed(ev.getId());
-    when(aiClient.citations(any(), any(), any(), anyString()))
+    when(aiClient.citations(any(), any(), any(), anyString(), any()))
         .thenReturn(List.of(fresh("e::0", 0.9, ev.getId())));
 
     events.publishEvent(
@@ -506,7 +510,7 @@ class CitationResultsIT {
     // El auditor las encuentra listas: la consulta no vuelve a buscar.
     reset(aiClient);
     assertEquals(1, evidenceService.getCitations(evaluationId, controlId).size());
-    verify(aiClient, never()).citations(any(), any(), any(), anyString());
+    verify(aiClient, never()).citations(any(), any(), any(), anyString(), any());
   }
 
   // ===================================================================== indexación con estado
@@ -525,7 +529,7 @@ class CitationResultsIT {
         "QUEUED",
         jdbc.queryForObject(
             "SELECT index_status FROM prisma.evidence WHERE id = ?", String.class, ev.getId()));
-    when(aiClient.ingest(any(), any(), any(), any(), anyString(), anyString())).thenReturn(true);
+    when(aiClient.ingest(any(), any(), any(), anyString(), anyString())).thenReturn(true);
 
     AiJob job = claimOne();
     assertEquals(AiJob.Type.EVIDENCE_INDEX, job.getType());
@@ -546,7 +550,7 @@ class CitationResultsIT {
   void aFailedIndexingRetriesAndThenEndsInErrorWithTheReason() {
     Evidence ev = evidence(controlId, "application/pdf");
     enqueue(ev);
-    when(aiClient.ingest(any(), any(), any(), any(), anyString(), anyString())).thenReturn(false);
+    when(aiClient.ingest(any(), any(), any(), anyString(), anyString())).thenReturn(false);
 
     runner.run(claimOne()); // 1.er intento: vuelve a la cola
     assertEquals(
@@ -569,7 +573,7 @@ class CitationResultsIT {
   void retryingAnErroredEvidenceQueuesANewJobAndCanSucceed() {
     Evidence ev = evidence(controlId, "application/pdf");
     enqueue(ev);
-    when(aiClient.ingest(any(), any(), any(), any(), anyString(), anyString())).thenReturn(false);
+    when(aiClient.ingest(any(), any(), any(), anyString(), anyString())).thenReturn(false);
     runner.run(claimOne());
     runner.run(claimOne());
 
@@ -583,7 +587,7 @@ class CitationResultsIT {
     assertNull(
         jdbc.queryForObject(
             "SELECT index_error FROM prisma.evidence WHERE id = ?", String.class, ev.getId()));
-    when(aiClient.ingest(any(), any(), any(), any(), anyString(), anyString())).thenReturn(true);
+    when(aiClient.ingest(any(), any(), any(), anyString(), anyString())).thenReturn(true);
     runner.run(claimOne());
 
     assertEquals(

@@ -218,6 +218,12 @@
       </#if>
 
       <@loginFooter.content/>
+
+      <#-- RNF-PRV-02: la aplicación sirve el texto sin sesión, en el mismo origen (detrás de NGINX).
+           En otra pestaña, para no abandonar el ingreso. -->
+      <p class="prisma-terms">
+        <a id="prisma-terms-link" href="/terminos" target="_blank" rel="noopener">${msg("prismaTermsLink")}</a>
+      </p>
     </main>
   </div>
 </div>

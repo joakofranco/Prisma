@@ -132,6 +132,17 @@ describe('ReportVerifier (RF-REP-06)', () => {
     expect(wrapper.find('[data-test="verifier-result"]').exists()).toBe(false);
   });
 
+  it('sin respuesta del servidor lo explica en español', async () => {
+    reportsService.verify.mockRejectedValue(
+      Object.assign(new Error('timeout of 150000ms exceeded'), { code: 'ECONNABORTED' }),
+    );
+    const wrapper = mount(ReportVerifier);
+
+    await pickAndRun(wrapper);
+
+    expect(wrapper.find('[data-test="verifier-error"]').text()).toContain('Vuelva a intentarlo');
+  });
+
   it('un PDF de más de 50 MB ni se envía', async () => {
     const wrapper = mount(ReportVerifier);
     const big = new File(['x'], 'grande.pdf');

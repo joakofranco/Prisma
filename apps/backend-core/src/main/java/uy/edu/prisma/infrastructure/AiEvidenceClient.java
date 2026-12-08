@@ -60,12 +60,7 @@ public class AiEvidenceClient {
 
   /** Devuelve true si backend-ai reporta al menos un fragmento indexado. */
   public boolean ingest(
-      UUID organizationId,
-      UUID evaluationId,
-      UUID evidenceId,
-      UUID controlId,
-      String fileName,
-      String fileUrl) {
+      UUID organizationId, UUID evaluationId, UUID evidenceId, String fileName, String fileUrl) {
     try {
       IngestResponse response =
           restClient
@@ -77,7 +72,6 @@ public class AiEvidenceClient {
                       organizationId.toString(),
                       evaluationId.toString(),
                       evidenceId.toString(),
-                      controlId != null ? controlId.toString() : null,
                       fileName,
                       fileUrl))
               .retrieve()
@@ -93,12 +87,17 @@ public class AiEvidenceClient {
   }
 
   /**
-   * Recuperación pura de fragmentos relevantes; nunca un veredicto. Lista vacía solo si backend-ai
-   * respondió sin resultados; si no responde (caído, colgado o con error) lanza {@link
-   * AiUnavailableException} para que la pantalla distinga «IA no disponible» de «sin resultados».
+   * Recuperación pura de fragmentos relevantes de las evidencias indicadas (las vinculadas al
+   * control más las globales); nunca un veredicto. Lista vacía solo si backend-ai respondió sin
+   * resultados; si no responde (caído, colgado o con error) lanza {@link AiUnavailableException}
+   * para que la pantalla distinga «IA no disponible» de «sin resultados».
    */
   public List<EvidenceCitationDto> citations(
-      UUID organizationId, UUID evaluationId, UUID controlId, String query) {
+      UUID organizationId,
+      UUID evaluationId,
+      UUID controlId,
+      String query,
+      List<UUID> evidenceIds) {
     try {
       CitationsResponse response =
           restClient
@@ -109,7 +108,7 @@ public class AiEvidenceClient {
                   new CitationsRequest(
                       organizationId.toString(),
                       evaluationId.toString(),
-                      controlId != null ? controlId.toString() : null,
+                      evidenceIds.stream().map(UUID::toString).toList(),
                       query,
                       null))
               .retrieve()
@@ -491,7 +490,7 @@ public class AiEvidenceClient {
         null,
         null,
         false,
-        c.unassigned());
+        false);
   }
 
   // El JSON de estos records tiene que matchear los BaseModel de Pydantic en backend-ai
@@ -500,7 +499,6 @@ public class AiEvidenceClient {
       @JsonProperty("organization_id") String organizationId,
       @JsonProperty("evaluation_id") String evaluationId,
       @JsonProperty("evidence_id") String evidenceId,
-      @JsonProperty("control_id") String controlId,
       @JsonProperty("file_name") String fileName,
       @JsonProperty("file_url") String fileUrl) {}
 
@@ -509,7 +507,7 @@ public class AiEvidenceClient {
   private record CitationsRequest(
       @JsonProperty("organization_id") String organizationId,
       @JsonProperty("evaluation_id") String evaluationId,
-      @JsonProperty("control_id") String controlId,
+      @JsonProperty("evidence_ids") List<String> evidenceIds,
       String query,
       @JsonProperty("top_k") Integer topK) {}
 
@@ -556,7 +554,6 @@ public class AiEvidenceClient {
 
   private record Citation(
       @JsonProperty("fragment_id") String fragmentId,
-      boolean unassigned,
       @JsonProperty("evidence_id") String evidenceId,
       @JsonProperty("file_name") String fileName,
       String location,

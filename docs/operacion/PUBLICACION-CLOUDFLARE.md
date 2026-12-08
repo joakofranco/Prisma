@@ -42,7 +42,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml -f docker-compos
 
 1. **Firewall del proveedor** (el panel del VPS, no solo `ufw`): bloquear todo el tráfico entrante. Dejar solo SSH desde tu IP o desde la VPN, y el puerto de la VPN si el VPS la aloja. Docker publica puertos saltándose `ufw`, por eso el firewall del proveedor es el que cuenta.
 2. Completar el `.env` con las variables de la tabla.
-3. Levantar con los tres archivos de compose (comando de arriba). `make deploy-cloudflare DOMINIO=prisma.tudominio.com` hace los pasos 2 y 3: guarda una copia del `.env`, agrega el dominio a `PUBLIC_BASE_URL`, `CORS_ALLOWED_ORIGINS`, `KEYCLOAK_TRUSTED_ISSUERS` y `KEYCLOAK_ISSUER_URL` (sin duplicar, se puede repetir en cada despliegue), levanta el stack y comprueba que el issuer que anuncia Keycloak está entre los de confianza; sin eso la API responde 401 y la sesión se cierra. Exige `INTERNAL_BIND_IP` en el `.env`.
+3. Levantar con los tres archivos de compose (comando de arriba). `make deploy-cloudflare DOMINIO=prisma.tudominio.com` hace los pasos 2 y 3: guarda una copia del `.env`, agrega el dominio a `PUBLIC_BASE_URL`, `CORS_ALLOWED_ORIGINS`, `KEYCLOAK_TRUSTED_ISSUERS` y `KEYCLOAK_ISSUER_URL` (sin duplicar, se puede repetir en cada despliegue), levanta el stack y comprueba que el issuer que anuncia Keycloak está entre los de confianza; sin eso la API responde 401 y la sesión se cierra. Exige `INTERNAL_BIND_IP` en el `.env`. Por defecto usa `PROD=0` (sin `docker-compose.prod.yml`): informa el entorno al empezar y avisa si no es un despliegue de producción; para producción, ver [`Pasar-a-Produccion.md`](Pasar-a-Produccion.md).
 4. Comprobar desde otra máquina, fuera de la VPN, que no responde ningún puerto del VPS: `nmap -Pn <ip-del-vps>`.
 
 ## Pasos en Cloudflare
@@ -115,7 +115,7 @@ En la consola de Keycloak (acceso por VPN), realm `prisma` → Clients → `pris
 ## Límites de Cloudflare que afectan a PRISMA
 
 - **Tamaño de subida:** los planes Free y Pro aceptan cuerpos de hasta 100 MB. Las evidencias admiten hasta 100 MB (`EVIDENCE_MAX_SIZE`), así que un archivo cerca del tope puede fallar en Cloudflare antes de llegar a NGINX. Opciones: bajar el máximo a unos 90 MB o usar un plan con límite mayor.
-- **Tiempo de espera:** Cloudflare corta con error 524 las peticiones que tardan más de unos 100 segundos sin respuesta. Las respuestas lentas de la IA podrían superarlo.
+- **Tiempo de espera:** Cloudflare corta con error 524 las peticiones que tardan más de unos 100 segundos sin respuesta. Las respuestas lentas de la IA podrían superarlo. En una subida, una vez recibido el archivo, `backend-core` espera al antivirus hasta 60 s (`CLAMAV_TIMEOUT`): dejarlo bien por debajo de ese corte. Es un límite menor que los 130 s de NGINX y no se cambia desde el repositorio; si salta, la evidencia puede haberse guardado igual (ver [«Tiempos de una subida»](../arquitectura/Arquitectura.md#6c-tiempos-de-una-subida)).
 - **IP del VPS:** mientras exista algún registro (A, MX, histórico) que apunte a la IP del VPS, esa IP puede estar expuesta. Revisarlos y, si se filtró, cambiar la IP del VPS.
 - Los límites exactos de cada plan cambian con el tiempo: confirmarlos en el panel.
 

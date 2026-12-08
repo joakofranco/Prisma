@@ -74,7 +74,8 @@ class EvidenceUploadRealAntivirusTest {
         clamAv,
         auditLog,
         mock(EvidenceIndexService.class),
-        mock(EvidenceCitationStore.class));
+        mock(EvidenceCitationStore.class),
+        mock(uy.edu.prisma.domain.repository.EvaluationResponseRepository.class));
   }
 
   private ClamAvClient realClamAv() {
@@ -130,6 +131,27 @@ class EvidenceUploadRealAntivirusTest {
     verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     verify(evidenceRepo, never()).save(any());
     verify(auditLog).recordIndependently(eq("EVIDENCE_SCAN_INFECTED"), any(), contains("Eicar"));
+  }
+
+  @Test
+  void anEicarInsideAZip64IsNeverStoredAsClean() {
+    EvidenceService service = serviceWith(realClamAv());
+    MockMultipartFile file =
+        new MockMultipartFile(
+            "file",
+            "eicar64.zip",
+            "application/zip",
+            UnscannableContentInspectorTest.zip64(
+                "eicar.txt", EICAR.getBytes(StandardCharsets.US_ASCII)));
+
+    try {
+      UploadEvidenceResponseDto result = service.upload(eval.getId(), null, null, file);
+      assertEquals("QUARANTINED", result.scanStatus());
+      assertTrue(result.notAnalyzable());
+    } catch (MalwareDetectedException detected) {
+      assertTrue(detected.getSignature().toUpperCase().contains("EICAR"));
+    }
+    verify(auditLog, never()).recordIndependently(eq("EVIDENCE_SCAN_CLEAN"), any(), any());
   }
 
   @Test

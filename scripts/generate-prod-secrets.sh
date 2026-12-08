@@ -7,8 +7,9 @@ ENV_FILE="${ENV_FILE:-.env}"
 SOLO_SI_PRODUCCION=0
 [ "${1:-}" = "--if-production" ] && SOLO_SI_PRODUCCION=1
 
-VALOR_INICIAL='Admin1234!'
-VALOR_INICIAL_LARGO='Admin1234!!!'
+# Huellas SHA-256 de los valores iniciales que traía antes .env.example: los .env creados entonces
+# se siguen reconociendo como pendientes sin escribir esos valores acá.
+HUELLAS_INICIALES=" 5ce41ada64f1e8ffb0acfaafa622b141438f3a5777785e7f0b830fb73e40d3d6 da6b69536df0b3848473f2299921bf29d2cf87b2c11a630ca7b572433da1217d "
 
 ENTRADAS=(
   "POSTGRES_PASSWORD|PostgreSQL (base principal)|POSTGRES_USER"
@@ -36,10 +37,19 @@ leer() {
   printf '%s' "$linea"
 }
 
+huella() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+  else
+    printf '%s' "$1" | openssl dgst -sha256 -r | cut -d' ' -f1
+  fi
+}
+
 es_inicial() {
   local v="$1" minus
   minus="$(printf '%s' "$v" | tr '[:upper:]' '[:lower:]')"
-  [ -z "$v" ] || [ "$v" = "$VALOR_INICIAL" ] || [ "$v" = "$VALOR_INICIAL_LARGO" ] || [ "$v" = "admin" ] || [ "${minus#change_me}" != "$minus" ]
+  if [ -z "$v" ] || [ "$v" = "admin" ] || [ "${minus#change_me}" != "$minus" ]; then return 0; fi
+  [[ "$HUELLAS_INICIALES" == *" $(huella "$v") "* ]]
 }
 
 aleatorio() {
@@ -80,6 +90,9 @@ if [ "$SOLO_SI_PRODUCCION" = 1 ] && [ "$(leer ENV)" != "production" ]; then
   exit 0
 fi
 
+# La cuenta semilla de la aplicación tiene su propia variable; su valor no se muestra.
+ENV_FILE="$ENV_FILE" bash scripts/ensure-seed-password.sh
+
 respaldo=""
 pendientes=()
 for entrada in "${ENTRADAS[@]}"; do
@@ -88,7 +101,7 @@ for entrada in "${ENTRADAS[@]}"; do
 done
 portainer_archivo=".secrets/portainer_admin_password"
 generar_portainer=0
-if [ ! -s "$portainer_archivo" ] || [ "$(tr -d '\r\n' < "$portainer_archivo")" = "$VALOR_INICIAL_LARGO" ]; then
+if [ ! -s "$portainer_archivo" ] || es_inicial "$(tr -d '\r\n' < "$portainer_archivo")"; then
   generar_portainer=1
 fi
 
@@ -196,7 +209,8 @@ if es_inicial "$(leer KEYCLOAK_ADMIN_CLIENT_SECRET)"; then
   echo " al .env antes de recrear backend-core."
 fi
 echo ""
-echo " El usuario inicial de la aplicación es admin@prisma.local con contraseña $VALOR_INICIAL;"
-echo " Keycloak obliga a cambiarla en el primer inicio de sesión."
+echo " Usuario inicial de la aplicación: admin@prisma.local. En una instalación nueva su contraseña es"
+echo " KEYCLOAK_SEED_ADMIN_PASSWORD de $ENV_FILE (no se muestra acá) y Keycloak obliga a cambiarla en"
+echo " el primer inicio de sesión. Si el realm ya existía, la contraseña de la cuenta no cambia."
 echo "=================================================================================="
 echo ""

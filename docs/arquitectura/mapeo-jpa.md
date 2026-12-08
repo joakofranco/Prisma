@@ -64,10 +64,13 @@
 | `AuditControlVerdict` | `audit_control_verdicts` | `prisma` |
 | `EvaluationControlFlag` | `evaluation_control_flags` | `prisma` |
 | `EvaluationSubcategoryComment` | `evaluation_subcategory_comments` | `prisma` |
+| `EvaluationChange` | `evaluation_change_history` | `prisma` |
+| `EvaluationOrgComment` | `evaluation_org_comments` | `prisma` |
 | `PlanDefaultDeadline` | `plan_default_deadlines` | `prisma` |
 | `SessionSettings` | `session_settings` | `prisma` |
 | `PlatformService` | `platform_services` | `prisma` |
 | `AlertSettings` | `alert_settings` | `prisma` |
+| `AgreementAcceptance` | `agreement_acceptances` | `prisma` |
 
 ---
 
@@ -287,6 +290,8 @@ solo tiene sentido en el contexto de esa entidad.
 | `control` | `control_id` | `@ManyToOne(LAZY)`, `nullable=false` |
 | `compliant` | `compliant` | `Boolean`, `@Builder.Default = false` — reemplazó a un `level INT` en V11 (ver [normalización](diagramas/normalizacion-bd.md)) |
 | `respondedBy` | `responded_by` | `@ManyToOne(LAZY)`, nullable |
+| `automatic` | `automatic` | «No cumple» puesto automáticamente por el Requisito (V49, RF-EVA-05) |
+| `ownCompliant`, `ownRespondedBy`, `ownRespondedAt` | `own_*` | respuesta de una persona que la marca reemplazó, para restaurarla; `own_responded_by` es FK con `ON DELETE SET NULL` |
 
 Restricción `UNIQUE(evaluation_id, control_id)` a nivel DB (no expresada como anotación JPA —
 Hibernate no la valida en memoria, la hace cumplir Postgres): una evaluación tiene **una sola**
@@ -322,7 +327,7 @@ original, no es una restricción que Hibernate haga cumplir contra una columna `
 
 | Campo | Columna | Nota |
 |---|---|---|
-| `control` | `control_id` | `@ManyToOne(LAZY)`, **nullable** — evidencia puede no estar atada a un control puntual |
+| `controls` | tabla `evidence_controls` | `@ManyToMany(LAZY)` `Set<CatalogControl>` (migración `V50`) — un archivo puede respaldar varios controles; vacío = evidencia sin control asignado |
 | `storageKey` | `storage_key` | `@Column(nullable=false, length=500)` — clave del objeto en RustFS (S3), no la URL (las URLs son firmadas y expiran) |
 | `aiIndexed` | `ai_indexed` | `boolean` primitivo (no `Boolean`) — único caso del modelo; `@Builder.Default = false` |
 
@@ -452,10 +457,13 @@ Entidades simples, sin colecciones, agregadas después de las anteriores:
 | `AuditControlVerdict` | Dictamen del auditor sobre un control de una evaluación (`VALIDATED`, `NOT_VALIDATED`, `NEEDS_MORE_EVIDENCE`). Único por evaluación y control. Desde V42 lleva `source` (`MANUAL`/`CITATION`) y `source_ref` (`jsonb`, la cita que lo respalda; un CHECK exige uno si y solo si el otro). | `@ManyToOne` a `Evaluation`, `CatalogControl` y `User` (quien lo fijó) |
 | `EvaluationControlFlag` | Control marcado para revisar dentro de una evaluación. Único por evaluación y control. | `@ManyToOne` a `Evaluation`, `CatalogControl` y `User` |
 | `EvaluationSubcategoryComment` | Comentario por subcategoría de una evaluación. Único por evaluación y subcategoría. | `@ManyToOne` a `Evaluation`, `CatalogSubcategory` y `User` |
+| `EvaluationChange` | Cambio de una respuesta o de un comentario de subcategoría (valor anterior y nuevo, autor, fecha y cuándo figuró en la bitácora). | `@ManyToOne` a `Evaluation` y a `CatalogControl` o `CatalogSubcategory`; los autores son ids sin FK |
+| `EvaluationOrgComment` | Comentario propio del Responsable de Organización sobre un control o una subcategoría (V51). Varios por destino. | `@ManyToOne` a `Evaluation`, `CatalogControl` o `CatalogSubcategory` (exactamente uno) y `User` (autor, nullable) |
 | `PlanDefaultDeadline` | Plazo por defecto, en meses, de las acciones del plan de mejora para cada prioridad. La clave es la prioridad. | — |
 | `SessionSettings` | Tiempo de inactividad y aviso previo al cierre de sesión. Fila única. | — |
 | `PlatformService` | Servicio de la infraestructura del lanzador de Servicios, con su URL editable. | — |
 | `AlertSettings` | Configuración del correo de alertas de Alertmanager. Fila única; la contraseña SMTP no se persiste. | — |
+| `AgreementAcceptance` | Aceptación de una versión de los términos de uso y privacidad, con el SHA-256 del texto. Única por usuario y versión (V54). | Ninguna: `userId` es un `UUID` suelto, para que la constancia sobreviva a la eliminación del usuario |
 
 Además, `User.organizations` (tabla `user_organizations`) es una relación `@ManyToMany`, igual que
 `CatalogControl` con sus subcategorías (tabla `catalog_control_subcategories`). La tabla `shedlock`

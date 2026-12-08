@@ -190,6 +190,17 @@ describe('buildActionPlan: otras acciones', () => {
     }
   });
 
+  it('Cuestionario: la entrada del responsable que no responde; deshabilitado al archivar', () => {
+    for (const status of STATUSES) {
+      const entry = secondary(plan('ORG_RESPONSIBLE', status), 'questionnaire');
+      expect(entry?.to, status).toBe('/evaluations/ev-1/respond');
+      expect(entry?.disabled, status).toBe(status === 'ARCHIVED');
+    }
+    for (const role of ['PRISMA_ADMIN', 'INTERNAL_EVALUATOR', 'AUDITOR', 'VIEWER'] as PlanRole[]) {
+      expect(secondary(plan(role, 'IN_PROGRESS'), 'questionnaire'), role).toBeUndefined();
+    }
+  });
+
   it('Auditoría: solo ADMIN y auditor; deshabilitado al archivar y no se repite en En auditoría', () => {
     expect(secondary(plan('INTERNAL_EVALUATOR', 'READY_FOR_AUDIT'), 'audit')).toBeUndefined();
     expect(secondary(plan('VIEWER', 'READY_FOR_AUDIT'), 'audit')).toBeUndefined();
@@ -290,5 +301,24 @@ describe('buildActionPlan: documentación y revisión', () => {
       expect(t?.to, role).toBe('/audit/ev-1');
     }
     expect(tool(plan('AUDITOR', 'RETURNED'), 'observations')).toBeUndefined();
+  });
+});
+
+describe('acciones deshabilitadas por el estado', () => {
+  it('explican por qué', () => {
+    for (const status of ['READY_FOR_AUDIT', 'ARCHIVED'] as const) {
+      const respond = buildActionPlan({
+        status,
+        evaluationId: 'ev-1',
+        hasRole: (...roles) => roles.includes('PRISMA_ADMIN'),
+        canDelete: false,
+        showAuditorObservations: false,
+        evidenceCount: null,
+        observations: null,
+      }).secondary.find((a) => a.key === 'respond');
+
+      expect(respond?.disabled).toBe(true);
+      expect(respond?.disabledReason).toContain('ya no admite cambios');
+    }
   });
 });

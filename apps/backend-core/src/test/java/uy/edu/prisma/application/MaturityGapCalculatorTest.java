@@ -40,7 +40,7 @@ class MaturityGapCalculatorTest {
     answer(responses, c2, false);
 
     MaturityGapCalculator.Gap gap =
-        MaturityGapCalculator.compute(1, List.of(c1, c2, c3), responses, null);
+        MaturityGapCalculator.compute(1, 3, List.of(c1, c2, c3), responses, null);
 
     assertEquals(2, gap.nextLevel());
     assertEquals(1, gap.missingControls().size());
@@ -53,7 +53,7 @@ class MaturityGapCalculatorTest {
     CatalogControl c1 = control("C1", 1);
 
     MaturityGapCalculator.Gap gap =
-        MaturityGapCalculator.compute(0, List.of(c1), new HashMap<>(), null);
+        MaturityGapCalculator.compute(0, 1, List.of(c1), new HashMap<>(), null);
 
     assertEquals(1, gap.nextLevel());
     assertEquals(MaturityGapCalculator.STATUS_UNANSWERED, gap.missingControls().get(0).status());
@@ -66,7 +66,7 @@ class MaturityGapCalculatorTest {
 
     MaturityGapCalculator.Gap gap =
         MaturityGapCalculator.compute(
-            1, List.of(inProfile, outOfProfile), new HashMap<>(), Set.of(inProfile.getId()));
+            1, 2, List.of(inProfile, outOfProfile), new HashMap<>(), Set.of(inProfile.getId()));
 
     assertEquals(2, gap.nextLevel());
     assertEquals(1, gap.missingControls().size());
@@ -81,6 +81,7 @@ class MaturityGapCalculatorTest {
     MaturityGapCalculator.Gap gap =
         MaturityGapCalculator.compute(
             1,
+            3,
             List.of(lvl2OutOfProfile, lvl3InProfile),
             new HashMap<>(),
             Set.of(lvl3InProfile.getId()));
@@ -95,7 +96,8 @@ class MaturityGapCalculatorTest {
     Map<UUID, EvaluationResponse> responses = new HashMap<>();
     answer(responses, c1, true);
 
-    MaturityGapCalculator.Gap gap = MaturityGapCalculator.compute(1, List.of(c1), responses, null);
+    MaturityGapCalculator.Gap gap =
+        MaturityGapCalculator.compute(1, 1, List.of(c1), responses, null);
 
     assertNull(gap.nextLevel());
     assertTrue(gap.missingControls().isEmpty());
@@ -106,7 +108,34 @@ class MaturityGapCalculatorTest {
     CatalogControl c2 = control("C2", 2);
 
     MaturityGapCalculator.Gap gap =
-        MaturityGapCalculator.compute(1, List.of(c2), new HashMap<>(), Set.of());
+        MaturityGapCalculator.compute(1, 2, List.of(c2), new HashMap<>(), Set.of());
+
+    assertNull(gap.nextLevel());
+    assertTrue(gap.missingControls().isEmpty());
+  }
+
+  @Test
+  void neverProposesALevelAboveTheTarget() {
+    CatalogControl c1 = control("C1", 1);
+    CatalogControl c3 = control("C3", 3);
+    Set<UUID> profile = Set.of(c1.getId(), c3.getId());
+    Map<UUID, EvaluationResponse> responses = new HashMap<>();
+    answer(responses, c1, true);
+
+    // Alcanzó el objetivo (1): el control de nivel 3 del perfil no es una brecha de nivel.
+    MaturityGapCalculator.Gap gap =
+        MaturityGapCalculator.compute(1, 1, List.of(c1, c3), responses, profile);
+
+    assertNull(gap.nextLevel());
+    assertTrue(gap.missingControls().isEmpty());
+  }
+
+  @Test
+  void aSubcategoryTheProfileDoesNotRequireHasNoGap() {
+    CatalogControl c1 = control("C1", 1);
+
+    MaturityGapCalculator.Gap gap =
+        MaturityGapCalculator.compute(0, null, List.of(c1), new HashMap<>(), Set.of());
 
     assertNull(gap.nextLevel());
     assertTrue(gap.missingControls().isEmpty());
