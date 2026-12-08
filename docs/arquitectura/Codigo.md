@@ -56,7 +56,7 @@ uy.edu.prisma
 | `AntivirusAlertCheck` | Base de las dos comprobaciones de alertas de clamd: cuándo se repite la muestra y cuándo se vuelve a escribir en el log. |
 | `AntivirusLimitsAlertCheck` | Tarea programada que comprueba con una muestra inofensiva que clamd avise cuando se superan sus límites (`AlertExceedsMax`); avisa por log y métrica, sin bloquear subidas. |
 | `AntivirusEncryptedAlertCheck` | Lo mismo para el contenido cifrado (`AlertEncrypted`), con un ZIP inofensivo marcado como cifrado. |
-| `UnscannableContentInspector` | Sobre lo que clamd da por limpio, busca en ZIP y `.docx` lo que clamd no abre y no avisa (métodos de compresión no admitidos, ZIP anidados dañados, Office con contraseña). |
+| `UnscannableContentInspector` | Sobre lo que clamd da por limpio, busca en ZIP y `.docx` lo que clamd no abre y no avisa (métodos de compresión no admitidos, formato ZIP64, ZIP anidados dañados, Office con contraseña). |
 | `EmailSettingsService` | Configuración del servidor SMTP de Keycloak (recuperación de contraseña, invitaciones) y envío de un correo de prueba. |
 | `AlertSettingsService` | Configuración del correo de alertas de Alertmanager: valida, guarda en `alert_settings`, reescribe la configuración de Alertmanager y envía una alerta de prueba. |
 | `SessionSettingsService` | Tiempo de inactividad y aviso previo al cierre de sesión. |
