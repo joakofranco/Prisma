@@ -53,6 +53,7 @@ class SecurityConfigTest {
   private Set<String> names(Jwt token) {
     return authorities(token).stream()
         .map(GrantedAuthority::getAuthority)
+        .filter(name -> !name.startsWith("FACTOR_"))
         .collect(Collectors.toSet());
   }
 

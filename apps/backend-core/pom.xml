@@ -8,7 +8,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.16</version>
+        <version>4.0.10</version>
         <relativePath/>
     </parent>
 
@@ -26,23 +26,13 @@
              corrompido en runtime (p.ej. "ó" -> "Ã³") aunque el .java en sí esté en UTF-8. -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <springdoc.version>2.9.0</springdoc.version>
-        <shedlock.version>6.3.1</shedlock.version>
+        <springdoc.version>3.0.3</springdoc.version>
+        <shedlock.version>7.12.0</shedlock.version>
         <awssdk.version>2.31.50</awssdk.version>
         <keycloak.version>26.7.2</keycloak.version>
-        <testcontainers.version>1.21.0</testcontainers.version>
         <jacoco.version>0.8.13</jacoco.version>
         <spotless.version>3.10.1</spotless.version>
         <checkstyle.version>10.21.1</checkstyle.version>
-        <!-- Overrides puntuales sobre lo que trae spring-boot-starter-parent, por CVEs (Trivy):
-             netty (via lettuce-core/spring-data-redis) CVE-2026-59901 y CVE-2026-75595, postgresql
-             driver CVE-2026-54291, jackson (CVE-2026-89407, 89425, 68497, 91776, 91777) y tomcat
-             embebido (CVE-2026-65182, 65905, 68525). Propiedades reconocidas por el BOM de Spring
-             Boot. Quitar cada override cuando el parent traiga una versión igual o mayor. -->
-        <netty.version>4.1.139.Final</netty.version>
-        <jackson-bom.version>2.21.8</jackson-bom.version>
-        <tomcat.version>10.1.61</tomcat.version>
-        <postgresql.version>42.7.12</postgresql.version>
         <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     </properties>
 
@@ -50,11 +40,15 @@
         <!-- ============ Web ============ -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
         </dependency>
 
         <!-- ============ Persistencia ============ -->
@@ -78,8 +72,8 @@
             <scope>runtime</scope>
         </dependency>
         <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-core</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>
@@ -99,11 +93,11 @@
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-oauth2-client</artifactId>
+            <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
         </dependency>
         <!-- Implementación pura Java del Argon2 que usa Spring Security's Argon2PasswordEncoder.
              Reemplaza a argon2-jvm (de.mkammerer): esa librería carga un binario nativo via JNA
@@ -191,20 +185,33 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient-test</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
-            <artifactId>junit-jupiter</artifactId>
-            <version>${testcontainers.version}</version>
+            <artifactId>testcontainers-junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.testcontainers</groupId>
-            <artifactId>postgresql</artifactId>
-            <version>${testcontainers.version}</version>
+            <artifactId>testcontainers-postgresql</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

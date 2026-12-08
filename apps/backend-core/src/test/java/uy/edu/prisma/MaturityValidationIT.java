@@ -3,8 +3,6 @@ package uy.edu.prisma;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -21,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import uy.edu.prisma.application.CurrentUserService;
 import uy.edu.prisma.application.DashboardService;
 import uy.edu.prisma.application.EvaluationService;
@@ -115,8 +115,8 @@ class MaturityValidationIT {
     JsonNode answers = expected.get("answers");
     List<String> missing = new ArrayList<>();
     answers
-        .fieldNames()
-        .forEachRemaining(
+        .propertyNames()
+        .forEach(
             code -> {
               UUID id = controlIdByCode.get(code);
               if (id == null) {
@@ -135,8 +135,8 @@ class MaturityValidationIT {
     Map<String, Double> expectedCard = new TreeMap<>();
     expected
         .get("function")
-        .fields()
-        .forEachRemaining(
+        .properties()
+        .forEach(
             f ->
                 expectedCard.put(
                     f.getKey().equals("RE") ? "RS" : f.getKey(),
@@ -166,8 +166,8 @@ class MaturityValidationIT {
     Map<String, List<Integer>> byFunction = new TreeMap<>();
     List<Integer> all = new ArrayList<>();
     expBySubcat
-        .fieldNames()
-        .forEachRemaining(
+        .propertyNames()
+        .forEach(
             code -> {
               int exp = (int) Math.round(expBySubcat.get(code).asDouble());
               int act = actualBySubcat.getOrDefault(code, 0);

@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +19,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.security.access.AccessDeniedException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import uy.edu.prisma.domain.entity.*;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 import uy.edu.prisma.domain.exception.ResourceNotFoundException;
@@ -184,9 +184,9 @@ class EvaluationSaveServiceTest {
 
     assertTrue(manual.auditEntryRecorded());
     JsonNode payload = recordedPayload();
-    assertEquals("MANUAL", payload.get("origin").asText());
+    assertEquals("MANUAL", payload.get("origin").asString());
     assertEquals(2, payload.get("controls").size());
-    assertEquals("GV.1-1", payload.get("controls").get(0).get("code").asText());
+    assertEquals("GV.1-1", payload.get("controls").get(0).get("code").asString());
     assertTrue(payload.get("controls").get(0).get("from").isNull());
     assertTrue(payload.get("controls").get(0).get("to").asBoolean());
     assertFalse(payload.get("controls").get(0).has("changedBy"));
@@ -276,8 +276,8 @@ class EvaluationSaveServiceTest {
     assertEquals("nota", result.conflicts().get(0).comment());
     assertEquals("nota", comments.get(0).getComment());
     JsonNode item = recordedPayload().get("subcategoryComments").get(0);
-    assertEquals("ADDED", item.get("change").asText());
-    assertEquals("Misión", item.get("name").asText());
+    assertEquals("ADDED", item.get("change").asString());
+    assertEquals("Misión", item.get("name").asString());
   }
 
   @Test
@@ -291,7 +291,7 @@ class EvaluationSaveServiceTest {
             Evaluation.Status.IN_PROGRESS,
             Evaluation.Status.READY_FOR_AUDIT));
 
-    assertEquals("STATUS_CHANGE", recordedPayload().get("origin").asText());
+    assertEquals("STATUS_CHANGE", recordedPayload().get("origin").asString());
     service.onDeleting(new EvaluationDeletingEvent(eval.getId()));
     verify(auditLog, times(1)).record(any(), any(), any());
   }

@@ -14,9 +14,11 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.json.JsonMapper;
 import uy.edu.prisma.config.KeycloakAdminConfig.KeycloakAdminProperties;
 import uy.edu.prisma.domain.exception.InvalidRequestException;
 
@@ -36,7 +38,14 @@ class KeycloakAdminClientTest {
 
   @BeforeEach
   void setUp() {
-    RestClient.Builder builder = RestClient.builder().baseUrl(BASE_URL);
+    RestClient.Builder builder =
+        RestClient.builder()
+            .baseUrl(BASE_URL)
+            .configureMessageConverters(
+                converters ->
+                    converters.withJsonConverter(
+                        new JacksonJsonHttpMessageConverter(
+                            JsonMapper.builder().configureForJackson2().build())));
     server = MockRestServiceServer.bindTo(builder).build();
     client = new KeycloakAdminClient(builder.build(), PROPERTIES);
   }
