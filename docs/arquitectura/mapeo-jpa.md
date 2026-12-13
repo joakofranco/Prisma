@@ -1,7 +1,7 @@
 # 🔗 Mapeo JPA / Hibernate — PRISMA
 
 > Documento de referencia del mapeo objeto-relacional real de `backend-core`
-> (`apps/backend-core/src/main/java/uy/edu/prisma/domain/entity/`), Spring Boot 3.5 + Hibernate 6
+> (`apps/backend-core/src/main/java/uy/edu/prisma/domain/entity/`), Spring Boot 4.0 + Hibernate 7
 > sobre PostgreSQL 17. Convención general: **todas** las relaciones `@ManyToOne`/`@OneToMany`/
 > `@ManyToMany` son `fetch = FetchType.LAZY` explícito (nunca se deja el default de Hibernate,
 > que es `EAGER` para `@ManyToOne`/`@OneToOne`) — evita el problema N+1 implícito y fuerza a que

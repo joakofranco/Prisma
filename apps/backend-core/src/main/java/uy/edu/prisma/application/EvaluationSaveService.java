@@ -1,7 +1,5 @@
 package uy.edu.prisma.application;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,6 +16,9 @@ import java.util.stream.Collectors;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import uy.edu.prisma.domain.entity.CatalogControl;
 import uy.edu.prisma.domain.entity.CatalogSubcategory;
 import uy.edu.prisma.domain.entity.Evaluation;
@@ -67,7 +68,7 @@ public class EvaluationSaveService {
 
   static final String ACTION = "SAVE_PROGRESS";
 
-  private static final ObjectMapper JSON = new ObjectMapper();
+  private static final ObjectMapper JSON = JsonMapper.builder().configureForJackson2().build();
 
   private final EvaluationRepository evalRepo;
   private final EvaluationResponseRepository respRepo;
@@ -666,7 +667,7 @@ public class EvaluationSaveService {
   private static String toJson(Map<String, Object> payload) {
     try {
       return JSON.writeValueAsString(payload);
-    } catch (JsonProcessingException e) {
+    } catch (JacksonException e) {
       throw new IllegalStateException("No se pudo armar el detalle de la bitácora", e);
     }
   }

@@ -1,6 +1,5 @@
 package uy.edu.prisma.application;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.Writer;
 import java.time.OffsetDateTime;
@@ -15,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 import uy.edu.prisma.domain.entity.AiTrace;
 import uy.edu.prisma.domain.entity.AiTrace.Kind;
 import uy.edu.prisma.domain.entity.AiTraceLink;

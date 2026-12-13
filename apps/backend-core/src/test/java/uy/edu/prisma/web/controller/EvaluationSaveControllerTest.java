@@ -17,12 +17,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.json.JsonMapper;
 import uy.edu.prisma.application.EvaluationSaveService;
 import uy.edu.prisma.web.dto.Dto.EvaluationResponseDto;
 import uy.edu.prisma.web.dto.Dto.SaveMode;
@@ -40,7 +42,11 @@ class EvaluationSaveControllerTest {
 
   private final EvaluationSaveService service = mock(EvaluationSaveService.class);
   private final MockMvc mvc =
-      MockMvcBuilders.standaloneSetup(new EvaluationSaveController(service)).build();
+      MockMvcBuilders.standaloneSetup(new EvaluationSaveController(service))
+          .setMessageConverters(
+              new JacksonJsonHttpMessageConverter(
+                  JsonMapper.builder().configureForJackson2().build()))
+          .build();
   private AnnotationConfigApplicationContext context;
   private EvaluationSaveController secured;
 

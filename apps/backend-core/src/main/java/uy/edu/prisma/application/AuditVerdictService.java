@@ -1,7 +1,5 @@
 package uy.edu.prisma.application;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -9,6 +7,9 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import uy.edu.prisma.domain.entity.AuditControlVerdict;
 import uy.edu.prisma.domain.entity.AuditControlVerdict.Verdict;
 import uy.edu.prisma.domain.entity.CatalogControl;
@@ -34,7 +35,7 @@ import uy.edu.prisma.web.dto.Dto.VerdictChangeDto;
 @Transactional
 public class AuditVerdictService {
 
-  private static final ObjectMapper JSON = new ObjectMapper();
+  private static final ObjectMapper JSON = JsonMapper.builder().configureForJackson2().build();
 
   private final AuditControlVerdictRepository repo;
   private final EvaluationRepository evaluationRepo;
@@ -248,7 +249,7 @@ public class AuditVerdictService {
   private static String toJson(Map<String, Object> payload) {
     try {
       return JSON.writeValueAsString(payload);
-    } catch (JsonProcessingException e) {
+    } catch (JacksonException e) {
       throw new IllegalStateException("No se pudo serializar el registro de auditoría", e);
     }
   }

@@ -1,10 +1,11 @@
 package uy.edu.prisma.application;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Texto de la columna «Detalle» del CSV de la bitácora para una entrada {@code SAVE_PROGRESS} (las
@@ -16,7 +17,7 @@ final class SaveProgressCsvDetail {
   static final int MAX_LENGTH = 32_000;
 
   private static final String SEPARATOR = " | ";
-  private static final ObjectMapper JSON = new ObjectMapper();
+  private static final ObjectMapper JSON = JsonMapper.builder().configureForJackson2().build();
 
   private SaveProgressCsvDetail() {}
 
@@ -28,7 +29,7 @@ final class SaveProgressCsvDetail {
     JsonNode data;
     try {
       data = JSON.readTree(payload);
-    } catch (JsonProcessingException e) {
+    } catch (JacksonException e) {
       return "";
     }
     List<String> lines = new ArrayList<>();
@@ -39,27 +40,28 @@ final class SaveProgressCsvDetail {
             answer(c.path("from"))
                 + " -> "
                 + answer(c.path("to"))
-                + (c.path("automatic").asBoolean() ? " (automático)" : ""));
+                + (c.path("automatic").asBoolean(false) ? " (automático)" : ""));
       }
-      if (c.path("observationsChanged").asBoolean()) {
+      if (c.path("observationsChanged").asBoolean(false)) {
         parts.add("observación modificada");
       }
-      lines.add("Control " + c.path("code").asText() + ": " + String.join("; ", parts) + others(c));
+      lines.add(
+          "Control " + c.path("code").asString("") + ": " + String.join("; ", parts) + others(c));
     }
     for (JsonNode c : data.path("subcategoryComments")) {
       String change =
-          switch (c.path("change").asText()) {
+          switch (c.path("change").asString("")) {
             case "ADDED" -> "agregado";
             case "REMOVED" -> "eliminado";
             default -> "modificado";
           };
-      lines.add("Comentario de «" + c.path("name").asText() + "»: " + change + others(c));
+      lines.add("Comentario de «" + c.path("name").asString("") + "»: " + change + others(c));
     }
     if (lines.isEmpty()) {
       return "";
     }
     String origin =
-        switch (data.path("origin").asText()) {
+        switch (data.path("origin").asString("")) {
           case "STATUS_CHANGE" -> "Cambios pendientes registrados al cambiar el estado";
           case "DELETE" -> "Cambios pendientes registrados al eliminar la evaluación";
           default -> "Guardado manual";
