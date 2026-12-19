@@ -20,6 +20,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.api.v1 import router as api_router
 from app.core.config import get_settings
 from app.core.logging import setup_logging
+from app.core.tracing import setup_tracing, shutdown_tracing
 from app.rag.evidence_store import EvidenceStore, IndexSearchError
 from app.rag.ollama_runtime import (
     PromptTooLargeError,
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Inicializa los vector stores al arrancar y libera recursos al cerrar."""
     cfg = get_settings()
+    setup_tracing()
     think_supported = await supports_thinking(cfg) if cfg.ai_think else False
     logger.info("Inicializando VectorStore RAG...")
     app.state.vector_store = VectorStore(think_supported=think_supported)
@@ -62,6 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         warmup_task.cancel()
     logger.info("Apagando VectorStore...")
     await app.state.vector_store.close()
+    shutdown_tracing()
 
 
 settings = get_settings()

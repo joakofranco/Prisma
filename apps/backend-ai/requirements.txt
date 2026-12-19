@@ -38,6 +38,10 @@ prometheus-client>=0.21.0,<1.0
 # CUALQUIER endpoint bajo /api/v1/* -- 8.x lo soporta.
 prometheus-fastapi-instrumentator>=8.0,<9.0
 structlog>=24.0.0,<26.0
+# Trazas a Arize Phoenix (app/core/tracing.py), apagadas salvo PHOENIX_COLLECTOR_ENDPOINT.
+openinference-instrumentation-langchain>=0.1.93,<0.2
+opentelemetry-sdk>=1.46,<2.0
+opentelemetry-exporter-otlp-proto-http>=1.46,<2.0
 
 # ---------- Storage ----------
 redis>=5.0.0,<6.0
