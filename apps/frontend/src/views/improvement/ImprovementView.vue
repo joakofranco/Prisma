@@ -477,6 +477,35 @@
           Generadas a partir de las respuestas por debajo del nivel objetivo, ordenadas por
           prioridad. Revise, edite y seleccione las que quiera crear como acciones del plan.
         </p>
+        <!-- Fija arriba al desplazarse: con un catálogo completo hay cientos de sugerencias. -->
+        <div
+          class="sticky top-0 z-10 flex flex-wrap items-center gap-2 py-2 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700"
+          role="group"
+          aria-label="Selección de sugerencias"
+        >
+          <BaseButton
+            variant="secondary"
+            :disabled="selectedCount === suggestions.length"
+            data-testid="select-all-suggestions"
+            @click="setAllSelected(true)"
+          >
+            Seleccionar todas
+          </BaseButton>
+          <BaseButton variant="secondary" data-testid="invert-suggestions" @click="invertSelection">
+            Invertir selección
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            :disabled="selectedCount === 0"
+            data-testid="clear-suggestions"
+            @click="setAllSelected(false)"
+          >
+            Vaciar selección
+          </BaseButton>
+          <span class="ml-auto text-xs text-slate-500 dark:text-slate-400" role="status">
+            {{ selectedCount }} de {{ suggestions.length }} seleccionadas
+          </span>
+        </div>
         <div
           v-for="s in suggestions"
           :key="sKey(s)"
@@ -730,6 +759,14 @@
   const creatingSuggestions = ref(false);
   const suggestions = ref<EditableSuggestion[]>([]);
   const selectedCount = computed(() => suggestions.value.filter((s) => s.selected).length);
+
+  function setAllSelected(selected: boolean) {
+    suggestions.value.forEach((s) => (s.selected = selected));
+  }
+
+  function invertSelection() {
+    suggestions.value.forEach((s) => (s.selected = !s.selected));
+  }
 
   // Sugerencia de remediación (LLM), pedida on-demand -- nunca se generan para toda la lista de
   // brechas junta (sería lento y cargaría a Ollama con generaciones que el usuario ni llegó a

@@ -1553,6 +1553,31 @@ describe('ImprovementView: lote de guías (F3, hito 4)', () => {
     expect((q('generate-batch') as HTMLButtonElement).textContent).toContain('(0)');
   });
 
+  it('permite seleccionar todas, invertir y vaciar la selección', async () => {
+    await open();
+    const boxes = () =>
+      Array.from(document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));
+    const checked = () => boxes().map((b) => b.checked);
+    const press = async (testid: string) => {
+      (q(testid) as HTMLButtonElement).click();
+      await flushPromises();
+    };
+
+    await press('clear-suggestions');
+    expect(checked()).toEqual([false, false, false]);
+    expect((q('clear-suggestions') as HTMLButtonElement).disabled).toBe(true);
+
+    await press('select-all-suggestions');
+    expect(checked()).toEqual([true, true, true]);
+    expect((q('select-all-suggestions') as HTMLButtonElement).disabled).toBe(true);
+
+    boxes()[0].click();
+    await flushPromises();
+    await press('invert-suggestions');
+    expect(checked()).toEqual([true, false, false]);
+    expect((q('generate-batch') as HTMLButtonElement).textContent).toContain('(1)');
+  });
+
   it('pide un lote con una entrada por control seleccionado y marca las filas en cola', async () => {
     improvementService.requestTipsBatch.mockResolvedValue(accepted('c1', 'c2', 'c3'));
     await open();
