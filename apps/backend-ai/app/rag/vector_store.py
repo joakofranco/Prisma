@@ -11,6 +11,7 @@ devuelven contexto vacío en lugar de tumbar el proceso.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from pathlib import Path
@@ -22,6 +23,7 @@ from langchain_ollama import ChatOllama, OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.core.config import Settings, get_settings
+from app.core.tracing import research_span
 from app.rag import loaders
 from app.rag.chroma_client import build_chroma_client
 from app.rag.collections import mcu_collection
@@ -165,6 +167,38 @@ class VectorStore:
         trace: bool = False,
         seed: int | None = None,
     ) -> dict[str, Any]:
+        """Guía de remediación; en modo investigación agrupa sus pasos en una traza."""
+        attributes = {"input.value": f"{control_code}: {control_description}"}
+        with research_span(trace, "guia_remediacion", "CHAIN", attributes) as span:
+            result = await self._suggest_remediation(
+                control_code,
+                control_description,
+                function_name,
+                category_name,
+                subcategory_name,
+                current_level,
+                target_level,
+                trace,
+                seed,
+            )
+            if span is not None:
+                output = {"summary": result.get("summary"), "tips": result.get("tips")}
+                span.set_attribute("output.value", json.dumps(output, ensure_ascii=False))
+                span.set_attribute("output.mime_type", "application/json")
+            return result
+
+    async def _suggest_remediation(
+        self,
+        control_code: str,
+        control_description: str,
+        function_name: str | None,
+        category_name: str | None,
+        subcategory_name: str | None,
+        current_level: int,
+        target_level: int,
+        trace: bool = False,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
         """Sugiere pasos concretos para cerrar una brecha puntual del catálogo MCU 5.0.
 
         A diferencia de answer(), no se restringe a "solo con base en los fragmentos
@@ -175,7 +209,15 @@ class VectorStore:
         estrictamente a la evidencia real aportada).
         """
         query_text = f"{control_code}: {control_description}"
-        documents = await self.query(query_text, k=3)
+        with research_span(
+            trace, "recuperacion_mcu", "RETRIEVER", {"input.value": query_text}
+        ) as span:
+            documents = await self.query(query_text, k=3)
+            if span is not None:
+                for i, doc in enumerate(documents):
+                    prefix = f"retrieval.documents.{i}.document"
+                    span.set_attribute(f"{prefix}.id", str(getattr(doc, "id", None) or ""))
+                    span.set_attribute(f"{prefix}.content", str(doc.metadata.get("source") or ""))
         context = "\n\n".join(doc.page_content for doc in documents)
         prompt = self._build_remediation_prompt(
             control_code,
